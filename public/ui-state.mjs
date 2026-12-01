@@ -1,4 +1,4 @@
-export const clientName = client => ({ codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' })[client] || client;
+export const clientName = client => ({ codex: 'Codex', claude: 'Claude', opencode: 'OpenCode', desktop: 'Claude 桌面' })[client] || client;
 export const addressOf = session => session.client + ':' + (session.client === 'opencode' ? session.id : session.id.toLowerCase());
 export const autoCompressEnabled = policy => policy?.enabled === true && policy?.mode === 'automatic';
 

@@ -10,6 +10,10 @@ export async function checkpointViaManager(root, payload) {
 export async function lifecycleViaManager(root, payload) {
   return requestManager(root, '/api/lifecycle', payload);
 }
+// A pull-only receiver (Claude Desktop chat) reads its delivered messages.
+export async function inboxViaManager(root, payload) {
+  return requestManager(root, '/api/inbox/read', payload);
+}
 // The calling session's own interface; identity comes from detectSender.
 export async function sessionHookViaManager(root, payload) {
   return requestManager(root, '/api/session-hook/self', payload);

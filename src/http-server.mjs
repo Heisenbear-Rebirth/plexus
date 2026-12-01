@@ -277,6 +277,12 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         const hook = existing || store.saveSessionHook(session, { createdBy: 'agent' });
         return json(response, 200, publicSessionHook(hook, { root, url: 'http://' + expectedHost }));
       }
+      if (request.method === 'POST' && url.pathname === '/api/inbox/read') {
+        if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本机通信客户端凭据。' });
+        const input = await body(request);
+        if (Object.keys(input).some(k => k !== 'for')) throw new Error('只接受 for 字段。');
+        return json(response, 200, service.inbox(input.for));
+      }
       if (request.method === 'POST' && url.pathname === '/api/send') {
         if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本机通信客户端凭据。' });
         const input = await body(request);

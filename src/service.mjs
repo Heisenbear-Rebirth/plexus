@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { stat, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { parseAddress, publicSession, messageEnvelope, externalSender } from './address.mjs';
+import { parseAddress, publicSession, messageEnvelope, externalSender, sessionAddress } from './address.mjs';
 import { listClaudeSessions, findClaudeSession } from './adapters/claude.mjs';
 import { listCodexSessions, findCodexSession, queueCodexMessage } from './adapters/codex.mjs';
 import { SessionMailbox } from './session-mailbox.mjs';
@@ -9,6 +9,7 @@ import { sessionKey } from './management-store.mjs';
 import { sendVisibleClaudeMessage } from './runtime/claude-runtime.mjs';
 import { createRuntime } from './runtime/factory.mjs';
 import { createOpenCodeAdapter } from './adapters/opencode.mjs';
+import { createDesktopAdapter } from './adapters/desktop.mjs';
 import { controlTurnEnded, canRestartFromCurrent, confirmedCompactionFailure } from './maintenance-recovery.mjs';
 import { SessionLifecycle } from './session-lifecycle.mjs';
 import { readAccessPolicy } from './access-policy.mjs';
@@ -29,6 +30,7 @@ export class PlexusService {
       claude: { list: listClaudeSessions, find: findClaudeSession, send: sendVisibleClaudeMessage, ...createClaudeNativeUi({ root }) },
       codex: { list: listCodexSessions, find: findCodexSession, send: queueCodexMessage },
       opencode: createOpenCodeAdapter({ root }),
+      desktop: createDesktopAdapter({ root }),
     };
     this.codexQuota = !adapters ? new CodexAccountQuota({ context: async () => this.codexBridge
       ? this.codexBridge.getContext() : this.codexContext }) : null;
@@ -162,6 +164,17 @@ export class PlexusService {
     return { messageId: saved.id, status: saved.status, to: saved.to.address,
       ...(saved.cycleId ? { cycleId: saved.cycleId } : {}), ...(saved.error ? { error: saved.error } : {}), ...(saved.detail ? { detail: saved.detail } : {}) };
   }
+  // Claude Desktop chat reads what was delivered to it; nothing is pushed.
+  // Each call returns the oldest unread messages and marks them read.
+  inbox(address, { limit = 20 } = {}) {
+    const target = parseAddress(address);
+    if (target.client !== 'desktop' || !this.adapters.desktop) throw new Error('只有 Claude 桌面聊天通过收件箱读取消息。');
+    const unread = this.store.inbox(sessionKey(target)).filter(message => !message.readAt);
+    const batch = unread.slice(0, limit), readAt = new Date().toISOString();
+    for (const message of batch) { this.store.update(message.id, { readAt, detail: '已被 Claude 桌面聊天读取。' }); this.onMessage(message.id); }
+    return { address: sessionAddress(target), remaining: unread.length - batch.length,
+      messages: batch.map(message => ({ messageId: message.id, from: message.from.address, createdAt: message.createdAt, text: messageEnvelope(message.from, message.text, message.id) })) };
+  }
   async send({ from, to, message }, source) {
     if (typeof message !== 'string' || !message.trim()) throw new Error('消息内容不能为空。');
     if (Buffer.byteLength(message, 'utf8') > 256 * 1024) throw new Error('单条消息最多 256 KiB，请缩短报告。');
@@ -177,7 +190,8 @@ export class PlexusService {
     if (senderSession.client === targetSession.client && (senderSession.client === 'opencode'
       ? senderSession.id === targetSession.id : senderSession.id.toLowerCase() === targetSession.id.toLowerCase())) throw new Error('发送方和接收方是同一会话。');
     const prompts = await readPromptSettings(this.root);
-    const { prefix, suffix } = prompts.values.messages[target.client];
+    // Desktop chat has no prompt settings of its own; its messages carry none.
+    const { prefix, suffix } = prompts.values.messages[target.client] || { prefix: '', suffix: '' };
     const record = {
       id: randomUUID(), createdAt: new Date().toISOString(), status: 'pending',
       from: publicSession(senderSession), to: publicSession(targetSession), text: message,

@@ -130,6 +130,8 @@ export class ManagementStore {
   }
   get messages() { return new Map(this.sql('SELECT id,data FROM messages').all().map(row => [row.id, parse(row)])); }
   getMessage(id) { return parse(this.sql('SELECT data FROM messages WHERE id=?').get(id)); }
+  // Messages delivered to a pull-only receiver, oldest first.
+  inbox(key) { return this.sql("SELECT data FROM messages WHERE target_key=? AND status='submitted' ORDER BY sequence, created_at").all(key).map(parse); }
   create(message) {
     this.sql('INSERT INTO messages VALUES(?,?,?,?,?,?)').run(message.id, sessionKey(message.to), message.sequence || 0, message.status, message.createdAt, json(message));
     this.messageRevision++;
