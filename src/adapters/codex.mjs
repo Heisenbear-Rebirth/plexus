@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { access, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, posix, resolve, win32 } from 'node:path';
+import { delimiter, join, posix, resolve, win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { readAccessPolicy } from '../access-policy.mjs';
@@ -370,4 +370,67 @@ export async function sendCodexMessage({ targetId, text, context = {} } = {}) {
   } finally {
     await bridge.close();
   }
+}
+
+// The Codex CLI, the VS Code extension and the Desktop app share the queue in
+// CODEX_HOME. Whichever app-server has the thread loaded takes a queued message
+// within seconds (idle) or after its current turn; an unloaded thread takes it
+// when it is next opened. Verified 2026-12-01 with CLI 0.164.
+const QUEUED = /Queued message ([0-9a-f-]{36}) for thread/i;
+// The text is one command-line argument; Windows limits the whole line to
+// 32,767 UTF-16 units, and quoting can double some characters.
+export const MAX_CODEX_QUEUE_CHARS = 24000;
+let resolvedCodex;
+async function firstExisting(paths) {
+  for (const candidate of paths) { try { await access(candidate); return candidate; } catch { /* next */ } }
+  return null;
+}
+async function newestBundled(folder, pattern, relative) {
+  try {
+    const names = (await readdir(folder)).filter(name => pattern.test(name)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+    return await firstExisting(names.map(name => join(folder, name, ...relative)));
+  } catch { return null; }
+}
+// Only a native executable is started, never through a shell: the message text
+// is an argument, and a .cmd shim would let cmd.exe interpret it.
+export async function resolveCodexExecutable() {
+  if (process.env.PLEXUS_CODEX_BIN) return process.env.PLEXUS_CODEX_BIN;
+  if (resolvedCodex) return resolvedCodex;
+  const name = process.platform === 'win32' ? 'codex.exe' : 'codex';
+  resolvedCodex = await firstExisting((process.env.PATH || '').split(delimiter).filter(Boolean).map(dir => join(dir, name)));
+  if (!resolvedCodex && process.platform === 'win32') {
+    resolvedCodex = await newestBundled(join(homedir(), '.vscode', 'extensions'), /^openai\.chatgpt-/, ['bin', 'windows-x86_64', 'codex.exe'])
+      || await newestBundled(join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'OpenAI', 'Codex', 'bin'), /./, ['codex.exe']);
+  }
+  return resolvedCodex;
+}
+
+/** Queue one message for an existing Codex conversation with `codex queue`. */
+export async function queueCodexMessage({ targetId, text, command, timeoutMs = 30000 } = {}) {
+  if (typeof targetId !== 'string' || !/^[0-9a-f-]{36}$/i.test(targetId.trim()) || typeof text !== 'string' || !text.trim())
+    throw adapterError('CODEX_INVALID_MESSAGE', 'A Codex conversation UUID and non-empty message are required.');
+  if ([...text].length > MAX_CODEX_QUEUE_CHARS)
+    throw adapterError('CODEX_MESSAGE_TOO_LONG', `发给 Codex 的消息最多 ${MAX_CODEX_QUEUE_CHARS} 个字符，请拆分后发送。`);
+  const [file, ...prefix] = command || [await resolveCodexExecutable()];
+  if (!file) throw adapterError('CODEX_CLI_MISSING', '未找到 Codex 可执行文件。请安装 Codex CLI，或设置 PLEXUS_CODEX_BIN。');
+  const args = [...prefix, 'queue', '--thread', targetId.trim(), '--message', text];
+  return new Promise((resolveQueue, reject) => {
+    const child = spawn(file, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+    let stdout = '', stderr = '', settled = false;
+    const finish = (error, value) => { if (settled) return; settled = true; clearTimeout(timer); error ? reject(error) : resolveQueue(value); };
+    // Started but unanswered: the message may already be queued. Never resend.
+    const timer = setTimeout(() => { child.kill(); finish(adapterError('CODEX_QUEUE_TIMEOUT', 'Codex 未在时限内确认排队，投递结果未知；请核对接收会话，不要重复发送。', 'unknown')); }, timeoutMs);
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { if (stderr.length < 4000) stderr += chunk; });
+    child.once('error', () => finish(adapterError('CODEX_CLI_START_FAILED', '无法启动 Codex 可执行文件。')));
+    child.once('close', code => {
+      // Exit 0 is the success signal; the confirmation line only adds the queue ID.
+      const queued = QUEUED.exec(stdout);
+      if (code === 0) return finish(null, { status: 'submitted', transport: 'codex-queue', targetId: targetId.trim(), queueId: queued?.[1].toLowerCase() || null, submittedAt: new Date().toISOString(),
+        detail: '已进入 Codex 原生队列：会话空闲时立即处理，正在回复时在本轮结束后处理，未打开时在下次打开时处理。' });
+      // Diagnostics name the thread and paths only; the message text is never echoed.
+      const reason = stderr.split(/\r?\n/).map(line => line.trim()).find(line => line && !/rmcp::transport/.test(line)) || `exit ${code}`;
+      finish(adapterError('CODEX_QUEUE_REJECTED', `Codex 拒绝排队：${reason.slice(0, 200)}`));
+    });
+  });
 }
