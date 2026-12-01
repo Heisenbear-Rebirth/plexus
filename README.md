@@ -53,7 +53,7 @@ flowchart LR
 | 需要准备 | 用途 |
 | --- | --- |
 | Node.js **22.13 或更新版本** | 运行本地服务、MCP 与 CLI；本项目已验证 Node.js 25.2.1。 |
-| 已登录的 Codex 桌面 App（使用 Codex 时） | 使用已有 Codex 会话及本机发送桥。 |
+| 已登录的 Codex（使用 Codex 时） | 桌面 App、VS Code 插件或 CLI 均可。发消息使用 Codex 自带的 `codex queue`：优先用 PATH 中的 Codex CLI（0.164 或更新），没有时用 VS Code 插件或桌面 App 自带的 `codex.exe`，也可用环境变量 `PLEXUS_CODEX_BIN` 指定。 |
 | VS Code 与已登录的 Claude Code 扩展（使用 Claude 时） | 使用已有 Claude 会话。 |
 | OpenCode（使用 OpenCode 时） | 安装方法见 [OpenCode 接入](docs/OPENCODE.md)。 |
 | Windows .NET Framework C# 编译器 | 构建 Claude 接入程序；构建脚本会检查本机是否已有。 |
@@ -76,7 +76,13 @@ node --version
 
 双击 **启动项目.cmd**，服务会在后台启动并打开管理页。重复启动会复用已有服务。管理页固定在 **http://127.0.0.1:47821**（IANA 未分配端口）；可用 `--port` 或环境变量 `PLEXUS_PORT` 改用其他端口，`0` 表示随机。若 47821 被其他程序占用，服务会改用随机端口并在管理页顶部提示，此时以打开的页面为准。
 
-首次使用时，为 Codex 配置一次 [Plexus MCP](#配置-mcp)，重新连接该 MCP。页面右上角显示 **“Codex 已连接”** 后，即可向 Codex 发消息。只使用 CLI 时，也可以让 Codex 在自己的命令工具中运行一次：
+首次使用时，为 Codex 配置一次 [Plexus MCP](#配置-mcp)，重新连接该 MCP，Codex 会话就能用工具向其他会话发消息。发给 Codex 的消息进入 Codex 自己的队列，不需要页面右上角显示“Codex 已连接”：
+
+- 接收会话已在桌面 App、VS Code 插件或 CLI 中打开且空闲时，几秒内开始处理；
+- 接收会话正在回复时，在本轮结束后处理；
+- 接收会话没有打开时，在下次打开时处理。
+
+右上角的连接状态只影响 Codex 额度的读取。只使用 CLI 时，也可以让 Codex 在自己的命令工具中运行一次：
 
 ```powershell
 node "C:/Tools/Plexus/bin/plexus-service.mjs" start
@@ -90,7 +96,7 @@ node "C:/Tools/Plexus/bin/plexus-service.mjs" start
 | 关闭服务 | 双击 `关闭项目.cmd`；正常关闭本项目管理进程并保留数据，Codex 和 Claude 原生会话继续运行。 |
 | 在终端查看运行日志 | `node bin/plexus.mjs serve`（默认端口 47821）；保持终端运行，按 `Ctrl+C` 关闭。 |
 
-Codex App 需要保持可用。断开时页面会显示“Codex 待连接”；打开 Codex 并连接 Plexus MCP 后，状态会自动更新。工具只复用本机已经取得的授权连接，投递结果不确定的消息仍需核对，不会自动重发。
+连接断开时页面会显示“Codex 待连接”，这只影响额度读取，不影响发消息；打开 Codex 并连接 Plexus MCP 后，状态会自动更新。发给 Codex 的消息最多 24000 个字符（Windows 命令行长度所限），更长的请拆分。排队结果不确定的消息需要核对，不会自动重发。
 
 ### 3. 接入 Claude Code
 
@@ -164,7 +170,7 @@ node "C:/Tools/Plexus/bin/plexus.mjs" send --client claude --to "codex:目标会
 
 `submitted` 表示消息已提交到客户端通道；对方的回复或原生接收记录可用于核对处理进度。确认较慢时先返回 `pending`，服务在后台继续等待，状态会自动更新，无需重复发送。
 
-Codex 投递确认最多等待两分钟。若仍为 `unknown`，服务会自动核对接收会话的原生记录；只有消息编号、完整正文和时间都匹配时，才确认送达并继续后续队列。没有匹配记录时保留未知状态，避免重复执行；此时仍可在消息详情核对处理。其他客户端的未知结果继续按各自的原生证据判断。
+Codex 排队通常在 2 秒内确认。若 Codex 30 秒内没有确认、结果为 `unknown`，服务会自动核对接收会话的原生记录；只有消息编号、完整正文和时间都匹配时，才确认送达并继续后续队列。没有匹配记录时保留未知状态，避免重复执行；此时仍可在消息详情核对处理。其他客户端的未知结果继续按各自的原生证据判断。
 
 Claude 是否接收其他会话的消息，由接收会话的 `crossSessionInbound` 设置决定（[官方说明](https://code.claude.com/docs/en/cross-session-messaging#control-inbound-messages)）。没有设置时，原生端比较双方的权限模式：`bypassPermissions`（以及可切回绕过权限的 plan 模式）为绕过类，`auto`、`default`、`acceptEdits`、`dontAsk` 为需审批类。接收会话是绕过类时，除非发送方也声明为绕过类，否则消息会被暂存。VS Code 面板和桌面 App 没有批准入口，暂存的消息到期（默认约 5 分钟）后丢弃。
 
@@ -460,7 +466,7 @@ Codex、Claude 按恢复判据处理未完成提示；OpenCode 对已提交但�
 node --test test/*.test.mjs
 ```
 
-截至 **2026-12-01**，完整自动检查共 **458 项，457 项通过**。未通过的一项是启动脚本测试：在中文代码页下，cmd 无法解析中文脚本文件名，与功能无关。回归覆盖子目录接入继承与撤回、重连与额度接续、取消与新输入竞态、未知投递的原生回执核对、原生暂存与过期的回传、会话接口、空闲时的资源占用、更名后的数据迁移、大会话快照、两阶段回执、一次压缩、FIFO，以及思考强度和权限变化后继承当前设置。
+截至 **2026-12-01**，完整自动检查共 **462 项，461 项通过**。未通过的一项是启动脚本测试：在中文代码页下，cmd 无法解析中文脚本文件名，与功能无关。回归覆盖子目录接入继承与撤回、重连与额度接续、取消与新输入竞态、未知投递的原生回执核对、原生暂存与过期的回传、会话接口、空闲时的资源占用、更名后的数据迁移、大会话快照、两阶段回执、一次压缩、FIFO，以及思考强度和权限变化后继承当前设置。
 
 Codex、Claude 和 OpenCode 均有软/硬维护的原生验收记录；浏览器检查覆盖状态反馈、继续操作、消息队列及 390px 布局。版本、原生异常和恢复过程分别保存在 [验证范围](docs/VALIDATION.md)，本地原始日志不随源码发布。
 

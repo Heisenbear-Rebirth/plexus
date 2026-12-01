@@ -3,7 +3,7 @@ import { stat, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseAddress, publicSession, messageEnvelope, externalSender } from './address.mjs';
 import { listClaudeSessions, findClaudeSession } from './adapters/claude.mjs';
-import { listCodexSessions, findCodexSession, sendCodexMessage } from './adapters/codex.mjs';
+import { listCodexSessions, findCodexSession, queueCodexMessage } from './adapters/codex.mjs';
 import { SessionMailbox } from './session-mailbox.mjs';
 import { sessionKey } from './management-store.mjs';
 import { sendVisibleClaudeMessage } from './runtime/claude-runtime.mjs';
@@ -27,14 +27,14 @@ export class PlexusService {
     this.hookCalls = new Map();
     this.adapters = adapters || {
       claude: { list: listClaudeSessions, find: findClaudeSession, send: sendVisibleClaudeMessage, ...createClaudeNativeUi({ root }) },
-      codex: { list: listCodexSessions, find: findCodexSession, send: sendCodexMessage },
+      codex: { list: listCodexSessions, find: findCodexSession, send: queueCodexMessage },
       opencode: createOpenCodeAdapter({ root }),
     };
     this.codexQuota = !adapters ? new CodexAccountQuota({ context: async () => this.codexBridge
       ? this.codexBridge.getContext() : this.codexContext }) : null;
     this.runtimeFactory = runtimeFactory || (session => createRuntime(session, { opencode: this.adapters.opencode, codexQuota: this.codexQuota }));
     // Injected transports may provide their own runtime. Production Codex
-    // deliveries read the existing native owner; the send still uses App Tools.
+    // deliveries read the existing native owner for quota, then use codex queue.
     this.deliveryRuntimeFactory = runtimeFactory || (!adapters ? this.runtimeFactory : null);
     const deliveryReceipts = !adapters ? new CodexDeliveryReceipts() : null;
     if (store?.reserveLifecycle) this.lifecycle = new SessionLifecycle({ store, root, adapters: this.adapters, directories: lifecycleDirectories, accessPolicy,
@@ -56,16 +56,9 @@ export class PlexusService {
           } catch { /* An unavailable observer is not evidence of exhausted quota. */ }
           finally { runtime?.close?.(); }
         }
-        let context = this.codexContext;
-        if (record.to.client === 'codex' && this.codexBridge) {
-          try { context = await this.codexBridge.getContext(record.from.client !== 'codex' ? { excludeThreadId: record.to.id } : {}); }
-          catch (error) {
-            if (error.code === 'CODEX_RELAY_CALLER_UNAVAILABLE') return { status: 'deferred', notSubmitted: true, reason: 'relay_caller', detail: error.message };
-            throw error;
-          }
-        }
-        try { return await this.adapters[record.to.client].send({ ...await this.deliveryPayload(record), context }); }
-        catch (error) { if (record.to.client === 'codex') this.codexBridge?.invalidate(); throw error; }
+        // Codex messages enter Codex's own queue, which needs no borrowed caller
+        // conversation, so a closed Codex App no longer stops delivery.
+        return this.adapters[record.to.client].send({ ...await this.deliveryPayload(record), context: this.codexContext });
       },
       deliverResume: async item => {
         const runtime = this.runtimeFactory(item.to);

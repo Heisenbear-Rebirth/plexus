@@ -1,5 +1,26 @@
 # Validation and supported scope
 
+## 2026-12-01 Codex 消息改走 `codex queue`
+
+原先发给 Codex 的消息走 Codex App 自带 app tools 中的 `send_message_to_thread`，需要借用另一个已加载 Plexus MCP 的 Codex 会话的连接和身份。那个 Codex 实例退出后（页面显示“Codex 待连接”），发不出消息；找不到不同于接收方的代发会话时，消息也会暂缓（`relay_caller`）。
+
+Codex CLI 0.164 提供官方命令 `codex queue --thread <会话> --message <正文>`，把消息写入 `CODEX_HOME` 下的共享队列（`queue_1.sqlite`），由正在加载该会话的 app-server 取出执行。桌面 App、VS Code 插件和 CLI 终端界面都运行在 app-server 上。经用户同意，在 `verification/` 下用 `codex exec` 新建测试会话，共 4 轮短消息实测：
+
+- 会话没有打开时排队：1.4 秒返回排队编号；之后有 app-server 加载该会话，它立即取出消息执行，回复正确。
+- 会话已在另一个进程的 app-server 中加载且空闲：从排队到开始回复约 2.4 秒。
+- 通过新的适配器与真实 `codex.exe` 排队：正文含引号、换行、cmd 特殊字符、Windows 路径和中文，队列中保存的正文与发出的完全一致，回复正确。
+- 消息被取出后，队列中不再有对应记录。
+- VS Code 插件自带 0.171（alpha 版），桌面 App 自带 0.167（alpha 版），都比写入端新，没有单独实测。
+
+实现：
+
+- `queueCodexMessage` 直接启动原生 `codex.exe`，不经过 shell，正文作为单个参数传入。可执行文件依次取 `PLEXUS_CODEX_BIN`、PATH 中的 `codex.exe`、VS Code 插件或桌面 App 自带的版本。
+- 退出码 0 即视为已排队，确认行只用于取得排队编号。退出码非 0 时视为未提交，诊断信息不回显正文。启动后 30 秒没有回应时结果为未知，不自动重发，由现有的原生记录核对确认。
+- Windows 命令行长度有限，正文上限为 24000 个字符，超出时明确报错。本机历史 1001 条消息中，最长约 1.2 万字符。
+- 投递时不再向桥接借用连接信息，也不再有 `relay_caller` 暂缓。桥接暂时只用于读取 Codex 额度。
+
+测试：新增 `test/codex-queue.test.mjs`（4 项），使用记录参数的假 codex 程序，覆盖正文原样传参、无确认行仍视为已排队、拒绝时不回显正文、超时为未知、超长与无效输入不启动进程。全量 462 项中 461 项通过，未通过的仍是启动脚本测试（代码页问题）。
+
 ## 2026-12-01 消息阻塞排查与第一阶段修复
 
 用户反馈消息被“权限检查”之类的机制阻塞。查询本机 11 月 10 日以来的 169 条消息：中位等待 0.4 秒，但有 9 条超过 10 秒，最长超过 6 小时。逐条核对原因：
