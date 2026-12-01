@@ -1,5 +1,18 @@
 # Validation and supported scope
 
+## 2026-12-01 Claude 桌面 App 的聊天接入
+
+桌面 App 的聊天界面不能被外部推送消息，Code 标签页里运行的则是普通的 Claude Code 会话，走跨会话消息通道。为了让聊天界面也能参与协作，新增一种只拉取、不推送的接收方：
+
+- 地址固定为 `desktop:claude-chat`。桌面 App 为所有聊天只启动一个 MCP 进程，所以全部聊天共用这一个地址，显示名为“Claude 桌面聊天”。它归属安装目录，因此仍受访问策略约束。
+- 发给它的消息照常进入 FIFO 队列，投递时只存入收件箱，状态记为已提交。聊天调用 `check_messages`（MCP `--client desktop` 模式）时，按时间顺序读取未读消息，每次最多 20 条；读过的消息标为已读，不再返回。内容带发送方地址，便于回复。
+- 聊天用 `send_message` 发消息时，发送方就是这个地址；接收会话可以直接回复到 `desktop:claude-chat`。
+- 桌面模式只提供这两个工具，没有维护回执和会话接口。桌面聊天不参与会话发现和监控，它收发的消息会显示在通信记录中。
+
+经用户批准，在 `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json` 中加入 `plexus` MCP（Microsoft Store 版 6.28899.6.0）。修改时桌面 App 没有运行，原文件备份在 `.plexus-config-backup/`，其他设置没有变化。
+
+测试：新增 `test/desktop-chat.test.mjs`（3 项），覆盖地址与适配器、发给聊天的消息只读取一次、聊天回复会话、其他客户端没有收件箱、桌面 MCP 的工具列表。全量 465 项中 464 项通过，未通过的仍是启动脚本测试（代码页问题）。桌面 App 中的实际调用尚未验证，需要重新打开桌面 App 后确认。
+
 ## 2026-12-01 Codex 消息改走 `codex queue`
 
 原先发给 Codex 的消息走 Codex App 自带 app tools 中的 `send_message_to_thread`，需要借用另一个已加载 Plexus MCP 的 Codex 会话的连接和身份。那个 Codex 实例退出后（页面显示“Codex 待连接”），发不出消息；找不到不同于接收方的代发会话时，消息也会暂缓（`relay_caller`）。

@@ -238,6 +238,25 @@ env_vars = ["CODEX_APP_TOOLS_PIPE_PATH", "CODEX_THREAD_ID", "CODEX_MCP_NODE_PATH
 }
 ```
 
+Claude Code CLI 和桌面 App 的 **Code** 标签页运行的都是 Claude Code 会话，使用同一份配置，收发方式与 VS Code 中的会话相同。原生 Windows 需要 Claude Code 2.1.234 或更新版本。
+
+### Claude 桌面 App 的聊天
+
+桌面 App 的聊天界面无法被推送消息，因此按“收件箱”工作：所有聊天共用地址 `desktop:claude-chat`，其他会话发给这个地址的消息先保存下来，在聊天中调用 `check_messages` 时读取，每条只返回一次。在桌面 App 的 `claude_desktop_config.json` 中合并以下配置，然后完全退出并重新打开桌面 App。Microsoft Store 版的配置文件位于 `%LOCALAPPDATA%\Claude-Data\claude_<包标识>\`，其他安装方式位于 `%APPDATA%\Claude\`：
+
+```json
+{
+  "mcpServers": {
+    "plexus": {
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": ["C:/Tools/Plexus/bin/plexus.mjs", "mcp", "--client", "desktop"]
+    }
+  }
+}
+```
+
+聊天中提供 `send_message` 和 `check_messages` 两个工具，没有维护回执和会话接口。桌面聊天不会出现在管理页的会话列表中，它收发的消息会显示在通信记录里。
+
 重新加载对应客户端的 MCP 配置，完成客户端要求的信任或权限确认，并检查 `plexus` 是否已连接。配置样例也保存在 [Codex](examples/codex.config.toml) 与 [Claude](examples/claude.mcp.json) 文件中。
 
 ### 让会话调用 MCP
@@ -250,13 +269,14 @@ message：请审查刚才的方案，完成后通过 Plexus 回复本会话。
 调用后告诉我投递结果。
 ```
 
-本项目提供三个业务工具：
+本项目提供以下业务工具：
 
 | 工具 | 参数 | 用途 |
 | --- | --- | --- |
 | `send_message` | `to`、`message` | 向指定会话发送消息。 |
 | `context_checkpoint` | `cycleId`、`stage`、`receiptToken`、`documentPath` | 在收到维护请求后，确认交付或恢复阶段。 |
 | `session_interface` | 无 | 取得本会话的[会话接口](#会话接口让外部程序唤醒会话)，交给外部程序在完成后唤醒本会话。 |
+| `check_messages` | 无 | 仅 Claude 桌面聊天：读取发给 `desktop:claude-chat`、尚未读过的消息。 |
 
 会话发现和通信历史由用户在管理页查看，agent 根据用户提供的地址工作。维护回执所需参数由系统下发，日常发消息只需使用 `send_message`。
 
@@ -466,7 +486,7 @@ Codex、Claude 按恢复判据处理未完成提示；OpenCode 对已提交但�
 node --test test/*.test.mjs
 ```
 
-截至 **2026-12-01**，完整自动检查共 **462 项，461 项通过**。未通过的一项是启动脚本测试：在中文代码页下，cmd 无法解析中文脚本文件名，与功能无关。回归覆盖子目录接入继承与撤回、重连与额度接续、取消与新输入竞态、未知投递的原生回执核对、原生暂存与过期的回传、会话接口、空闲时的资源占用、更名后的数据迁移、大会话快照、两阶段回执、一次压缩、FIFO，以及思考强度和权限变化后继承当前设置。
+截至 **2026-12-01**，完整自动检查共 **465 项，464 项通过**。未通过的一项是启动脚本测试：在中文代码页下，cmd 无法解析中文脚本文件名，与功能无关。回归覆盖子目录接入继承与撤回、重连与额度接续、取消与新输入竞态、未知投递的原生回执核对、原生暂存与过期的回传、会话接口、空闲时的资源占用、更名后的数据迁移、大会话快照、两阶段回执、一次压缩、FIFO，以及思考强度和权限变化后继承当前设置。
 
 Codex、Claude 和 OpenCode 均有软/硬维护的原生验收记录；浏览器检查覆盖状态反馈、继续操作、消息队列及 390px 布局。版本、原生异常和恢复过程分别保存在 [验证范围](docs/VALIDATION.md)，本地原始日志不随源码发布。
 

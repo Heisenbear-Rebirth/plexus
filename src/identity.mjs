@@ -10,13 +10,15 @@ export async function detectSender({ client, metadata = {} } = {}) {
   if (typeof turn === 'string') { try { turn = JSON.parse(turn); } catch { turn = null; } }
   const codexId = metadata['openai/threadId'] || metadata['openai/thread_id'] || turn?.thread_id;
   const chosen = client || process.env.PLEXUS_CLIENT || (codexId ? 'codex' : null);
+  // Claude Desktop starts one MCP process for all chats; they share one address.
+  if (chosen === 'desktop') return { client: 'desktop', id: 'claude-chat' };
   if (chosen === 'opencode') throw new Error('OpenCode 请使用原生插件 plexus_send_message 发送消息、plexus_context_checkpoint 提交维护回执；共享 CLI/MCP 不提供可验证的会话身份。');
   if (chosen === 'codex' || (!chosen && process.env.CODEX_THREAD_ID && !process.env.CLAUDE_CODE_ENTRYPOINT)) {
     const id = codexId || process.env.CODEX_THREAD_ID;
     if (!id) throw new Error('当前进程没有 Codex 会话身份。');
     return { client: 'codex', id };
   }
-  if (chosen && chosen !== 'claude') throw new Error('客户端类型必须是 codex 或 claude。');
+  if (chosen && chosen !== 'claude') throw new Error('客户端类型必须是 codex、claude 或 desktop。');
   // Match a real ancestor process to Claude's live registry. No arbitrary --from flag.
   const ancestors = await processAncestors();
   const directory = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'sessions');
