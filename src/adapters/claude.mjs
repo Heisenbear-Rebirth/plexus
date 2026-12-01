@@ -421,12 +421,11 @@ export async function sendClaudeMessage({ targetId, text, messageId = randomUUID
   await validateProcessLifetime(record, key);
   // Read the sender at dispatch, including for messages that waited in a queue.
   // Never infer its permission class from the recipient or from message text.
+  // An unknown class is not a reason to keep the message: with
+  // crossSessionInbound "accept" the receiver delivers it regardless, and a
+  // receiver that compares classes holds it natively and reports that.
   let permissionClass = null;
-  try { if (typeof readSenderPermissionClass === 'function') permissionClass = await readSenderPermissionClass(); }
-  catch { throw fault('CLAUDE_SENDER_STATE_UNAVAILABLE', 'Could not verify the sender permission class before submission.'); }
-  if (typeof readSenderPermissionClass === 'function' && !['bypass', 'prompting'].includes(permissionClass))
-    return { status: 'deferred', notSubmitted: true, reason: 'sender_permissions_unknown',
-      detail: '尚未确认发送方的原生权限模式，消息保留在本地队列。若发送方是 OpenCode，请在任务结束后重启原生后端以加载权限声明修复。' };
+  if (typeof readSenderPermissionClass === 'function') permissionClass = await Promise.resolve().then(readSenderPermissionClass).catch(() => null);
   const content = claudePeerEnvelope(text, permissionClass);
   if (Buffer.byteLength(content, 'utf8') > MAX_CLAUDE_MESSAGE_BYTES) throw fault('CLAUDE_MESSAGE_TOO_LARGE', 'Claude peer message including its native envelope exceeds the size limit.');
   const frame = { type: 'user', session_id: exactId, uuid: messageId, priority: 'next', message: { role: 'user', content } };

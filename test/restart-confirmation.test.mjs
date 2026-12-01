@@ -25,37 +25,31 @@ async function fixture(t, client = 'claude') {
   return { root, session, runtime, sample, reboot, queue, decide, get store() { return store; }, get gate() { return store.restartConfirmation; } };
 }
 
-for (const client of ['codex', 'claude', 'opencode']) test(`${client}: prior queue needs boot-scoped consent, which may precede the client connection`, async t => {
+for (const client of ['codex', 'claude', 'opencode']) test(`${client}: messages queued before a restart are delivered after it without consent`, async t => {
   const h = await fixture(t, client), message = h.queue(); await h.reboot(); const key = sessionKey(h.session);
-  assert.equal(h.store.claimNext(key), null); assert.equal(h.gate.list().length, 1);
-  h.decide('defer'); assert.equal(h.store.claimNext(key), null); assert.equal(h.gate.list()[0].status, 'deferred');
-  h.decide(); assert.equal(h.store.claimNext(key), null, 'old connected snapshot is not a current connection');
-  h.runtime.connected = false; h.runtime.activity = 'offline'; h.sample(); assert.equal(h.store.claimNext(key), null);
-  h.runtime.connected = true; h.runtime.activity = 'idle'; h.sample();
+  assert.equal(h.gate.list().length, 0, 'an ordinary queue asks for nothing');
   const item = h.store.claimNext(key); assert.equal(item.id, message.id); h.store.finishOutbox(item.id, { status: 'submitted' });
   assert.equal(h.store.claimNext(key), null);
-  h.queue(); await h.reboot(); assert.equal(h.store.claimNext(key), null); assert.equal(h.gate.list().length, 1);
 });
 
-for (const queued of [false, true]) test(`cancelling maintenance removes its obsolete restart confirmation ${queued ? 'while retaining queue consent' : 'without blocking future work'}`, async t => {
+for (const queued of [false, true]) test(`cancelling maintenance removes its obsolete restart confirmation ${queued ? 'and keeps messages the user chose to hold' : 'without blocking future work'}`, async t => {
   const h = await fixture(t);
   const cycle = h.store.createCycle({ session: h.session, state: 'needs_attention', reason: '设置待确认', previousState: 'restoring' });
   if (queued) h.queue();
   await h.reboot(); const old = h.gate.list();
   h.store.releaseCycle(cycle.id, { cancel: true, releaseMessages: false });
   assert.equal(h.store.cycle(cycle.id).state, 'cancelled');
-  assert.deepEqual(h.gate.get(h.session).work.map(w => w.key), queued ? ['queue'] : []);
-  assert.equal(h.gate.blocks(h.session), queued);
-  assert.equal(h.gate.list().length, Number(queued));
+  assert.deepEqual(h.gate.get(h.session).work, []);
+  assert.equal(h.gate.blocks(h.session), false); assert.equal(h.gate.list().length, 0);
   assert.throws(() => h.decide('approve', old), /改变/);
   if (queued) {
     assert.equal(h.store.queueState(h.session).held, 1);
-    assert.equal(h.store.claimNext(sessionKey(h.session)), null);
+    assert.equal(h.store.claimNext(sessionKey(h.session)), null, 'held messages wait for a manual release');
   }
 });
 
 test('consent is atomic, rejects stale boot/revision or duplicate selections, and does not authorize newly discovered work', async t => {
-  const h = await fixture(t); h.queue(); await h.reboot(); const old = h.gate.list();
+  const h = await fixture(t); await h.reboot(); h.gate.require(h.session, 'maintenance:old-cycle', '接续维护'); const old = h.gate.list();
   h.gate.require(h.session, 'quota:new-failure', '额度恢复后继续');
   assert.throws(() => h.decide('approve', old), /改变/); assert.equal(h.gate.blocks(h.session), true);
   assert.throws(() => h.decide('approve', [h.gate.list()[0], h.gate.list()[0]]), /格式/);
@@ -65,7 +59,9 @@ test('consent is atomic, rejects stale boot/revision or duplicate selections, an
 });
 
 test('defer survives page refresh and a subsequent service boot asks again without dropping queued data', async t => {
-  const h = await fixture(t); const message = h.queue(); await h.reboot(); h.decide('defer');
+  const h = await fixture(t);
+  h.store.createCycle({ session: h.session, state: 'needs_attention', reason: '设置待确认', previousState: 'restoring' });
+  const message = h.queue(); await h.reboot(); h.decide('defer');
   const saved = h.gate.list(); assert.equal(saved[0].status, 'deferred'); assert.deepEqual(h.gate.list(), saved);
   await h.reboot(); assert.equal(h.gate.list()[0].status, 'pending'); assert.equal(h.store.getMessage(message.id).text, 'retained');
 });

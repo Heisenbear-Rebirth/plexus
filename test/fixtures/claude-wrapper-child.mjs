@@ -48,7 +48,10 @@ createInterface({ input: process.stdin }).on('line', async line => {
   }
   if (message.type === 'fixture_release_checkpoint' && checkpointRequest && process.env.PLEXUS_FIXTURE_MANAGER_PATH) {
     const args = checkpointRequest; checkpointRequest = null;
-    if (!resolve(args.documentPath).startsWith(resolve('.') + sep)) throw Error('Fixture document left its workspace');
+    // Windows paths compare without case: the VS Code cwd uses "e:", the
+    // manager may write the same document as "E:".
+    const fold = path => process.platform === 'win32' ? path.toLowerCase() : path;
+    if (!fold(resolve(args.documentPath)).startsWith(fold(resolve('.') + sep))) throw Error('Fixture document left its workspace');
     if (args.stage === 'handoff') { await mkdir(dirname(args.documentPath), { recursive: true }); await writeFile(args.documentPath, 'Deterministic original task handoff'); }
     const manager = JSON.parse(await readFile(process.env.PLEXUS_FIXTURE_MANAGER_PATH, 'utf8'));
     const response = await fetch(manager.url + '/api/checkpoint', { method: 'POST', headers: { authorization: 'Bearer ' + manager.token, 'content-type': 'application/json' },

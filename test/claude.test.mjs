@@ -84,20 +84,25 @@ test(`Claude sender uses published peer auth, exact target and supplied text aga
   const endpointHash = createHash('sha256').update(process.platform === 'win32' ? endpoint.toLowerCase() : endpoint).digest('hex');
   await registry(root, id, cwd, { messagingSocketPath: endpoint });
   await writeFile(path.join(root, 'sessions', `${process.pid}.${endpointHash}.key`), JSON.stringify({ peerToken: token }));
-  let resolveReceived;
-  let rejectReceived;
-  const received = new Promise((resolve, reject) => { resolveReceived = resolve; rejectReceived = reject; });
+  // Each connection delivers one auth line and one frame, in arrival order.
+  const arrived = [], waiting = [];
+  const settle = (outcome) => { const waiter = waiting.shift(); if (waiter) waiter(outcome); else arrived.push(outcome); };
+  const nextConnection = () => new Promise((resolve, reject) => {
+    const take = ({ lines, error }) => (error ? reject(error) : resolve(lines));
+    if (arrived.length) take(arrived.shift()); else waiting.push(take);
+  });
   const peers = new Set();
   const server = createServer((socket) => {
     peers.add(socket);
     socket.once('close', () => peers.delete(socket));
-    let input = '';
+    let input = '', done = false;
     socket.setEncoding('utf8');
     socket.on('data', (chunk) => {
       input += chunk;
       const lines = input.trim().split('\n');
-      if (lines.length >= 2) {
-        try { resolveReceived(lines.map((line) => JSON.parse(line))); } catch (error) { rejectReceived(error); }
+      if (lines.length >= 2 && !done) {
+        done = true;
+        try { settle({ lines: lines.map((line) => JSON.parse(line)) }); } catch (error) { settle({ error }); }
       }
     });
     socket.on('error', () => {});
@@ -110,12 +115,14 @@ test(`Claude sender uses published peer auth, exact target and supplied text aga
   const messageId = randomUUID();
   const text = '[From Codex test adapter]\nHere is a finding. No reply instruction has been added.';
   const permissionClass = namespace ? 'bypass' : 'prompting'; let permissionReads = 0;
-  const deferred = await sendClaudeMessage({ targetId: id, text, messageId, configDir: root, readSenderPermissionClass: async () => null });
-  assert.equal(deferred.status, 'deferred'); assert.equal(deferred.notSubmitted, true); assert.equal(peers.size, 0);
+  const within = (promise) => { let timer; return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Local mock inbox did not receive the frames.')), 2000); })]).finally(() => clearTimeout(timer)); };
+  // An unknown sender class does not keep the message: it is sent without one.
+  const unknown = await sendClaudeMessage({ targetId: id, text, messageId: randomUUID(), configDir: root, readSenderPermissionClass: async () => null });
+  assert.equal(unknown.status, 'submitted');
+  assert.equal((await within(nextConnection()))[1].message.content, `<cross-session-message>\n${text}\n</cross-session-message>`);
   const result = await sendClaudeMessage({ targetId: id, text, messageId, configDir: root,
     readSenderPermissionClass: async () => { permissionReads++; return permissionClass; } });
-  const timeout = setTimeout(() => rejectReceived(new Error('Local mock inbox did not receive the frames.')), 2000);
-  const [auth, frame] = await received.finally(() => clearTimeout(timeout));
+  const [auth, frame] = await within(nextConnection());
   assert.deepEqual(auth, { type: 'auth', token });
   assert.equal(frame.type, 'user');
   assert.equal(frame.session_id, id);

@@ -339,7 +339,12 @@ if (enabled) {
             || body.sessionId !== state.sessionId || body.instanceId !== instanceId || !/^[0-9a-f-]{36}$/i.test(body.messageId || '')
             || !['prepare', 'cancel'].includes(body.action)) return reply(response, 400, { error: 'Invalid peer observation request.' });
           if (body.action === 'cancel') { state.forgetPeer(body.messageId); persist(); return reply(response, 200, { status: 'cancelled' }); }
-          if (quotaJournal?.pending || state.selectionPending) return reply(response, 200, { status: 'deferred', notSubmitted: true, reason: 'receiver_unavailable', detail: quotaJournal?.reason || '正在同步当前模型和思考设置，稍后自动重试。' });
+          // Only a pre-restart quota failure still being verified holds a peer
+          // message: it would otherwise start the turn that auto-continue needs.
+          // Unread model settings do not: Claude reads peer messages between
+          // tool calls, and a session busy since its panel opened never
+          // finished reading them, so its messages waited for the whole turn.
+          if (quotaJournal?.pending) return reply(response, 200, { status: 'deferred', notSubmitted: true, reason: 'receiver_unavailable', detail: quotaJournal.reason || '正在核对退出前的额度中断记录，稍后自动重试。' });
           if (state.quota) return reply(response, 200, { status: 'deferred', notSubmitted: true, runtime: publicState() });
           await Promise.race([syncPeerInbound(access.acceptCrossMode), new Promise(resolve => setTimeout(resolve, 3000))]);
           state.expectPeer(body.messageId); persist(); return reply(response, 200, { status: 'ready' });

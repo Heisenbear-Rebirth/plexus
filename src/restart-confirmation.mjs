@@ -32,7 +32,8 @@ export class RestartConfirmation {
       const quota = this.store.getSetting('quota-recovery:' + keyOf(session));
       if (resumableQuota(quota)) this.require(session, 'quota:' + (quota.eventId || quota.turnId), '额度恢复后接续原任务');
       else if (runtime?.quota) this.require(session, 'quota:' + runtime.quota.turnId, '核对额度中断并接续');
-      if (queued.some(row => row.target_key === keyOf(session))) this.require(session, 'queue', '恢复此前保留的消息队列');
+      // Ordinary queued messages need no consent: they are delivered once the
+      // receiver is reachable, as they would have been without the restart.
     }
   }
   require(session, workKey, label) {

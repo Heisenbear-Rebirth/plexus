@@ -59,7 +59,10 @@ test('workspace scope resolves custom membership, respects case, preserves missi
 test('group HTTP endpoints enforce CSRF, server-resolved members, revisions and restart persistence',async t=>{
   const root=await scratch(t),other=join(root,'other');await mkdir(other);
   const sessions=[{...a,cwd:root},{...b,cwd:other}];let sends=0;
-  const adapters=Object.fromEntries(['claude','codex'].map(client=>[client,{list:async({directory})=>({sessions:sessions.filter(s=>s.client===client&&s.cwd===directory),warnings:[]}),send:async()=>{sends++;throw Error('No sends expected');}}]));
+  // Like the real adapters, directories compare without case on Windows: the
+  // service passes realpath ("E:"), the test cwd may be "e:".
+  const same=(x,y)=>process.platform==='win32'?x.toLowerCase()===y.toLowerCase():x===y;
+  const adapters=Object.fromEntries(['claude','codex'].map(client=>[client,{list:async({directory})=>({sessions:sessions.filter(s=>s.client===client&&same(s.cwd,directory)),warnings:[]}),send:async()=>{sends++;throw Error('No sends expected');}}]));
   let manager=await startServer({root,port:0,startMonitoring:false,adapters});
   try{
     manager.store.saveDirectory({path:other,normalized:other.toLowerCase()});let config=await(await fetch(manager.url+'/api/config')).json();
