@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { visibleAddresses, messageMatches, autoCompressEnabled, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, recordedCodexWorking } from '../public/ui-state.mjs';
+import { visibleAddresses, messageMatches, autoCompressEnabled, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, recordedCodexWorking, claudeAttachHint } from '../public/ui-state.mjs';
 import { ContextMonitor } from '../src/context-monitor.mjs';
 import { ManagementStore } from '../src/management-store.mjs';
 import { PlexusService } from '../src/service.mjs';
@@ -159,4 +159,14 @@ test('a Codex CLI turn recorded in the last 10 minutes shows as working; a stale
   assert.equal(recordedCodexWorking(cli('task_started', '2026-12-02T13:29:00Z', true), now), false, 'a connected runtime reports its own activity');
   assert.equal(recordedCodexWorking(cli('task_started', 'not a time'), now), false);
   assert.equal(recordedCodexWorking({ ...cli('task_started', '2026-12-02T13:29:00Z'), client: 'claude' }, now), false);
+});
+
+test('a running Claude session without a connection gets the hint that fits how it was opened', () => {
+  const live = { client: 'claude', live: true, monitoring: { runtime: { connected: false } } };
+  assert.equal(claudeAttachHint({ ...live, entrypoint: 'claude-vscode', controlAccess: { directoryEnabled: true } }).kind, 'reopen');
+  assert.equal(claudeAttachHint({ ...live, entrypoint: 'claude-vscode', controlAccess: { directoryEnabled: false } }).kind, 'disabled');
+  assert.equal(claudeAttachHint({ ...live, entrypoint: 'cli' }).kind, 'messaging');
+  assert.equal(claudeAttachHint({ ...live, monitoring: { runtime: { connected: true } } }), null);
+  assert.equal(claudeAttachHint({ ...live, live: false }), null);
+  assert.equal(claudeAttachHint({ ...live, client: 'codex' }), null);
 });

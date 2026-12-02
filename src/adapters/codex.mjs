@@ -6,7 +6,6 @@ import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { readAccessPolicy } from '../access-policy.mjs';
 
-const LIVE_STATUS_WARNING = 'Codex history metadata does not report whether a conversation is currently running; live status is unknown.';
 const USER_SESSION_SOURCES = new Set(['cli', 'vscode', 'exec', 'mcp', 'app', 'desktop']);
 const MAX_SESSION_NAME_LENGTH = 120;
 
@@ -128,8 +127,10 @@ async function readSessions({ codexHome, id } = {}) {
         continue;
       }
       // Never SELECT *: these tables also contain prompts, previews and history paths.
-      const found = columns.has('source') ? [LIVE_STATUS_WARNING]
-        : [`Codex history schema in ${entry.name} cannot identify user conversations; unverified rows are hidden.`, LIVE_STATUS_WARNING];
+      // History never says whether a conversation is running; that is shown per
+      // session from its runtime or record file, not as a page-wide warning.
+      const found = columns.has('source') ? []
+        : [`Codex history schema in ${entry.name} cannot identify user conversations; unverified rows are hidden.`];
       const selected = ['id', 'name', 'title', 'cwd', 'updated_at_ms', 'updated_at', 'created_at_ms', 'created_at', 'source', 'thread_source', 'agent_role', 'agent_path']
         .filter((column) => columns.has(column));
       database.function('plexus_directory_allowed', { deterministic: true }, cwd => policy.permits(plainDirectory(cwd || '')) ? 1 : 0);

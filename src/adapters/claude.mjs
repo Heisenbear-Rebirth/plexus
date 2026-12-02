@@ -248,6 +248,9 @@ function combine(metadata, records = []) {
     // Claude keeps busy/idle in its own registry for every entry point, so
     // sessions without the Plexus wrapper still show whether they are working.
     ...(live && ['busy', 'idle'].includes(record?.status) ? { nativeActivity: record.status === 'busy' ? 'running' : 'idle' } : {}),
+    // Only VS Code panels can run through the Plexus wrapper; CLI and desktop
+    // sessions are reached through their inbox alone.
+    ...(live && /^[a-z0-9-]{1,40}$/.test(record?.entrypoint || '') ? { entrypoint: record.entrypoint } : {}),
   };
 }
 

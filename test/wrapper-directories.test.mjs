@@ -77,3 +77,22 @@ test('a refused scope change leaves persisted permissions unchanged', async t =>
   await h.settings.set(parent, false, { recursive: true });
   assert.equal(wrapperEnabledFor(await readWrapperDirectories(h.root), parent), false);
 });
+
+test('Claude control is on by default for managed directories, and a directory switched off stays off', async t => {
+  const root = await mkdtemp(join(resolve('.plexus'), 'wrapper-default-'));
+  t.after(async () => { assert.ok(root.startsWith(resolve('.plexus') + sep)); await rm(root, { recursive: true, force: true }); });
+  const settings = new WrapperDirectorySettings(root);
+  const work = 'E:/Default/Work', off = 'E:/Default/Off', parent = 'E:/Default/Parent', child = 'E:/Default/Parent/Child';
+  await settings.set(off, false);
+  await settings.set(parent, false, { recursive: true });
+  await settings.enableByDefault([{ path: work }, { path: off }, { path: child }, { path: 'E:/Default/Tree', recursive: true }]);
+  const config = await readWrapperDirectories(root);
+  assert.equal(config.enabled, true);
+  assert.equal(wrapperEnabledFor(config, work), true, 'a new managed directory is enabled');
+  assert.equal(wrapperEnabledFor(config, 'E:/Default/Tree/nested'), true, 'a recursive directory covers its children');
+  assert.equal(wrapperEnabledFor(config, off), false, 'an explicit off is kept');
+  assert.equal(wrapperEnabledFor(config, child), false, "a parent's recursive off is kept");
+  const before = JSON.stringify(config);
+  await settings.enableByDefault([{ path: work }, { path: off }]);
+  assert.equal(JSON.stringify(await readWrapperDirectories(root)), before, 'running it again changes nothing');
+});

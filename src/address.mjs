@@ -29,6 +29,7 @@ export function publicSession(session) {
     status: session.status || 'unknown', live: Boolean(session.live), updatedAt: session.updatedAt || null,
     address: sessionAddress(session), displayAddress: displayAddress(session),
     ...(session.nativeActivity ? { nativeActivity: session.nativeActivity } : {}),
+    ...(session.entrypoint ? { entrypoint: session.entrypoint } : {}),
   };
 }
 export function messageEnvelope(from, text, id) {

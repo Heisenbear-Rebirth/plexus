@@ -3,8 +3,9 @@ import { setupRestartConfirmation } from './restart-confirmation.mjs';
 import { setupPeerSettings } from './peer-settings.mjs';
 import { setupSessionHook } from './session-hook.mjs';
 import { setupMotion, revealPanel, syncTabIndicator } from './ui-state.mjs';
+import { createContextRing, updateContextRing } from './context-ring.mjs';
 let { maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = await import('./maintenance-view.mjs');
-import { addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking } from './ui-state.mjs';
+import { addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking, claudeAttachHint } from './ui-state.mjs';
 const $ = id => document.getElementById(id);
 setupMotion();
 const state = { config: null, codex: null, online: true, mode: 'directories', directories: [], groups: [], sessions: [],
@@ -221,9 +222,9 @@ function commit(session){const value=editor(session);value.editing=false;if(!val
 function buildCard(session){
   const key=addressOf(session),value=editor(session),card=el('section','session-card');card.dataset.address=key;
   const summary=el('div','session-summary'),head=el('div','session-head'),badge=el('span','activity-badge');head.append(el('h3','','上下文与状态'),badge);
-  const usage=el('div','usage-summary'),amount=el('strong','usage-number','—'),info=el('div','usage-info'),tokens=el('span'),model=el('span');info.append(tokens,model);usage.append(amount,info);
+  const usage=el('div','usage-summary'),amount=el('strong','usage-number','—'),info=el('div','usage-info'),tokens=el('span'),model=el('span');info.append(tokens,model);const ring=createContextRing(),figures=el('div','usage-figures');figures.append(amount,info);usage.append(ring,figures);
   const meter=el('meter','usage-meter');meter.min=0;meter.max=100;meter.setAttribute('aria-label','上下文占用');
-  const freshness=el('div','freshness'),identity=el('details','identity session-disclosure');identity.append(el('summary','','会话详情'),el('code','',session.id));summary.append(head,usage,meter,freshness,identity);
+  const freshness=el('div','freshness'),identity=el('details','identity session-disclosure');identity.append(el('summary','','会话详情'),el('code','',session.id));summary.append(head,usage,freshness,identity);
   const controls=el('div','compression-controls'),row=el('div','setting-row'),setting=el('div');setting.append(el('strong','','自动管理'),el('p','','保存进度、整理上下文并接续任务'));
   const toggle=button('','switch',()=>{value.draft.autoCompress=!value.draft.autoCompress;commit(session);});toggle.setAttribute('role','switch');toggle.setAttribute('aria-label','启用自动管理');toggle.setAttribute('aria-checked',String(value.draft.autoCompress));row.append(setting,toggle);controls.append(row);
   const thresholdSettings=el('details','threshold-settings'),thresholdHeading=el('summary'),thresholdSummary=el('span','threshold-summary');
@@ -248,7 +249,7 @@ function buildCard(session){
   const extra=el('div','session-extra'),actions=el('div','session-actions'),cycle=el('div','cycle-controls');extra.setAttribute('aria-label','当前会话状态');extra.append(el('h3','status-eyebrow','当前状态'));
   actions.append(button('查看连接','button',()=>showConnectionHelp(session.client,state.directories.find(d=>d.id===session.directoryIds?.[0])?.id)),button('更新状态','button',async e=>{const target=e.currentTarget;target.disabled=true;try{await refreshMaintenanceView();await post('/api/runtime',{address:key,native:true});await loadMonitoring();}catch(error){toast(error.message);}finally{target.disabled=false;}}));
   if(session.missing)actions.lastChild.disabled=true;
-  extra.append(cycle,actions);card.append(extra,summary,controls);state.cards.set(key,{badge,amount,tokens,model,meter,freshness,toggle,fields,saveStatus,validation,retry,cycle,thresholdSettings,thresholdSummary,contextTitle,contextHint,signature:null});return card;
+  extra.append(cycle,actions);card.append(extra,summary,controls);state.cards.set(key,{badge,amount,tokens,model,meter,ring,freshness,toggle,fields,saveStatus,validation,retry,cycle,thresholdSettings,thresholdSummary,contextTitle,contextHint,signature:null});return card;
 }
 function refreshCards(){
   for(const [key,card]of state.cards){const session=members().find(s=>addressOf(s)===key);if(!session)continue;const value=editor(session),u=session.monitoring?.usage,r=session.monitoring?.runtime,a=activity(session),p=Number.isFinite(u?.usedTokens)&&u.contextWindowTokens>0?u.usedTokens*100/u.contextWindowTokens:null;
@@ -259,13 +260,13 @@ function refreshCards(){
       card.toggle.title=card.toggle.disabled?'等待已接入维护能力的原生插件':'';
     }
     setText(card.tokens,Number.isFinite(u?.usedTokens)?u.usedTokens.toLocaleString()+' / '+(u.contextWindowTokens>0?u.contextWindowTokens.toLocaleString():'容量未知')+' tokens':contextState?.label||'等待有效上下文统计');setText(card.model,r?.model||u?.model||'模型待确认');
-    card.meter.hidden=p===null;card.meter.value=p===null?0:Math.min(100,p);card.meter.low=value.draft.softPercent;card.meter.high=value.draft.hardPercent;card.meter.optimum=0;
+    updateContextRing(card.ring,p,{soft:Number(value.draft.softPercent),hard:Number(value.draft.hardPercent)});card.meter.hidden=p===null;card.meter.value=p===null?0:Math.min(100,p);card.meter.low=value.draft.softPercent;card.meter.high=value.draft.hardPercent;card.meter.optimum=0;
     setText(card.freshness,(r?.connected?(u?'最近统计 · ':'状态检查 · '):'离线快照 · ')+timestamp(u?.measuredAt||u?.queriedAt||u?.observedAt||session.monitoring?.observedAt)+(u?.historyChangedAfterMeasurement?' · 上下文已有后续变化':''));card.toggle.setAttribute('aria-checked',String(value.draft.autoCompress));
     for(const[field,control]of Object.entries(card.fields))if(!value.editing&&document.activeElement!==control.input&&document.activeElement!==control.range){control.input.value=Number.isFinite(Number(value.draft[field]))?value.draft[field]:'';control.range.value=value.draft[field];}
     setText(card.saveStatus,({saved:'已保存',saving:'保存中…',editing:'编辑中',error:'保存失败'})[value.status]||'');card.saveStatus.className='save-status '+value.status;card.validation.hidden=!value.error;setText(card.validation,value.error||'');card.retry.hidden=value.status!=='error';
     setText(card.thresholdSummary,'空闲 '+value.draft.softPercent+'% · 优先 '+value.draft.hardPercent+'%');
     if(value.error&&!validThresholds(Number(value.draft.softPercent),Number(value.draft.hardPercent)))card.thresholdSettings.open=true;
-    const q=session.monitoring?.quotaRecovery,c=session.cycle,signature=JSON.stringify([c,session.lastCycle,session.queueCount,session.queueState,session.monitoring?.restartConsent,q,r?.quota,r?.accountQuota,r?.quotaRestart,r?.peerDelivery,r?.pendingPeerMessages,r?.requiresReopen,r?.activity,r?.connected,r?.model,r?.effort,r?.permissionMode,r?.selectionPending,r?.selectionRead,r?.capabilities?.automaticMaintenance,r?.busy,session.policy]);if(signature===card.signature)continue;card.signature=signature;const panel=el('div');
+    const q=session.monitoring?.quotaRecovery,c=session.cycle,signature=JSON.stringify([c,session.lastCycle,session.queueCount,session.queueState,session.monitoring?.restartConsent,q,r?.quota,r?.accountQuota,r?.quotaRestart,r?.peerDelivery,r?.pendingPeerMessages,r?.requiresReopen,r?.activity,r?.connected,r?.model,r?.effort,r?.permissionMode,r?.selectionPending,r?.selectionRead,r?.capabilities?.automaticMaintenance,r?.busy,session.policy,session.live,session.entrypoint,session.controlAccess?.directoryEnabled]);if(signature===card.signature)continue;card.signature=signature;const panel=el('div');
     const quota=quotaView(session),peer=peerDeliveryView(session);
     if(r?.requiresReopen&&!quota)panel.append(el('p','cycle-title','接入需要更新'),el('p','cycle-reason',r.detail));
     if(quota) {
@@ -279,10 +280,14 @@ function refreshCards(){
     if(peer&&!quota&&!c){panel.append(el('p','cycle-title',peer.title),el('p','cycle-reason',peer.description),el('p','quota-next-action',peer.action));}
     if(!quota&&!peer&&!c&&!r?.requiresReopen){
       const blocked=autoCompressEnabled(session.policy)&&(r?.capabilities?.automaticMaintenance===false||session.monitoring?.decision?.action==='disabled');
+      const attach=claudeAttachHint(session);
+      if(attach){panel.append(el('p','cycle-title attach-'+attach.kind,attach.title),el('p','cycle-reason',attach.reason));if(session.queueCount)panel.append(el('p','last-cycle',session.queueCount+' 条消息等待发送。'));}
+      else{
       const title=!r?.connected?'等待原会话连接':blocked?'自动管理暂未就绪':activities[a]||'正在核对会话状态';
       const reason=!r?.connected?'打开原会话后可重新读取状态。':a==='waiting_permission'||a==='waiting_input'?'请在原会话中处理确认，完成后会继续。':blocked?contextState?.detail||session.monitoring?.decision?.reason||'当前原生状态尚不支持自动管理，请先核对原会话。':a==='unknown'?'正在核对原生状态，确认就绪后再继续自动管理。':autoCompressEnabled(session.policy)?'自动管理已开启，会按当前设置整理上下文并检测额度恢复。':'自动管理未开启，可在下方设置中开启。';
       panel.append(el('p','cycle-title',title),el('p','cycle-reason',reason));
       if(session.queueCount)panel.append(el('p','last-cycle',session.queueCount+' 条消息等待发送。'));
+      }
     }
     if(c){const view=maintenanceView(c,r),progress=el('ol','maintenance-progress');progress.setAttribute('aria-label','维护进度');
       view.stages.forEach((title,index)=>{const step=el('li',index<view.index?'complete':index===view.index?'current':'',title);if(index===view.index)step.setAttribute('aria-current','step');progress.append(step);});
@@ -377,7 +382,7 @@ async function checkServiceHealth(){
   catch{if(revision===serviceSuccessRevision)setServiceOnline(false);}
   finally{healthBusy=false;}
 }
-function openDirectory(directory){state.directoryDraft=directory?{...directory}:null;$('directory-title').textContent=directory?'项目设置':'添加目录';$('directory').value=directory?.path||'';$('directory').readOnly=Boolean(directory);$('directory-label').value=directory?.label===directory?.path?'':directory?.label||'';$('recursive').setAttribute('aria-checked',String(directory?.recursive===true));$('directory-control').setAttribute('aria-checked',String(directory?.claudeControlEnabled===true));$('directory-control-row').hidden=!directory;$('remove-directory').hidden=!directory;setError('directory-error');$('directory-dialog').showModal();}
+function openDirectory(directory){state.directoryDraft=directory?{...directory}:null;$('directory-title').textContent=directory?'项目设置':'添加目录';$('directory').value=directory?.path||'';$('directory').readOnly=Boolean(directory);$('directory-label').value=directory?.label===directory?.path?'':directory?.label||'';$('recursive').setAttribute('aria-checked',String(directory?.recursive===true));$('directory-control').setAttribute('aria-checked',String(directory?directory.claudeControlEnabled===true:true));$('directory-control-row').hidden=false;$('remove-directory').hidden=!directory;setError('directory-error');$('directory-dialog').showModal();}
 function openGroup(group,session,initial=[]){state.groupDraft={id:group?.id,revision:group?.revision||0,members:new Map((group?.members||initial).map(s=>[addressOf(s),s]))};if(session)state.groupDraft.members.set(addressOf(session),session);$('group-title').textContent=group?'编辑自定义项目':'新建自定义项目';$('group-name').value=group?.name||'';$('member-search').value='';$('delete-group').hidden=!group;setError('group-error');renderMemberPicker();$('group-dialog').showModal();}
 function renderMemberPicker(){const draft=state.groupDraft;if(!draft)return;const available=new Map(state.sessions.map(s=>[addressOf(s),s]));for(const[address,s]of draft.members)if(!available.has(address))available.set(address,s);const query=$('member-search').value.trim().toLocaleLowerCase(),focused=document.activeElement?.closest('.member-choice')?.dataset.address,scroll=$('member-list').scrollTop;$('member-list').replaceChildren();let count=0;
   for(const[address,s]of available){if(!matchesSearch(s,query))continue;count++;const picked=draft.members.has(address),choice=button('','member-choice',()=>{if(draft.members.has(address))draft.members.delete(address);else draft.members.set(address,s);renderMemberPicker();});choice.setAttribute('aria-pressed',String(picked));choice.setAttribute('aria-label','选择 '+name(s)+' · '+clientName(s.client));choice.dataset.address=address;const info=el('span','member-choice-info'),title=el('span');title.append(el('strong','',name(s)),el('span','session-client',clientName(s.client)));info.append(title,el('small','',s.cwd||s.id));choice.append(info,el('span','selection-mark',picked?'✓':'＋'));$('member-list').append(choice);}
@@ -389,7 +394,7 @@ $('confirm-form').addEventListener('submit',e=>{e.preventDefault();$('confirm-di
 for(const node of document.querySelectorAll('[data-close]'))node.addEventListener('click',()=>$(node.dataset.close).close());
 for(const id of ['recursive','directory-control'])$(id).addEventListener('click',()=>$(id).setAttribute('aria-checked',String($(id).getAttribute('aria-checked')!=='true')));
 $('directory-form').addEventListener('submit',async e=>{e.preventDefault();const save=$('save-directory');save.disabled=true;setError('directory-error');try{const result=await post('/api/directories',{path:$('directory').value.trim(),label:$('directory-label').value.trim(),recursive:$('recursive').getAttribute('aria-checked')==='true'});state.directories=result.directories;
-  if(state.directoryDraft&&($('directory-control').getAttribute('aria-checked')==='true')!==state.directoryDraft.claudeControlEnabled)await post('/api/directories/claude-control',{id:result.directory.id,enabled:$('directory-control').getAttribute('aria-checked')==='true'});
+  const saved=result.directories.find(d=>d.id===result.directory.id);if(saved&&($('directory-control').getAttribute('aria-checked')==='true')!==saved.claudeControlEnabled)await post('/api/directories/claude-control',{id:result.directory.id,enabled:$('directory-control').getAttribute('aria-checked')==='true'});
   $('directory-dialog').close();if(state.mode==='directories')state.picks.directories=result.directory.id;await loadSessions(true);toast('项目已保存');}catch(error){setError('directory-error',error.message);}finally{save.disabled=false;}});
 $('remove-directory').addEventListener('click',async()=>{const d=state.directoryDraft;if(!d||!await confirmRemoval('移除这个目录？','会话、通信历史和自定义分组成员会保留。'))return;try{await post('/api/directories/remove',{id:d.id});$('directory-dialog').close();await loadSessions(true);}catch(error){setError('directory-error',error.message);}});
 $('group-form').addEventListener('submit',async e=>{e.preventDefault();const draft=state.groupDraft;if(!draft)return;$('save-group').disabled=true;setError('group-error');try{const result=await post('/api/groups',{id:draft.id,name:$('group-name').value.trim(),members:[...draft.members.keys()],expectedRevision:draft.revision});state.groups=result.groups;$('group-dialog').close();state.mode='custom';state.picks.custom=result.group.id;state.selectedAddress=null;adoptProjects();remember();renderNavigation();renderWorkspace();updateScope();toast('自定义项目已保存');}catch(error){setError('group-error',error.message);}finally{$('save-group').disabled=false;}});

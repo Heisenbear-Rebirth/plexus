@@ -193,6 +193,19 @@ export function sessionConnected(session, options = {}) {
   return directoryConnection({ ...options, client: session.client, sessions: [session] }).connected === 1;
 }
 
+// What a running Claude session without a Plexus connection needs. Only VS
+// Code panels run through the wrapper, and only when they were opened after
+// the directory allowed it; CLI and desktop sessions are messaging-only.
+export function claudeAttachHint(session) {
+  if (session?.client !== 'claude' || !session.live || session.monitoring?.runtime?.connected) return null;
+  if (session.entrypoint && session.entrypoint !== 'claude-vscode') return { kind: 'messaging', title: '可以收发消息',
+    reason: 'Claude CLI 和桌面 App 的会话不经过 Plexus 接入程序：可以互发消息、显示忙闲，自动整理上下文只适用于 VS Code 面板。' };
+  if (session.controlAccess?.directoryEnabled === false) return { kind: 'disabled', title: '这个目录关闭了 Claude 连接',
+    reason: '在项目设置中打开“Claude 连接”，再重开这个面板即可接入。' };
+  return { kind: 'reopen', title: '重开面板即可接入',
+    reason: '这个 Claude 面板是在开启连接之前打开的。在 VS Code 中关闭并重新打开它即可接入 Plexus，对话会保留。' };
+}
+
 // A Codex CLI session runs its turns inside the CLI process, which offers no
 // status interface on Windows. Its record file shows an unfinished turn; one
 // still written to within 10 minutes is shown as working. A crashed CLI stops
