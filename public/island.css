@@ -1,0 +1,123 @@
+/* Plexus Dynamic Island. A single black shape morphs between three layers —
+   compact pill, alert, expanded list — with spring curves. Hover expansion
+   is critically damped; alerts arrive with a little bounce, as on iPhone. */
+:root {
+  color-scheme: dark;
+  --island: #000;
+  --label: #f5f5f7;
+  --label-2: rgba(235, 235, 245, .62);
+  --label-3: rgba(235, 235, 245, .38);
+  --row-hover: rgba(255, 255, 255, .08);
+  --row-active: rgba(255, 255, 255, .13);
+  --accent: #2ec4b0;
+  --blue: #3d9bff;
+  --green: #32d158;
+  --orange: #ff9f0a;
+  --yellow: #ffd60a;
+  --red: #ff5a4f;
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --spring: linear(0, .0596, .186, .3294, .4656, .584, .6819, .7601, .821, .8677, .9029, .9292, .9487, .963, .9734, .9809, .9864, .9903, .9931, .9951, 1);
+  --spring-bounce: linear(0, .0531, .1749, .3235, .4728, .608, .7222, .8134, .8829, .9333, .9682, .9909, 1.0046, 1.0119, 1.0148, 1.015, 1.0137, 1.0116, 1.0093, 1.0071, 1.0052, 1.0036, 1.0024, 1.0014, 1);
+  --morph: 520ms;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+body { font: 13px/1.4 var(--font); color: var(--label); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ——— The shape ——— */
+.island {
+  position: absolute; top: 8px; left: 50%; width: var(--w, 128px); height: var(--h, 36px); transform: translateX(-50%);
+  background: var(--island); border-radius: var(--r, 18px); overflow: hidden;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, .34), 0 2px 8px rgba(0, 0, 0, .22), inset 0 0 0 .5px rgba(255, 255, 255, .09);
+  transition: width var(--morph) var(--curve, var(--spring)), height var(--morph) var(--curve, var(--spring)), border-radius var(--morph) var(--curve, var(--spring));
+}
+/* Pressing the island squeezes it slightly, like a physical button. */
+.island:active { scale: .985; transition: scale 80ms ease-out; }
+.island.dragging { scale: 1.03; cursor: grabbing; box-shadow: 0 18px 50px rgba(0, 0, 0, .45), 0 4px 12px rgba(0, 0, 0, .25), inset 0 0 0 .5px rgba(255, 255, 255, .12); transition: scale 200ms var(--spring-bounce); }
+.layer {
+  position: absolute; top: 0; left: 50%; translate: -50% 0; opacity: 0; filter: blur(6px); scale: .94; pointer-events: none;
+  transition: opacity 220ms ease, filter 260ms ease, scale var(--morph) var(--spring);
+}
+.island[data-mode=compact] .compact, .island[data-mode=alert] .alert, .island[data-mode=expanded] .expanded {
+  opacity: 1; filter: none; scale: 1; pointer-events: auto; transition-delay: 70ms;
+}
+
+/* ——— Compact pill ——— */
+.compact { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 14px 0 10px; width: max-content; white-space: nowrap; }
+.compact-leading { display: flex; align-items: center; gap: 5px; }
+.compact-label { font-size: 12px; font-weight: 600; letter-spacing: .01em; font-variant-numeric: tabular-nums; }
+.compact-label.attention { color: var(--orange); }
+.compact .mini-ring { width: 18px; height: 18px; }
+.brand-mark {
+  width: 16px; height: 16px; border-radius: 5px; display: inline-block; flex-shrink: 0;
+  background: linear-gradient(155deg, #3cb8a6, #187065); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .25);
+}
+.idle-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+
+/* ——— Rings ——— */
+.context-ring { overflow: visible; display: block; }
+.context-ring circle { fill: none; }
+.ring-track { stroke: rgba(255, 255, 255, .16); stroke-width: 6; }
+.ring-value { stroke: var(--accent); stroke-width: 6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 22px 22px; transition: stroke-dasharray 600ms var(--spring), stroke 240ms ease; }
+.context-ring[data-level=warm] .ring-value { stroke: var(--yellow); }
+.context-ring[data-level=high] .ring-value { stroke: var(--orange); }
+.context-ring[data-level=unknown] .ring-value { stroke: transparent; }
+.ring-tick { display: none; }
+.ring-wrap { position: relative; display: inline-grid; place-items: center; flex-shrink: 0; }
+.ring-wrap[data-state=running]::after, .ring-wrap[data-state=attention]::after {
+  content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid var(--blue); opacity: 0;
+  animation: pulse 2.2s cubic-bezier(.65, 0, .35, 1) infinite;
+}
+.ring-wrap[data-state=attention]::after { border-color: var(--orange); animation-duration: 1.3s; }
+@keyframes pulse { 0% { opacity: .7; scale: .85; } 75%, 100% { opacity: 0; scale: 1.25; } }
+.ring-percent { position: absolute; font-size: 9px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--label-2); }
+
+/* ——— Alert ——— */
+.alert { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 360px; height: 72px; padding: 0 18px 0 16px; }
+.alert-ring .context-ring { width: 40px; height: 40px; }
+.alert-copy { display: grid; min-width: 0; }
+.alert-copy strong { font-size: 14px; font-weight: 650; letter-spacing: -.005em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alert-copy small { font-size: 12px; color: var(--label-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alert-badge { font-size: 11px; font-weight: 650; padding: 3px 9px; border-radius: 99px; white-space: nowrap; }
+.alert-badge.done { color: var(--green); background: rgba(50, 209, 88, .16); }
+.alert-badge.attention { color: var(--orange); background: rgba(255, 159, 10, .18); }
+.alert-badge.maintaining { color: var(--accent); background: rgba(46, 196, 176, .16); }
+.alert-badge.done::before { content: "✓ "; }
+
+/* ——— Expanded list ——— */
+.expanded { width: 400px; padding: 14px 10px 10px; }
+.expanded-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 8px 10px; }
+.expanded-brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 13px; letter-spacing: -.01em; }
+.expanded-summary { font-size: 11px; color: var(--label-2); font-variant-numeric: tabular-nums; }
+.session-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 372px; overflow: auto; scrollbar-width: none; }
+.session-row {
+  width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; text-align: left;
+  padding: 8px; border-radius: 14px; transition: background-color 140ms ease, scale 200ms var(--spring);
+}
+.session-row:hover { background: var(--row-hover); }
+.session-row:active { background: var(--row-active); scale: .98; transition-duration: 0s; }
+.session-row .context-ring { width: 36px; height: 36px; }
+.row-copy { display: grid; min-width: 0; }
+.row-copy strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-copy small { font-size: 11.5px; color: var(--label-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-state { font-size: 11px; font-weight: 650; padding: 3px 8px; border-radius: 99px; white-space: nowrap; color: var(--label-2); background: rgba(255, 255, 255, .08); }
+.row-state.running { color: var(--blue); background: rgba(61, 155, 255, .16); }
+.row-state.attention { color: var(--orange); background: rgba(255, 159, 10, .18); }
+.row-state.maintaining { color: var(--accent); background: rgba(46, 196, 176, .16); }
+.row-state.quota { color: var(--yellow); background: rgba(255, 214, 10, .14); }
+.row-state.idle { color: var(--green); background: rgba(50, 209, 88, .14); }
+.row-state.paused { color: var(--label-2); background: rgba(255, 255, 255, .08); }
+.session-empty { margin: 8px 8px 12px; color: var(--label-3); font-size: 12px; }
+.expanded-foot { display: flex; justify-content: center; padding-top: 8px; }
+.open-app { font-size: 12px; font-weight: 600; color: var(--label-2); padding: 6px 14px; border-radius: 99px; transition: background-color 140ms ease, color 140ms ease; }
+.open-app:hover { background: var(--row-hover); color: var(--label); }
+.open-app:active { background: var(--row-active); }
+
+@media (prefers-reduced-motion: reduce) {
+  .island { transition: none; }
+  .layer { transition: opacity 160ms ease; filter: none; scale: 1; }
+  .ring-wrap::after { animation: none !important; }
+  .ring-value { transition: none; }
+}
