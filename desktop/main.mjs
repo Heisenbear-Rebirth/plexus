@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const ADDRESS = /^(claude|codex|opencode|desktop):[A-Za-z0-9_-]{1,128}$/;
 const ISLAND = { width: 460, height: 560 };
+// The installer writes the same Run value when the user picks start at sign-in.
+const LOGIN = { name: 'Plexus', args: ['--hidden'] };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const hidden = process.argv.includes('--hidden');
 
@@ -20,27 +22,39 @@ const hidden = process.argv.includes('--hidden');
 // updates replace the code without touching `.plexus`, and MCP or VS Code
 // settings can keep pointing at the same paths.
 const sourceRoot = resolve(here, '..');
-if (!app.isPackaged) app.setPath('userData', join(sourceRoot, '.plexus', 'desktop'));
+if (process.env.PLEXUS_DESKTOP_DATA) app.setPath('userData', resolve(process.env.PLEXUS_DESKTOP_DATA));
+else if (!app.isPackaged) app.setPath('userData', join(sourceRoot, '.plexus', 'desktop'));
 const settingsFile = () => join(app.getPath('userData'), 'desktop-settings.json');
 let settings = { island: true, root: null };
 async function loadSettings() { try { settings = { ...settings, ...JSON.parse(await readFile(settingsFile(), 'utf8')) }; } catch {} }
 async function saveSettings() { await mkdir(dirname(settingsFile()), { recursive: true }); await writeFile(settingsFile(), JSON.stringify(settings, null, 2)); }
 
 async function bundledRoot() {
-  const target = join(app.getPath('appData'), '..', 'Local', 'Plexus', 'plexus'), source = join(process.resourcesPath, 'plexus');
+  const local = process.env.LOCALAPPDATA || join(app.getPath('home'), 'AppData', 'Local');
+  const target = join(local, 'Plexus', 'plexus'), source = join(process.resourcesPath, 'plexus');
   const marker = join(target, '.plexus-desktop-version');
   let current = null; try { current = (await readFile(marker, 'utf8')).trim(); } catch {}
   if (current !== app.getVersion()) {
-    for (const part of ['bin', 'src', 'public', 'plugins', 'scripts', 'package.json', 'README.md']) {
+    for (const part of ['bin', 'src', 'public', 'plugins', 'scripts', 'native', 'package.json', 'README.md']) {
       if (existsSync(join(source, part))) await cp(join(source, part), join(target, part), { recursive: true, force: true });
     }
     await writeFile(marker, app.getVersion());
   }
   return target;
 }
+const isRoot = path => typeof path === 'string' && existsSync(join(path, 'bin', 'plexus.mjs'));
+// A Plexus already serving on the default port (for example one started from a
+// cloned project) is used as is, and remembered, so the app never runs a
+// second service with its own data beside it.
+async function runningRoot() {
+  const config = await alive('http://127.0.0.1:47821/');
+  return config && isRoot(config.installationDirectory) ? resolve(config.installationDirectory) : null;
+}
 async function pickRoot() {
-  if (process.env.PLEXUS_ROOT && existsSync(join(process.env.PLEXUS_ROOT, 'bin', 'plexus.mjs'))) return resolve(process.env.PLEXUS_ROOT);
-  if (settings.root && existsSync(join(settings.root, 'bin', 'plexus.mjs'))) return settings.root;
+  if (isRoot(process.env.PLEXUS_ROOT)) return resolve(process.env.PLEXUS_ROOT);
+  const running = await runningRoot();
+  if (running) { if (running !== settings.root && app.isPackaged) { settings.root = running; await saveSettings(); } return running; }
+  if (isRoot(settings.root)) return settings.root;
   return app.isPackaged ? bundledRoot() : sourceRoot;
 }
 
@@ -151,8 +165,8 @@ function buildTray() {
     { label: '显示灵动岛', type: 'checkbox', checked: settings.island, click: item => setIsland(item.checked) },
     { label: '灵动岛回到顶部中央', enabled: Boolean(settings.islandPosition), click: () => { settings.islandPosition = null; void saveSettings(); placeIsland(); buildTray(); } },
     { type: 'separator' },
-    { label: '开机时启动', type: 'checkbox', enabled: app.isPackaged, checked: app.isPackaged && app.getLoginItemSettings().openAtLogin,
-      click: item => app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--hidden'] }) },
+    { label: '开机时启动', type: 'checkbox', enabled: app.isPackaged, checked: app.isPackaged && app.getLoginItemSettings(LOGIN).openAtLogin,
+      click: item => app.setLoginItemSettings({ ...LOGIN, openAtLogin: item.checked }) },
     { label: '在资源管理器中打开数据目录', click: () => void shell.openPath(join(root, '.plexus')) },
     { type: 'separator' },
     { label: '退出 Plexus（服务继续运行）', click: quit },

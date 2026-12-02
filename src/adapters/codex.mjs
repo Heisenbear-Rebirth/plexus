@@ -271,7 +271,7 @@ export async function readCodexRateLimits({ command, timeoutMs = 15000 } = {}) {
     const id = next++; pending.set(id, { resolve: resolveReply, reject }); write({ id, method, params });
   })]);
   try {
-    await request('initialize', { clientInfo: { name: 'plexus', title: 'Plexus', version: '0.3.0' } });
+    await request('initialize', { clientInfo: { name: 'plexus', title: 'Plexus', version: '0.4.0' } });
     write({ method: 'initialized' });
     const { account } = await request('account/read', { refreshToken: false });
     if (!account || account.type === 'apiKey') throw adapterError('CODEX_NO_ACCOUNT', 'Codex 未使用 ChatGPT 账户登录（例如使用 API key），没有账户额度可读。');

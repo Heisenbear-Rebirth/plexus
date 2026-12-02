@@ -1,17 +1,57 @@
 {
   "name": "plexus-desktop",
   "productName": "Plexus",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Plexus desktop app: management window, tray and a Dynamic Island for local AI coding sessions.",
+  "author": "Heisenbear-Rebirth",
   "main": "main.mjs",
   "type": "module",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis"
+    "icons": "electron scripts/make-icons.mjs",
+    "dist": "electron-builder --win nsis --x64"
   },
   "devDependencies": {
     "electron": "45.6.0",
     "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "dev.plexus.desktop",
+    "productName": "Plexus",
+    "executableName": "Plexus",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.mjs", "preload.cjs", "island-preload.cjs", "build/icon.ico", "build/tray.png", "build/tray@2x.png", "package.json"],
+    "extraResources": [
+      { "from": "../bin", "to": "plexus/bin", "filter": ["*.mjs"] },
+      { "from": "../src", "to": "plexus/src" },
+      { "from": "../public", "to": "plexus/public" },
+      { "from": "../plugins", "to": "plexus/plugins", "filter": ["opencode.mjs", "package.json"] },
+      { "from": "../scripts", "to": "plexus/scripts", "filter": ["build-claude-wrapper.ps1", "vscode-wrapper-settings.mjs", "claude-checkpoint-permission.mjs"] },
+      { "from": "../native", "to": "plexus/native" },
+      { "from": "../package.json", "to": "plexus/package.json" },
+      { "from": "../README.md", "to": "plexus/README.md" }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.ico",
+      "artifactName": "Plexus-Setup-${version}.${ext}",
+      "signAndEditExecutable": true
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": false,
+      "shortcutName": "Plexus",
+      "uninstallDisplayName": "Plexus",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerLanguages": ["zh_CN"],
+      "language": "2052",
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }
