@@ -41,3 +41,13 @@ test('Codex per-API usage is available during a long tool, excludes aggregates, 
   a.add({ type: 'token_usage_record', payload: { thread_id: 'target', usage } });
   assert.equal(a.result().contextWindowTokens, null);
 });
+
+test('Codex records report the last turn state and when the record was last written', () => {
+  const a = createUsageAccumulator('codex', 'cli-thread');
+  a.add({ timestamp: '2026-12-02T13:24:45.620Z', type: 'event_msg', payload: { type: 'task_started', turn_id: 't1' } });
+  a.add({ timestamp: '2026-12-02T13:24:50.000Z', type: 'response_item', payload: { type: 'message', role: 'assistant' } });
+  assert.equal(a.result().recordedTurnState, 'task_started'); assert.equal(a.result().recordedAt, '2026-12-02T13:24:50.000Z');
+  a.add({ timestamp: '2026-12-02T13:24:58.587Z', type: 'event_msg', payload: { type: 'task_complete', turn_id: 't1' } });
+  assert.equal(a.result().recordedTurnState, 'task_complete'); assert.equal(a.result().recordedAt, '2026-12-02T13:24:58.587Z');
+  assert.equal('recordedAt' in createUsageAccumulator('claude', 'x').result(), false);
+});

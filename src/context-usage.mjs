@@ -25,12 +25,13 @@ const percentage = (used, size) => used !== null && size > 0 ? Math.round(used /
 export function createUsageAccumulator(client, id) {
   if (!['codex', 'claude'].includes(client)) throw new Error('Recorded context is not supported for this client.');
   let latest = null, latestBoundary = null, model = null, lifecycle = null, pendingHistoryChange = false;
-  let knownWindow = null, windowModel = null, pendingWindow = null;
+  let knownWindow = null, windowModel = null, pendingWindow = null, lastRecordAt = null;
   const usageFields = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens'];
   return {
     add(row) {
       const p = row.payload || {};
       if (client === 'codex') {
+        if (typeof row.timestamp === 'string') lastRecordAt = row.timestamp;
         if (row.type === 'turn_context') {
           if (p.model && model && p.model !== model) { latest = null; pendingHistoryChange = true; }
           model = p.model || model;
@@ -94,7 +95,9 @@ export function createUsageAccumulator(client, id) {
         contextEpoch: latestBoundary || 'initial',
         lastCompactionAt: latestBoundary, freshness: latest ? 'last-recorded-event' : 'unavailable',
         historyChangedAfterMeasurement: pendingHistoryChange,
-        ...(client === 'codex' ? { recordedTurnState: lifecycle } : {}),
+        // A CLI session runs its turns in its own process; the latest record
+        // time tells whether an unfinished turn is still being written.
+        ...(client === 'codex' ? { recordedTurnState: lifecycle, recordedAt: lastRecordAt } : {}),
         detail: client === 'codex' ? 'Uses per-response token_usage_record.usage or legacy last_token_usage, never turn/thread cumulative totals. Capacity comes from native task_started or token_count. Unreported changes remain marked stale.'
           : 'Input includes cache creation and cache reads. The transcript does not establish current model capacity; unknown capacity and percentage remain null.' };
     },

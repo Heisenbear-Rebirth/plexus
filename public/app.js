@@ -4,7 +4,7 @@ import { setupPeerSettings } from './peer-settings.mjs';
 import { setupSessionHook } from './session-hook.mjs';
 import { setupMotion, revealPanel, syncTabIndicator } from './ui-state.mjs';
 let { maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = await import('./maintenance-view.mjs');
-import { addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren } from './ui-state.mjs';
+import { addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking } from './ui-state.mjs';
 const $ = id => document.getElementById(id);
 setupMotion();
 const state = { config: null, codex: null, online: true, mode: 'directories', directories: [], groups: [], sessions: [],
@@ -26,6 +26,7 @@ const activity = s => s.missing ? 'offline' : s.monitoring?.runtime?.connected &
   : s.monitoring?.runtime?.activity === 'unknown' && s.monitoring.runtime.pendingPeerMessages > 0 && !s.monitoring.runtime.busy ? 'peer_pending'
   // Sessions Plexus cannot control (Claude CLI, desktop Code tab) still report busy/idle natively.
   : s.live && s.nativeActivity && !s.monitoring?.runtime?.connected ? s.nativeActivity
+  : recordedCodexWorking(s) ? 'running'
   : s.monitoring?.runtime?.activity || (s.live ? 'initializing' : 'unknown');
 const connected = s => !s.missing && sessionConnected(s, { directory: state.directories.find(d => d.id === s.directoryIds?.[0]), codex: state.codex, online: state.online });
 async function refreshMaintenanceView(revision = String(Date.now())) {
