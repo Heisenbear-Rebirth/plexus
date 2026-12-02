@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Plexus 灵动岛</title>
+  <link rel="stylesheet" href="/island.css">
+  <script type="module" src="/island.mjs"></script>
+</head>
+<body>
+  <div id="island" class="island" data-mode="compact">
+    <section id="layer-compact" class="layer compact" aria-label="会话状态">
+      <span id="compact-leading" class="compact-leading"></span>
+      <span id="compact-label" class="compact-label">Plexus</span>
+    </section>
+    <section id="layer-alert" class="layer alert" aria-live="polite">
+      <span id="alert-ring" class="alert-ring"></span>
+      <span class="alert-copy"><strong id="alert-title"></strong><small id="alert-detail"></small></span>
+      <span id="alert-badge" class="alert-badge"></span>
+    </section>
+    <section id="layer-expanded" class="layer expanded" aria-label="会话列表">
+      <header class="expanded-head">
+        <span class="expanded-brand"><span class="brand-mark" aria-hidden="true"></span>Plexus</span>
+        <span id="expanded-summary" class="expanded-summary"></span>
+      </header>
+      <ul id="session-list" class="session-list"></ul>
+      <p id="session-empty" class="session-empty" hidden>没有正在进行的会话</p>
+      <footer class="expanded-foot">
+        <button id="open-app" class="open-app" type="button">打开 Plexus</button>
+      </footer>
+    </section>
+  </div>
+</body>
+</html>

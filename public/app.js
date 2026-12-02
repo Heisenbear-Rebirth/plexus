@@ -109,6 +109,13 @@ function setTab(tab) {
   if (tab === 'messages') void loadMessages();
   syncTabIndicator();if(changed)revealPanel($(tab==='overview'?'inspector':'messages-panel'));
 }
+// The desktop island opens a session with #session=<address>; a group that
+// already holds it keeps the custom view, otherwise its directory is shown.
+function focusAddressFromHash(){const match=/^#session=(.+)$/.exec(location.hash);if(!match||!state.config)return;const address=decodeURIComponent(match[1]);history.replaceState(null,'',location.pathname+location.search);
+  const session=state.sessions.find(s=>addressOf(s)===address);if(!session)return;
+  const group=state.mode==='custom'&&state.groups.find(g=>(g.members||[]).some(m=>addressOf(m)===address));if(group){selectProject(group,address);return;}
+  if(state.mode!=='directories')setMode('directories');const project=state.directories.find(d=>session.directoryIds?.includes(d.id));if(project)selectProject(project,address);}
+window.addEventListener('hashchange',focusAddressFromHash);
 function matchesSearch(s, query) { return !query || [name(s),s.id,s.cwd,clientName(s.client)].some(v => String(v||'').toLocaleLowerCase().includes(query)); }
 function renderNavigation() {
   const target = $('directory-tree'), scroll = target.scrollTop, tree = el('div'), query = $('session-search').value.trim().toLocaleLowerCase();
@@ -436,7 +443,7 @@ try{
   // Page preferences saved before the rename to Plexus move to the new keys once.
   try{for(const name of ['workspace-v2','connected-only-v1','pending-session-operation-v1']){const old=localStorage.getItem('cooperation-'+name);if(old!==null&&localStorage.getItem('plexus-'+name)===null)localStorage.setItem('plexus-'+name,old);localStorage.removeItem('cooperation-'+name);}}catch{}
   try{const saved=JSON.parse(localStorage.getItem('plexus-workspace-v2'));if(saved){state.mode=saved.mode==='custom'?'custom':'directories';state.picks=saved.picks||state.picks;state.selectedAddress=saved.address||null;state.expanded=new Set(saved.expanded||[]);state.known=new Set(saved.known||[]);}state.connectedOnly=localStorage.getItem('plexus-connected-only-v1')==='true';}catch{}
-  state.config=await request('/api/config');$('version').textContent='v'+state.config.version;state.directories=state.config.directories||[];state.codex=state.config.codex;await loadSessions(true);renderCodex(state.codex);connectEvents();setMobileNavigation(false,{animate:false});
+  state.config=await request('/api/config');$('version').textContent='v'+state.config.version;state.directories=state.config.directories||[];state.codex=state.config.codex;await loadSessions(true);renderCodex(state.codex);focusAddressFromHash();connectEvents();setMobileNavigation(false,{animate:false});
   discoverTimer=setInterval(loadSessions,15000);monitorTimer=setInterval(loadMonitoring,5000);messageTimer=setInterval(loadMessages,10000);
 }catch(error){setError('global-error','无法连接本地管理服务：'+error.message);$('connection-label').textContent='服务未连接';}
 
