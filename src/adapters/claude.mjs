@@ -1,16 +1,13 @@
 import { createReadStream } from 'node:fs';
 import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { readAccessPolicy } from '../access-policy.mjs';
 import { claudePeerEnvelope } from '../peer-permissions.mjs';
 import { persistedMap } from '../persisted-cache.mjs';
 
-const execFileAsync = promisify(execFile);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const METADATA_KEYS = new Set(['type', 'sessionId', 'cwd', 'customTitle', 'aiTitle', 'timestamp']);
 const MAX_REGISTRY_BYTES = 256 * 1024;
@@ -191,39 +188,23 @@ async function transcriptMetadata(filename, expectedId, fallbackCwd) {
     transcriptPath: filename, updatedAt: iso(info.mtimeMs) };
 }
 
-// Verifying a PID's start time costs a PowerShell launch (about 0.35 s CPU).
-// A dead PID is caught by alive() on every read and sends re-verify with
-// validateProcessLifetime, so a verified (pid, start) pair is only re-checked
-// every 5 minutes against PID reuse after a crash.
-const LIFETIME_TTL_MS = 5 * 60_000, lifetimes = new Map();
-let verification = Promise.resolve();
-async function verifyRegistryLifetimes(records, warnings) {
-  if (process.platform !== 'win32') return;
-  const candidates = records.filter(record => record.live && (record.procStartFt || record.procStart));
+// A Claude inbox is a named pipe owned by its process and gone when that
+// process exits, so a listed pipe proves the registry record is current even
+// if the PID was reused after a crash. Listing the pipe namespace takes under
+// a millisecond and connects to nothing. Records without an inbox, and other
+// platforms, rely on the PID check alone; a malformed inbox is left for the
+// sender to reject.
+function inboxPipeName(endpoint) {
+  if (process.platform !== 'win32' || typeof endpoint !== 'string') return null;
+  try { return canonicalEndpoint(endpoint).slice('\\\\.\\pipe\\'.length); } catch { return null; }
+}
+async function verifyRegistryPipes(records, warnings) {
+  const candidates = records.filter(record => record.live && inboxPipeName(record.messagingSocketPath));
   if (!candidates.length) return;
-  const key = record => `${record.pid}:${record.procStartFt || record.procStart}`;
-  // Concurrent directory scans queue here, so they share one PowerShell batch.
-  const run = verification.then(async () => {
-    const now = Date.now();
-    for (const [name, value] of lifetimes) if (now - value.at >= LIFETIME_TTL_MS) lifetimes.delete(name);
-    const unknown = candidates.filter(record => !lifetimes.has(key(record)));
-    if (!unknown.length) return true;
-    const pids = [...new Set(unknown.map(record => record.pid))];
-    // Numeric PIDs were validated by alive(). Query metadata only, in one batch;
-    // old registry files may refer to PIDs now owned by unrelated processes.
-    const script = '$taskProcesses = @(Get-Process -Id ' + pids.join(',')
-      + ' -ErrorAction SilentlyContinue | ForEach-Object { try { [pscustomobject]@{pid=$_.Id; start=$_.StartTime.ToFileTimeUtc().ToString()} } catch {} }); ConvertTo-Json -Compress -InputObject $taskProcesses';
-    try {
-      const { stdout } = await execFileAsync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 5000, maxBuffer: 256 * 1024 });
-      const values = stdout.trim() ? JSON.parse(stdout.trim()) : [];
-      const starts = new Map((Array.isArray(values) ? values : [values]).map(value => [value.pid, value.start]));
-      for (const record of unknown) lifetimes.set(key(record), { live: starts.get(record.pid) === String(record.procStartFt || record.procStart), at: now });
-      return true;
-    } catch { return false; }
-  });
-  verification = run.catch(() => {});
-  if (!await run) warnings.push('Could not verify Claude registry process lifetimes; unverified records are not treated as live.');
-  for (const record of candidates) record.live = lifetimes.get(key(record))?.live === true;
+  let pipes;
+  try { pipes = new Set((await readdir('\\\\.\\pipe\\')).map(name => name.toLowerCase())); }
+  catch { warnings.push('Could not list Windows named pipes; Claude records are checked by process ID only.'); return; }
+  for (const record of candidates) record.live = pipes.has(inboxPipeName(record.messagingSocketPath));
 }
 
 async function liveRecords(root, { id, directory, recursive = false } = {}, warnings = []) {
@@ -244,7 +225,7 @@ async function liveRecords(root, { id, directory, recursive = false } = {}, warn
       if (error.code !== 'ENOENT' && id) warnings.push('One Claude live-session record could not be read.');
     }
   }
-  await verifyRegistryLifetimes(records, warnings);
+  await verifyRegistryPipes(records, warnings);
   return records;
 }
 
@@ -264,6 +245,9 @@ function combine(metadata, records = []) {
     ...(metadata?.transcriptPath ? { transcriptPath: metadata.transcriptPath } : {}),
     ...(record?.registryFile ? { registryFile: record.registryFile } : {}),
     ...(record ? { pid: record.pid, inboxAvailable: typeof record.messagingSocketPath === 'string' && record.messagingSocketPath.length > 0 } : {}),
+    // Claude keeps busy/idle in its own registry for every entry point, so
+    // sessions without the Plexus wrapper still show whether they are working.
+    ...(live && ['busy', 'idle'].includes(record?.status) ? { nativeActivity: record.status === 'busy' ? 'running' : 'idle' } : {}),
   };
 }
 
@@ -351,23 +335,11 @@ function canonicalEndpoint(endpoint) {
   return path.resolve(endpoint);
 }
 
-async function validateProcessLifetime(record, key) {
+// The record was already matched to a listed inbox pipe, and the key file is
+// named after that pipe, so a stale key would need a reused random pipe name.
+function validateProcessLifetime(record, key) {
   if (!alive(record.pid)) throw fault('CLAUDE_SESSION_OFFLINE', 'The selected Claude process is no longer running.');
   if (record.procStartFt && key.procStartFt && record.procStartFt !== key.procStartFt) throw fault('CLAUDE_STALE_INBOX', 'Claude registry and inbox key belong to different process lifetimes.');
-  const expectedFiletime = record.procStartFt || key.procStartFt;
-  if (process.platform === 'win32' && expectedFiletime) {
-    if (!/^\d+$/.test(expectedFiletime)) throw fault('CLAUDE_STALE_INBOX', 'Claude process identity metadata is invalid.');
-    // Fixed read-only command with an already validated numeric PID. No shell
-    // interpolation of paths, message content or authentication material.
-    const command = `(Get-Process -Id ${record.pid} -ErrorAction Stop).StartTime.ToFileTimeUtc().ToString()`;
-    let stdout;
-    try {
-      ({ stdout } = await execFileAsync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], { timeout: 3000, windowsHide: true, maxBuffer: 4096 }));
-    } catch {
-      throw fault('CLAUDE_PROCESS_UNVERIFIED', 'Could not verify the selected Claude process lifetime.');
-    }
-    if (stdout.trim() !== expectedFiletime) throw fault('CLAUDE_STALE_INBOX', 'The Claude inbox metadata is stale.');
-  }
 }
 
 function writeFrames(endpoint, frames) {
@@ -418,7 +390,7 @@ export async function sendClaudeMessage({ targetId, text, messageId = randomUUID
     throw fault('CLAUDE_PEER_KEY_UNAVAILABLE', 'The selected Claude inbox authentication key is unavailable.');
   }
   if (typeof key.peerToken !== 'string' || !/^[a-f0-9]{32}$/.test(key.peerToken)) throw fault('CLAUDE_PEER_KEY_INVALID', 'The selected Claude inbox authentication key is invalid.');
-  await validateProcessLifetime(record, key);
+  validateProcessLifetime(record, key);
   // Read the sender at dispatch, including for messages that waited in a queue.
   // Never infer its permission class from the recipient or from message text.
   // An unknown class is not a reason to keep the message: with
