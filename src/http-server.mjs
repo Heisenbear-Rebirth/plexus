@@ -52,6 +52,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
     if (legacy.leftovers.length) store.warnings.push(`旧数据目录 ${LEGACY_DATA} 中有 ${legacy.leftovers.length} 项与 .plexus 中的同名，未移动：${legacy.leftovers.slice(0, 5).join('、')}。核对后可以删除。`);
     if (!store.directories().length) store.saveDirectory(await validateDirectory(defaultDirectory));
     await wrapperSettings.synchronize(store.directories(), knownWrapperPaths(), keepActiveClaudeControl);
+    await wrapperSettings.enableByDefault(store.directories(), knownWrapperPaths());
   } catch (error) { store.close(); throw error; }
   const token = randomBytes(32).toString('hex');
   const csrfToken = randomBytes(24).toString('hex');
@@ -167,6 +168,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
           const value = { ...await validateDirectory(input.path), label: typeof input.label === 'string' ? input.label.slice(0, 200) : '', recursive: input.recursive === true };
           const records = store.directories().filter(d => d.normalized !== value.normalized);
           await wrapperSettings.synchronize([...records, value], knownWrapperPaths(), keepActiveClaudeControl);
+          await wrapperSettings.enableByDefault([value], knownWrapperPaths());
           const directory = store.saveDirectory(value);
           return json(response, 200, { directory, directories: await directoryRecords() });
         }
@@ -310,7 +312,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
           kind: 'opencode-tool-context', instanceId: input.instanceId, nativeMessageId: input.nativeMessageId, nativeUserMessageId: input.nativeUserMessageId,
         }));
       }
-      const assets = { '/restart-confirmation.mjs': ['restart-confirmation.mjs', 'text/javascript'], '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui-state.mjs': ['ui-state.mjs', 'text/javascript'], '/connection-guidance.mjs': ['connection-guidance.mjs', 'text/javascript'], '/maintenance-view.mjs': ['maintenance-view.mjs', 'text/javascript'], '/prompt-editor.mjs': ['prompt-editor.mjs', 'text/javascript'], '/peer-settings.mjs': ['peer-settings.mjs', 'text/javascript'], '/session-hook.mjs': ['session-hook.mjs', 'text/javascript'], '/prompt-templates.mjs': ['prompt-templates.mjs', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'] };
+      const assets = { '/restart-confirmation.mjs': ['restart-confirmation.mjs', 'text/javascript'], '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui-state.mjs': ['ui-state.mjs', 'text/javascript'], '/context-ring.mjs': ['context-ring.mjs', 'text/javascript'], '/connection-guidance.mjs': ['connection-guidance.mjs', 'text/javascript'], '/maintenance-view.mjs': ['maintenance-view.mjs', 'text/javascript'], '/prompt-editor.mjs': ['prompt-editor.mjs', 'text/javascript'], '/peer-settings.mjs': ['peer-settings.mjs', 'text/javascript'], '/session-hook.mjs': ['session-hook.mjs', 'text/javascript'], '/prompt-templates.mjs': ['prompt-templates.mjs', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'] };
       if (request.method === 'GET' && assets[url.pathname]) {
         const [filename, type] = assets[url.pathname];
         response.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });

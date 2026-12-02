@@ -16,7 +16,11 @@ test('management HTTP persists multiple roots and policies, limits mutations to 
   const post = (path, body, token = config.csrfToken) => fetch(server.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Plexus-UI': token }, body: JSON.stringify(body) });
   assert.equal((await post('/api/directories', { path: child }, 'wrong')).status, 403);
   const directories = await (await post('/api/directories', { path: child })).json(); assert.equal(directories.directories.length, 2);
-  assert.equal(directories.directories.find(d => d.id === directories.directory.id).claudeControlEnabled, false);
+  assert.equal(directories.directories.find(d => d.id === directories.directory.id).claudeControlEnabled, true, 'Claude control is on by default');
+  const off = await (await post('/api/directories/claude-control', { id: directories.directory.id, enabled: false })).json();
+  assert.equal(off.directories.find(d => d.id === directories.directory.id).claudeControlEnabled, false);
+  const kept = await (await post('/api/directories', { path: child })).json();
+  assert.equal(kept.directories.find(d => d.id === directories.directory.id).claudeControlEnabled, false, 'saving the directory again keeps it off');
   const allowed = await (await post('/api/directories/claude-control', { id: directories.directory.id, enabled: true })).json();
   assert.equal(allowed.directories.find(d => d.id === directories.directory.id).claudeControlEnabled, true);
   const sessions = await (await post('/api/sessions', { directoryIds: directories.directories.map(d => d.id) })).json(); assert.equal(sessions.sessions.length, 1);

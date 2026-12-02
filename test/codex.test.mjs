@@ -41,7 +41,7 @@ test('lists directory history completely, without guessing live state or exposin
   assert.equal(result.sessions.find((entry) => entry.id === 'old').cwd, 'E:/Projects/Cooperation');
   assert.equal(result.sessions[0].updatedAt, '2027-01-15T08:00:00.123Z');
   assert.ok(result.sessions.every((entry) => entry.status === 'unknown' && entry.live === false));
-  assert.ok(result.warnings.some((warning) => warning.includes('live status is unknown')));
+  assert.deepEqual(result.warnings, [], 'a readable history raises no page-wide warning');
   assert.ok(!JSON.stringify(result).includes('PRIVATE'));
   assert.deepEqual(Object.keys(result.sessions[0]).sort(), ['client', 'cwd', 'id', 'live', 'name', 'status', 'updatedAt']);
   const nested = await listCodexSessions({ codexHome: root, directory: 'E:/Projects/Cooperation', recursive: true });

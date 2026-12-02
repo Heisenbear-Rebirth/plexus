@@ -75,4 +75,14 @@ export class WrapperDirectorySettings {
   remove(path, knownPaths = [], validate) {
     return this.change(rules => ({ directoryScopes: rules.filter(s => normalizeDirectory(s.path) !== normalizeDirectory(path)) }), { knownPaths, validate });
   }
+  // Claude control is on unless the user turned it off. A managed directory
+  // that no rule covers gets an enabled rule; a directory switched off, by its
+  // own rule or a recursive parent's, keeps that choice.
+  enableByDefault(directories, knownPaths = [], validate) {
+    return this.change((rules, source) => {
+      const added = directories.filter(d => !rules.some(s => containsDirectory(d.path, s.path, s.recursive)))
+        .map(d => ({ path: d.path, enabled: true, recursive: d.recursive === true }));
+      return added.length ? { enabled: true, directoryScopes: [...rules, ...added] } : { enabled: source.enabled === true, directoryScopes: rules };
+    }, { create: true, knownPaths: [...knownPaths, ...directories.map(d => d.path)], validate });
+  }
 }
