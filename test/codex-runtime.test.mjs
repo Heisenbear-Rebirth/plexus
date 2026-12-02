@@ -376,7 +376,7 @@ test('Claude peer to exhausted Codex: stale snapshot still defers, then native c
   controller.quotaRecovery.readCodex = async () => ({ ordinaryUsageAllowed: true, rateLimitsByLimitId: {
     codex: { primary: { usedPercent: quotaUsed, resetsAt: 1000 }, secondary: { usedPercent: 20, resetsAt: 2000 } },
   } });
-  t.after(async () => { await controller.close(); await service.mailbox.close(); await service.lifecycle.close(); store.close();
+  t.after(async () => { await controller.close(); await service.mailbox.close(); store.close();
     assert.ok(root.startsWith(resolve('.plexus') + sep)); await rm(root, { recursive: true, force: true }); });
   store.savePolicy(target, { enabled: true, mode: 'automatic' });
   const values = defaultPromptValues(); values.maintenance.quotaContinue = '按已保存的提示词继续 Codex 原任务。'; await new PromptSettings(root).save(values, 0);

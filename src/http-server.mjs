@@ -23,7 +23,7 @@ import { persistTranscriptCache } from './adapters/claude.mjs';
 import { persistArchiveUsage } from './context-usage.mjs';
 import { migrateLegacyData, LEGACY_DATA } from './data-directory.mjs';
 
-export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1', defaultDirectory = root, codexContext, adapters, bridgeProbe, runtimeFactory, lifecycleDirectories, startMonitoring = true, portFallback = false, onShutdown = () => {} } = {}) {
+export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1', defaultDirectory = root, codexContext, adapters, bridgeProbe, runtimeFactory, startMonitoring = true, portFallback = false, onShutdown = () => {} } = {}) {
   if (host !== '127.0.0.1') throw new Error('管理台仅允许监听 127.0.0.1。');
   const legacy = migrateLegacyData(root), dataDirectory = join(root, '.plexus');
   // Discovery then reads only appended transcript bytes, even after a restart.
@@ -59,7 +59,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   const publish = (event, data) => { for (const response of streams) response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
   const codexBridge = !adapters ? await new CodexBridgeConnection({ root, context: codexContext, probe: bridgeProbe, onUpdate: state => publish('bridge', state) }).init() : null;
   const bridgeStatus = () => codexBridge?.status() || { connected: Boolean(codexContext?.pipePath && codexContext?.callerThreadId), state: 'unmanaged' };
-  const service = new PlexusService({ store, root, codexContext, codexBridge, adapters, lifecycleDirectories, runtimeFactory, onMessage: (id) => {
+  const service = new PlexusService({ store, root, codexContext, codexBridge, adapters, runtimeFactory, onMessage: (id) => {
     for (const response of streams) response.write(`event: message\ndata: ${JSON.stringify({ id })}\n\n`);
   } });
   const monitor = new ContextMonitor({ store, service, runtimeFactory, onUpdate: session => publish('management', { client: session.client, id: session.id }),
@@ -104,7 +104,6 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
       }
       if (request.method === 'GET' && url.pathname === '/api/config') {
         return json(response, 200, { version: '0.3.0', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
-          lifecycle: service.lifecycle.capabilities(), lifecycleDirectories: service.lifecycle.directories,
           claudePeerCrossModeAccept: (await readWrapperDirectories(root)).peerCrossModeAccept === true,
           bridge: { codex: bridgeStatus().connected, codexStatus: bridgeStatus() }, warnings: store.warnings });
       }
@@ -299,25 +298,6 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         return json(response, 200, await service.send(input, { kind: 'opencode-tool-context', instanceId: input.instanceId,
           sessionId: input.from.id, nativeMessageId: input.nativeMessageId, cwd: input.cwd }));
       }
-      if (request.method === 'POST' && ['/api/lifecycle', '/api/ui/lifecycle', '/api/opencode/lifecycle'].includes(url.pathname)) {
-        const ui = url.pathname === '/api/ui/lifecycle';
-        if (ui ? !equal(request.headers['x-plexus-ui'], csrfToken) : !equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 403, { error: '会话操作需要本项目的有效身份。' });
-        let input = await body(request), origin;
-        if (url.pathname === '/api/opencode/lifecycle') {
-          input = await service.adapters.opencode.verifySender(input);
-          if (!['create','connect'].includes(input.action)) throw new Error('原生凭据不属于生命周期操作。');
-          origin = { kind: 'opencode-tool-context', from: input.from, nativeMessageId: input.nativeMessageId, instanceId: input.instanceId };
-        } else if (ui) {
-          if (Object.keys(input).some(k => !['action','args'].includes(k))) throw new Error('管理请求字段不正确。');
-          origin = { kind: 'management-ui' };
-        } else {
-          if (Object.keys(input).some(k => !['action','args','from'].includes(k))) throw new Error('工具请求字段不正确。');
-          const from = parseAddress(`${input.from?.client}:${input.from?.id}`);
-          if (from.client === 'opencode') throw new Error('OpenCode 必须使用原生 ToolContext 身份桥。');
-          origin = { kind: 'native-client', from };
-        }
-        return json(response, 200, await service.lifecycle.execute(input.action, input.args, origin));
-      }
       if (request.method === 'POST' && url.pathname === '/api/checkpoint') {
         if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本机通信客户端凭据。' });
         return json(response, 200, await checkpoints.accept(await body(request)));
@@ -360,7 +340,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   async function close() {
     if (closed) return closingPromise; closed = true;
     closingPromise = (async () => {
-    await controller.close(); await service.lifecycle.close(); await service.mailbox.close(); await service.codexQuota?.close(); await codexBridge?.close(); await prompts.close();
+    await controller.close(); await service.mailbox.close(); await service.codexQuota?.close(); await codexBridge?.close(); await prompts.close();
     for (const response of streams) response.end();
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));

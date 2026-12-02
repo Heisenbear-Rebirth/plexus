@@ -11,9 +11,7 @@ import { createRuntime } from './runtime/factory.mjs';
 import { createOpenCodeAdapter } from './adapters/opencode.mjs';
 import { createDesktopAdapter } from './adapters/desktop.mjs';
 import { controlTurnEnded, canRestartFromCurrent, confirmedCompactionFailure } from './maintenance-recovery.mjs';
-import { SessionLifecycle } from './session-lifecycle.mjs';
 import { readAccessPolicy } from './access-policy.mjs';
-import { createClaudeNativeUi } from './native-ui-adapter.mjs';
 import { readPromptSettings } from './prompt-settings.mjs';
 import { applyMessageAffixes } from '../public/prompt-templates.mjs';
 import { senderPeerPermissionClass } from './peer-permissions.mjs';
@@ -22,12 +20,12 @@ import { accountQuotaBlocked } from './quota-state.mjs';
 import { CodexDeliveryReceipts } from './codex-delivery-receipts.mjs';
 
 export class PlexusService {
-  constructor({ store, root, codexContext, codexBridge, onMessage = () => {}, adapters, lifecycleDirectories, runtimeFactory, accessPolicy } = {}) {
+  constructor({ store, root, codexContext, codexBridge, onMessage = () => {}, adapters, runtimeFactory, accessPolicy } = {}) {
     this.accessPolicy = accessPolicy;
     this.store = store; this.root = root; this.codexContext = codexContext; this.codexBridge = codexBridge; this.onMessage = onMessage;
     this.hookCalls = new Map();
     this.adapters = adapters || {
-      claude: { list: listClaudeSessions, find: findClaudeSession, send: sendVisibleClaudeMessage, ...createClaudeNativeUi({ root }) },
+      claude: { list: listClaudeSessions, find: findClaudeSession, send: sendVisibleClaudeMessage },
       codex: { list: listCodexSessions, find: findCodexSession, send: queueCodexMessage },
       opencode: createOpenCodeAdapter({ root }),
       desktop: createDesktopAdapter({ root }),
@@ -39,8 +37,6 @@ export class PlexusService {
     // deliveries read the existing native owner for quota, then use codex queue.
     this.deliveryRuntimeFactory = runtimeFactory || (!adapters ? this.runtimeFactory : null);
     const deliveryReceipts = !adapters ? new CodexDeliveryReceipts() : null;
-    if (store?.reserveLifecycle) this.lifecycle = new SessionLifecycle({ store, root, adapters: this.adapters, directories: lifecycleDirectories, accessPolicy,
-      runtimeFactory: this.runtimeFactory });
     if (store?.admit) this.mailbox = new SessionMailbox({ store, onMessage,
       reconcileMessage: deliveryReceipts ? async record => {
         const access = this.accessPolicy || await readAccessPolicy(); access.assert(record.to.cwd);
