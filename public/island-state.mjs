@@ -8,10 +8,13 @@ export function islandState(sample, now = Date.now()) {
   const runtime = sample.runtime || {}, usage = sample.usage || {}, session = sample.session || {};
   if (!(now - Date.parse(sample.observedAt) < FRESH_MS)) return null;
   if (sample.cycle) {
-    // Maintenance kept across a restart waits for the user's go-ahead; one whose
-    // session is closed waits for it to reopen. Only the rest is in progress.
-    if (sample.restartConsent === 'pending') return 'attention';
-    if (!runtime.connected && !session.live) return 'paused';
+    // Maintenance runs inside the session, so a closed session has nothing to
+    // show here; the management page keeps it until the session reopens. An
+    // open one may wait for the user: after a restart, or when it stopped on
+    // a problem. A user who typed into the session has paused it.
+    if (!runtime.connected && !session.live) return null;
+    if (sample.restartConsent === 'pending' || sample.cycle.state === 'needs_attention') return 'attention';
+    if (sample.cycle.state === 'user_intervened') return 'paused';
     return 'maintaining';
   }
   let activity = null;

@@ -1,6 +1,8 @@
 /* Plexus Dynamic Island. A single black shape morphs between three layers —
-   compact pill, alert, expanded list — with spring curves. Hover expansion
-   is critically damped; alerts arrive with a little bounce, as on iPhone. */
+   compact pill, alert, expanded list — with spring curves. It docks to any
+   screen edge: a vertical pill on the left and right, and the larger layers
+   open away from the edge. Hover expansion is critically damped; alerts and
+   docking arrive with a little bounce, as on iPhone. */
 :root {
   color-scheme: dark;
   --island: #000;
@@ -10,15 +12,25 @@
   --row-hover: rgba(255, 255, 255, .08);
   --row-active: rgba(255, 255, 255, .13);
   --accent: #2ec4b0;
-  --blue: #3d9bff;
-  --green: #32d158;
-  --orange: #ff9f0a;
-  --yellow: #ffd60a;
-  --red: #ff5a4f;
+  /* Session states (iOS dark system colours), shown by the dot in each ring. */
+  --running: #0a84ff;
+  --attention: #ff9f0a;
+  --maintaining: #bf5af2;
+  --quota: #ffd60a;
+  --idle: #30d158;
+  --paused: #8e8e93;
+  /* Context levels, shown by the arc. */
+  --arc: rgba(255, 255, 255, .92);
+  --arc-warm: #ffd60a;
+  --arc-high: #ff453a;
   --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", sans-serif;
   --spring: linear(0, .0596, .186, .3294, .4656, .584, .6819, .7601, .821, .8677, .9029, .9292, .9487, .963, .9734, .9809, .9864, .9903, .9931, .9951, 1);
   --spring-bounce: linear(0, .0531, .1749, .3235, .4728, .608, .7222, .8134, .8829, .9333, .9682, .9909, 1.0046, 1.0119, 1.0148, 1.015, 1.0137, 1.0116, 1.0093, 1.0071, 1.0052, 1.0036, 1.0024, 1.0014, 1);
+  /* Ring fill: damping 0.58, response 0.55 s — about 11 % overshoot, one soft undershoot. */
+  --spring-fill: linear(0, .0364, .129, .2555, .3977, .5413, .6761, .7952, .8948, .9736, 1.032, 1.0717, 1.0953, 1.1056, 1.1058, 1.0986, 1.0866, 1.0721, 1.0566, 1.0417, 1.028, 1.0163, 1.0068, .9995, .9942, .9909, .9891, .9886, .989, .9901, .9915, .9931, .9948, .9963, .9977, .9988, .9997, 1.0004, 1.0008, 1.0011, 1);
   --morph: 520ms;
+  --shadow: 0 10px 34px rgba(0, 0, 0, .34), 0 2px 8px rgba(0, 0, 0, .22), inset 0 0 0 .5px rgba(255, 255, 255, .09);
+  --shadow-lifted: 0 22px 54px rgba(0, 0, 0, .46), 0 6px 14px rgba(0, 0, 0, .26), inset 0 0 0 .5px rgba(255, 255, 255, .13);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
@@ -26,20 +38,35 @@ body { font: 13px/1.4 var(--font); color: var(--label); -webkit-font-smoothing: 
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* ——— The shape ——— */
+/* ——— The shape ———
+   The page sets the rectangle (--x, --y, --w, --h) for each layer and dock. */
 .island {
-  position: absolute; top: 8px; left: 50%; width: var(--w, 128px); height: var(--h, 36px); transform: translateX(-50%);
-  background: var(--island); border-radius: var(--r, 18px); overflow: hidden;
-  box-shadow: 0 10px 34px rgba(0, 0, 0, .34), 0 2px 8px rgba(0, 0, 0, .22), inset 0 0 0 .5px rgba(255, 255, 255, .09);
-  transition: width var(--morph) var(--curve, var(--spring)), height var(--morph) var(--curve, var(--spring)), border-radius var(--morph) var(--curve, var(--spring));
+  position: absolute; left: var(--x, 0px); top: var(--y, 8px); width: var(--w, 128px); height: var(--h, 36px);
+  background: var(--island); border-radius: var(--r, 18px); overflow: hidden; box-shadow: var(--shadow);
 }
-/* Pressing the island squeezes it slightly, like a physical button. */
-.island:active { scale: .985; transition: scale 80ms ease-out; }
-.island.dragging { scale: 1.03; cursor: grabbing; box-shadow: 0 18px 50px rgba(0, 0, 0, .45), 0 4px 12px rgba(0, 0, 0, .25), inset 0 0 0 .5px rgba(255, 255, 255, .12); transition: scale 200ms var(--spring-bounce); }
+/* Until the desktop app says where the island is docked, it stays out of sight
+   and does not animate in from a guessed place. */
+.island.waiting { visibility: hidden; }
+.island.ready {
+  transition: left var(--morph) var(--curve, var(--spring)), top var(--morph) var(--curve, var(--spring)),
+    width var(--morph) var(--curve, var(--spring)), height var(--morph) var(--curve, var(--spring)),
+    border-radius var(--morph) var(--curve, var(--spring)), scale 280ms var(--spring-bounce), box-shadow 280ms ease;
+}
+/* Pressing squeezes it slightly, like a physical button. Picked up, it lifts;
+   held still long enough to stay where it is, it sets down again. */
+.island:active:not(.dragging) { scale: .985; }
+.island.dragging { scale: 1.04; cursor: grabbing; box-shadow: var(--shadow-lifted); }
+.island.dragging.parked { scale: 1; box-shadow: var(--shadow); }
+
 .layer {
-  position: absolute; top: 0; left: 50%; translate: -50% 0; opacity: 0; filter: blur(6px); scale: .94; pointer-events: none;
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%; opacity: 0; filter: blur(6px); scale: .94; pointer-events: none;
   transition: opacity 220ms ease, filter 260ms ease, scale var(--morph) var(--spring);
 }
+/* The alert and the list keep to the pill's docked side while the shape grows. */
+.island[data-grow=down] :is(.alert, .expanded) { top: 0; translate: -50% 0; }
+.island[data-grow=up] :is(.alert, .expanded) { top: auto; bottom: 0; translate: -50% 0; }
+.island[data-grow=right] :is(.alert, .expanded) { left: 0; translate: 0 -50%; }
+.island[data-grow=left] :is(.alert, .expanded) { left: auto; right: 0; translate: 0 -50%; }
 .island[data-mode=compact] .compact, .island[data-mode=alert] .alert, .island[data-mode=expanded] .expanded {
   opacity: 1; filter: none; scale: 1; pointer-events: auto; transition-delay: 70ms;
 }
@@ -48,30 +75,41 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .compact { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 14px 0 10px; width: max-content; white-space: nowrap; }
 .compact-leading { display: flex; align-items: center; gap: 5px; }
 .compact-label { font-size: 12px; font-weight: 600; letter-spacing: .01em; font-variant-numeric: tabular-nums; }
-.compact-label.attention { color: var(--orange); }
+.compact-label.attention { color: var(--attention); }
+.compact-more { display: none; font-size: 10px; font-weight: 650; color: var(--label-2); font-variant-numeric: tabular-nums; }
 .compact .mini-ring { width: 18px; height: 18px; }
+/* Docked left or right, the pill stands upright: rings stacked, no label. */
+.island[data-orientation=vertical] .compact { flex-direction: column; justify-content: center; width: 36px; height: max-content; min-height: 64px; padding: 11px 0; gap: 7px; }
+.island[data-orientation=vertical] .compact-leading { flex-direction: column; gap: 7px; }
+.island[data-orientation=vertical] .compact-label { display: none; }
+.island[data-orientation=vertical] .compact-more:not(:empty) { display: block; }
+.island[data-orientation=vertical] .mini-ring { width: 20px; height: 20px; }
 .brand-mark {
   width: 16px; height: 16px; border-radius: 5px; display: inline-block; flex-shrink: 0;
   background: linear-gradient(155deg, #3cb8a6, #187065); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .25);
 }
-.idle-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+.idle-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); }
 
-/* ——— Rings ——— */
+/* ——— Rings: the arc is the context in use, the dot is the session's state ——— */
 .context-ring { overflow: visible; display: block; }
 .context-ring circle { fill: none; }
 .ring-track { stroke: rgba(255, 255, 255, .16); stroke-width: 6; }
-.ring-value { stroke: var(--accent); stroke-width: 6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 22px 22px; transition: stroke-dasharray 600ms var(--spring), stroke 240ms ease; }
-.context-ring[data-level=warm] .ring-value { stroke: var(--yellow); }
-.context-ring[data-level=high] .ring-value { stroke: var(--orange); }
+.ring-value { stroke: var(--arc); stroke-width: 6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 22px 22px; transition: stroke-dasharray 600ms var(--spring), stroke 240ms ease; }
+.ring-value.filling { transition: stroke-dasharray 1000ms var(--spring-fill) var(--fill-delay, 0ms), stroke 240ms ease; }
+.context-ring[data-level=warm] .ring-value { stroke: var(--arc-warm); }
+.context-ring[data-level=high] .ring-value { stroke: var(--arc-high); }
 .context-ring[data-level=unknown] .ring-value { stroke: transparent; }
 .ring-tick { display: none; }
 .ring-wrap { position: relative; display: inline-grid; place-items: center; flex-shrink: 0; }
-.ring-wrap[data-state=running]::after, .ring-wrap[data-state=attention]::after {
-  content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid var(--blue); opacity: 0;
-  animation: pulse 2.2s cubic-bezier(.65, 0, .35, 1) infinite;
-}
-.ring-wrap[data-state=attention]::after { border-color: var(--orange); animation-duration: 1.3s; }
-@keyframes pulse { 0% { opacity: .7; scale: .85; } 75%, 100% { opacity: 0; scale: 1.25; } }
+.context-ring .ring-core { fill: var(--paused); transform-box: fill-box; transform-origin: center; transition: fill 240ms ease; }
+.ring-wrap[data-state=running] .ring-core { fill: var(--running); }
+.ring-wrap[data-state=attention] .ring-core { fill: var(--attention); }
+.ring-wrap[data-state=maintaining] .ring-core { fill: var(--maintaining); }
+.ring-wrap[data-state=quota] .ring-core { fill: var(--quota); }
+.ring-wrap[data-state=idle] .ring-core { fill: var(--idle); }
+/* A change of state pops the dot once; a steady state stays still. */
+.ring-core.pop { animation: core-pop 460ms var(--spring); }
+@keyframes core-pop { 0% { scale: .3; } 55% { scale: 1.18; } 100% { scale: 1; } }
 .ring-percent { position: absolute; font-size: 9px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--label-2); }
 
 /* ——— Alert ——— */
@@ -81,9 +119,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .alert-copy strong { font-size: 14px; font-weight: 650; letter-spacing: -.005em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .alert-copy small { font-size: 12px; color: var(--label-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .alert-badge { font-size: 11px; font-weight: 650; padding: 3px 9px; border-radius: 99px; white-space: nowrap; }
-.alert-badge.done { color: var(--green); background: rgba(50, 209, 88, .16); }
-.alert-badge.attention { color: var(--orange); background: rgba(255, 159, 10, .18); }
-.alert-badge.maintaining { color: var(--accent); background: rgba(46, 196, 176, .16); }
+.alert-badge.done { color: var(--idle); background: rgba(48, 209, 88, .16); }
+.alert-badge.attention { color: var(--attention); background: rgba(255, 159, 10, .18); }
+.alert-badge.maintaining { color: var(--maintaining); background: rgba(191, 90, 242, .18); }
 .alert-badge.done::before { content: "✓ "; }
 
 /* ——— Expanded list ——— */
@@ -91,7 +129,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .expanded-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 8px 10px; }
 .expanded-brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 13px; letter-spacing: -.01em; }
 .expanded-summary { font-size: 11px; color: var(--label-2); font-variant-numeric: tabular-nums; }
-.session-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 372px; overflow: auto; scrollbar-width: none; }
+.session-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: var(--list-max, 372px); overflow: auto; scrollbar-width: none; }
 .session-row {
   width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; text-align: left;
   padding: 8px; border-radius: 14px; transition: background-color 140ms ease, scale 200ms var(--spring);
@@ -103,11 +141,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .row-copy strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-copy small { font-size: 11.5px; color: var(--label-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-state { font-size: 11px; font-weight: 650; padding: 3px 8px; border-radius: 99px; white-space: nowrap; color: var(--label-2); background: rgba(255, 255, 255, .08); }
-.row-state.running { color: var(--blue); background: rgba(61, 155, 255, .16); }
-.row-state.attention { color: var(--orange); background: rgba(255, 159, 10, .18); }
-.row-state.maintaining { color: var(--accent); background: rgba(46, 196, 176, .16); }
-.row-state.quota { color: var(--yellow); background: rgba(255, 214, 10, .14); }
-.row-state.idle { color: var(--green); background: rgba(50, 209, 88, .14); }
+.row-state.running { color: var(--running); background: rgba(10, 132, 255, .18); }
+.row-state.attention { color: var(--attention); background: rgba(255, 159, 10, .18); }
+.row-state.maintaining { color: var(--maintaining); background: rgba(191, 90, 242, .18); }
+.row-state.quota { color: var(--quota); background: rgba(255, 214, 10, .14); }
+.row-state.idle { color: var(--idle); background: rgba(48, 209, 88, .14); }
 .row-state.paused { color: var(--label-2); background: rgba(255, 255, 255, .08); }
 .session-empty { margin: 8px 8px 12px; color: var(--label-3); font-size: 12px; }
 .expanded-foot { display: flex; justify-content: center; padding-top: 8px; }
@@ -116,8 +154,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .open-app:active { background: var(--row-active); }
 
 @media (prefers-reduced-motion: reduce) {
-  .island { transition: none; }
+  .island.ready { transition: none; }
+  .island.dragging { scale: 1; }
   .layer { transition: opacity 160ms ease; filter: none; scale: 1; }
-  .ring-wrap::after { animation: none !important; }
+  .ring-core.pop { animation: none; }
   .ring-value { transition: none; }
 }

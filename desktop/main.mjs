@@ -2,16 +2,21 @@
 // icon, and the Dynamic Island. Both windows load pages from the local Plexus
 // service; the app starts that service when it is not running and leaves it
 // running on exit, because the MCP tools of every session depend on it.
-import { app, BrowserWindow, Tray, Menu, nativeTheme, screen, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeTheme, screen, ipcMain, shell, systemPreferences } from 'electron';
 import { spawn } from 'node:child_process';
 import { cp, mkdir, open, readFile, writeFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { defaultDock, dockTarget, normalizeDock, springAt } from './island-dock.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ADDRESS = /^(claude|codex|opencode|desktop):[A-Za-z0-9_-]{1,128}$/;
-const ISLAND = { width: 460, height: 560 };
+// The island window is transparent, click-through outside the shape, and
+// centred on the compact pill. It is large enough for the list to open in any
+// direction from there, so docking, re-orienting and opening never move the
+// window under the shape; only dragging and snapping move it.
+const ISLAND = { width: 880, height: 1000 };
 // The installer writes the same Run value when the user picks start at sign-in.
 const LOGIN = { name: 'Plexus', args: ['--hidden'] };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -131,14 +136,58 @@ function showMain(address = null) {
   mainWindow.show(); mainWindow.focus();
   if (address && ADDRESS.test(address)) mainWindow.webContents.send('plexus:open-session', address);
 }
-// Top centre by default, like the iPhone island; a dragged position is kept
-// while it still lies on a connected display.
-function placeIsland() {
+// ——— Island docking ———
+// Top centre by default, like the iPhone island. A dock the user chose is kept
+// while its display is connected, and re-fitted when the work area changes.
+let dock = null, snapTimer = null;
+const inside = (point, r) => point.x >= r.x && point.x < r.x + r.width && point.y >= r.y && point.y < r.y + r.height;
+const areaAt = point => screen.getDisplayNearestPoint({ x: Math.round(point.x), y: Math.round(point.y) }).workArea;
+const windowRect = ({ cx, cy }) => ({ x: Math.round(cx - ISLAND.width / 2), y: Math.round(cy - ISLAND.height / 2), ...ISLAND });
+function savedDock() {
+  // Before 0.4.1 the window's top-left corner was saved, for a 460 px window
+  // whose pill sat 8 px from its top.
+  const legacy = settings.islandPosition;
+  if (!settings.islandDock && Number.isFinite(legacy?.x) && Number.isFinite(legacy?.y)) {
+    const point = { x: legacy.x + 230, y: legacy.y + 26 };
+    settings.islandDock = { cx: point.x, cy: point.y, edge: legacy.y - areaAt(point).y < 16 ? 'top' : null };
+  }
+  if ('islandPosition' in settings) { delete settings.islandPosition; void saveSettings(); }
+  const saved = settings.islandDock, point = saved && { x: saved.cx, y: saved.cy };
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || !screen.getAllDisplays().some(d => inside(point, d.bounds))) return defaultDock(screen.getPrimaryDisplay().workArea);
+  return normalizeDock(saved, areaAt(point));
+}
+// The page lays the shape out around the window centre and keeps it inside
+// the work area, given here in window coordinates.
+function sendLayout() {
+  if (!islandWindow || islandWindow.isDestroyed() || !dock) return;
+  const rect = windowRect(dock), area = areaAt({ x: dock.cx, y: dock.cy });
+  islandWindow.webContents.send('island:layout', { edge: dock.edge, anchor: { x: ISLAND.width / 2, y: ISLAND.height / 2 },
+    area: { left: area.x - rect.x, top: area.y - rect.y, right: area.x + area.width - rect.x, bottom: area.y + area.height - rect.y } });
+}
+function stopSnap() { clearTimeout(snapTimer); snapTimer = null; }
+// Moves the window along a spring that starts at the release velocity.
+function glideIsland(target, velocity = { x: 0, y: 0 }) {
+  stopSnap();
+  const to = windowRect(target), [x0, y0] = islandWindow.getPosition();
+  if (systemPreferences.getAnimationSettings?.().prefersReducedMotion) { islandWindow.setBounds(to); return; }
+  // A hard flick carries into the glide, capped so it never flings far past.
+  const cap = value => Math.max(-2400, Math.min(value, 2400)), started = performance.now();
+  velocity = { x: cap(velocity.x), y: cap(velocity.y) };
+  const step = () => {
+    if (!islandWindow || islandWindow.isDestroyed()) return;
+    const t = (performance.now() - started) / 1000;
+    const x = springAt({ from: x0, to: to.x, velocity: velocity.x }, t), y = springAt({ from: y0, to: to.y, velocity: velocity.y }, t);
+    if ((x.done && y.done) || t > 1.5) { islandWindow.setBounds(to); snapTimer = null; return; }
+    islandWindow.setBounds({ x: Math.round(x.value), y: Math.round(y.value), ...ISLAND });
+    snapTimer = setTimeout(step, 8);
+  };
+  step();
+}
+function placeIsland({ glide = false } = {}) {
   if (!islandWindow || islandWindow.isDestroyed()) return;
-  const saved = settings.islandPosition, { workArea } = screen.getPrimaryDisplay();
-  const onScreen = saved && screen.getAllDisplays().some(({ workArea: a }) => saved.x + ISLAND.width / 2 >= a.x && saved.x + ISLAND.width / 2 <= a.x + a.width && saved.y >= a.y - 8 && saved.y <= a.y + a.height - 60);
-  const { x, y } = onScreen ? saved : { x: Math.round(workArea.x + workArea.width / 2 - ISLAND.width / 2), y: workArea.y };
-  islandWindow.setBounds({ x, y, ...ISLAND });
+  dock = savedDock();
+  if (glide) glideIsland(dock); else { stopSnap(); islandWindow.setBounds(windowRect(dock)); }
+  sendLayout();
 }
 function createIsland() {
   islandWindow = new BrowserWindow({
@@ -150,6 +199,7 @@ function createIsland() {
   islandWindow.setIgnoreMouseEvents(true, { forward: true });
   guard(islandWindow.webContents);
   placeIsland();
+  islandWindow.webContents.on('did-finish-load', sendLayout);
   islandWindow.once('ready-to-show', () => { if (settings.island) islandWindow.showInactive(); });
   void islandWindow.loadURL(new URL('/island.html', base).href);
 }
@@ -163,7 +213,7 @@ function buildTray() {
   const menu = Menu.buildFromTemplate([
     { label: '打开 Plexus', click: () => showMain() },
     { label: '显示灵动岛', type: 'checkbox', checked: settings.island, click: item => setIsland(item.checked) },
-    { label: '灵动岛回到顶部中央', enabled: Boolean(settings.islandPosition), click: () => { settings.islandPosition = null; void saveSettings(); placeIsland(); buildTray(); } },
+    { label: '灵动岛回到顶部中央', enabled: Boolean(settings.islandDock), click: () => { settings.islandDock = null; void saveSettings(); placeIsland({ glide: true }); buildTray(); } },
     { type: 'separator' },
     { label: '开机时启动', type: 'checkbox', enabled: app.isPackaged, checked: app.isPackaged && app.getLoginItemSettings(LOGIN).openAtLogin,
       click: item => app.setLoginItemSettings({ ...LOGIN, openAtLogin: item.checked }) },
@@ -182,13 +232,22 @@ ipcMain.on('island:interactive', (event, value) => {
 });
 ipcMain.on('island:open-session', (event, address) => { if (event.sender === islandWindow?.webContents && ADDRESS.test(address)) showMain(address); });
 ipcMain.on('island:open-main', event => { if (event.sender === islandWindow?.webContents) showMain(); });
+// Dragging moves the window with the pointer; the page has already turned the
+// pill horizontal and floating. Bounds, not position, keep the size exact on
+// scaled displays.
 ipcMain.on('island:move', (event, delta) => {
   if (event.sender !== islandWindow?.webContents || !Number.isFinite(delta?.dx) || !Number.isFinite(delta?.dy)) return;
-  const [x, y] = islandWindow.getPosition(); islandWindow.setPosition(Math.round(x + delta.dx), Math.round(y + delta.dy));
+  stopSnap();
+  const [x, y] = islandWindow.getPosition(); islandWindow.setBounds({ x: Math.round(x + delta.dx), y: Math.round(y + delta.dy), ...ISLAND });
 });
-ipcMain.on('island:move-end', event => {
+// Letting go: snap to the edge the flick points at, or float where it was held.
+ipcMain.on('island:move-end', (event, release) => {
   if (event.sender !== islandWindow?.webContents) return;
-  const [x, y] = islandWindow.getPosition(); settings.islandPosition = { x, y }; void saveSettings(); buildTray();
+  const [x, y] = islandWindow.getPosition(), point = { x: x + ISLAND.width / 2, y: y + ISLAND.height / 2 };
+  const velocity = { x: Number.isFinite(release?.vx) ? release.vx : 0, y: Number.isFinite(release?.vy) ? release.vy : 0 };
+  dock = dockTarget({ cx: point.x, cy: point.y, vx: velocity.x, vy: velocity.y, hold: release?.hold === true }, areaAt(point));
+  settings.islandDock = dock; void saveSettings(); buildTray();
+  sendLayout(); glideIsland(dock, velocity);
 });
 
 if (!app.requestSingleInstanceLock()) app.quit();
