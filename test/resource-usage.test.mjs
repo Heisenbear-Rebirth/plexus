@@ -144,26 +144,6 @@ test('a missing Codex pipe is probed once per retry delay, and a replaced socket
   assert.equal(ipc.connected, true); assert.equal(host.initializes(), 2);
 });
 
-test('saved Codex connections whose pipe is gone are not probed, and a connected bridge rechecks only its pipe', async t => {
-  const { createServer } = await import('node:net');
-  const { CodexBridgeConnection, pipeExists, rememberCodexBridge } = await import('../src/codex-bridge-connection.mjs');
-  const pipe = '\\\\.\\pipe\\plexus-test-bridge-' + randomUUID(), server = createServer(socket => socket.destroy());
-  await new Promise(resolve => server.listen(pipe, resolve));
-  let open = true; t.after(() => open && new Promise(resolve => server.close(resolve)));
-  assert.equal(await pipeExists(pipe), true); assert.equal(await pipeExists(pipe + '-gone'), false); assert.equal(await pipeExists('/tmp/socket'), true);
-  const root = await scratch(t, '.bridge-'), caller = '11111111-1111-4111-8111-111111111111';
-  await rememberCodexBridge(root, { pipePath: pipe, callerThreadId: caller });
-  let probes = 0;
-  const bridge = await new CodexBridgeConnection({ root, intervalMs: 600000, probe: async context => { probes++; if (!await pipeExists(context.pipePath)) throw Error('gone'); } }).init();
-  t.after(() => bridge.close());
-  assert.equal(bridge.status().connected, true); assert.equal(probes, 1);
-  await bridge.refresh({ periodic: true }); await bridge.refresh({ periodic: true });
-  assert.equal(probes, 1, 'periodic checks while connected start no probe');
-  await new Promise(resolve => server.close(resolve)); open = false;
-  await bridge.refresh({ periodic: true });
-  assert.equal(bridge.status().connected, false); assert.equal(probes, 2);
-});
-
 test('OpenCode registrations of exited backends are deleted, and a refused backend is not asked again at once', async t => {
   const { createServer } = await import('node:net'), { createOpenCodeAdapter } = await import('../src/adapters/opencode.mjs');
   const root = await scratch(t, '.opencode-registry-'), folder = path.join(root, '.plexus', 'opencode', 'instances'), dead = await exitedPid();

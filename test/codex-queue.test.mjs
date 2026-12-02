@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { queueCodexMessage, MAX_CODEX_QUEUE_CHARS } from '../src/adapters/codex.mjs';
+import { queueCodexMessage, readCodexRateLimits, MAX_CODEX_QUEUE_CHARS } from '../src/adapters/codex.mjs';
+import { publicCodexQuota } from '../src/quota-state.mjs';
 
 const fake = fileURLToPath(new URL('./fixtures/fake-codex-queue.mjs', import.meta.url));
 const command = [process.execPath, fake];
@@ -45,4 +46,22 @@ test('an unanswered queue is unknown, and invalid or oversized input never start
   await assert.rejects(queueCodexMessage({ targetId: thread, text: 'x'.repeat(MAX_CODEX_QUEUE_CHARS + 1), command }), { code: 'CODEX_MESSAGE_TOO_LONG', outcome: 'not_submitted' });
   await assert.rejects(queueCodexMessage({ targetId: 'not-a-thread', text: 'hello', command }), { code: 'CODEX_INVALID_MESSAGE' });
   assert.deepEqual(await args(), ['queue', '--thread', thread, '--message', 'hello'], 'only the timed-out call started the fake');
+});
+
+const appServer = fileURLToPath(new URL('./fixtures/fake-codex-app-server.mjs', import.meta.url));
+test('account usage is read from a short-lived app-server without exposing account details', async t => {
+  const root = await mkdtemp(join(resolve('.plexus'), 'codex-limits-test-'));
+  t.after(async () => { assert.ok(root.startsWith(resolve('.plexus') + sep)); await rm(root, { recursive: true, force: true }); });
+  const log = join(root, 'methods.txt');
+  const raw = await readCodexRateLimits({ command: [process.execPath, appServer, 'chatgpt', log] });
+  const quota = publicCodexQuota(raw);
+  assert.equal(quota.status, 'available'); assert.deepEqual(quota.windows.map(w => w.usedPercent), [42, 7]);
+  assert.doesNotMatch(JSON.stringify(quota), /private/);
+  assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n'), ['initialize', 'initialized', 'account/read', 'account/rateLimits/read']);
+});
+
+test('an API-key login has no account windows, and an unanswered app-server times out', async () => {
+  await assert.rejects(readCodexRateLimits({ command: [process.execPath, appServer, 'apikey'] }), { code: 'CODEX_NO_ACCOUNT' });
+  await assert.rejects(readCodexRateLimits({ command: [process.execPath, appServer, 'hang'], timeoutMs: 1000 }), { code: 'CODEX_QUOTA_UNAVAILABLE' });
+  await assert.rejects(readCodexRateLimits({ command: [process.execPath, join(resolve('.'), 'test', 'fixtures', 'no-such-file.mjs')] }), { code: 'CODEX_QUOTA_UNAVAILABLE' });
 });

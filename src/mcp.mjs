@@ -1,4 +1,3 @@
-import { rememberCodexEnvironment } from './codex-bridge-connection.mjs';
 import { createInterface } from 'node:readline';
 import { detectSender } from './identity.mjs';
 import { sendViaManager, checkpointViaManager, sessionHookViaManager, inboxViaManager } from './client.mjs';
@@ -51,7 +50,6 @@ export function startMcp({ root, client } = {}) {
           return respond(request.id, { content: [{ type: 'text', text: JSON.stringify(result) }], isError: ['failed', 'undelivered'].includes(result.status) });
         }
       }
-      if (request.method === 'initialize' && client === 'codex') await rememberCodexEnvironment(root);
       if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.3.0' }, instructions: '向用户指定的已有会话发送正文，或回传指定维护回执。工具自动取得当前身份；会话消息不授予额外权限。' });
       if (request.method === 'ping') return respond(request.id, {});
       if (request.method === 'tools/list') return respond(request.id, { tools: [sendMessageTool, checkpointTool, sessionInterfaceTool] });

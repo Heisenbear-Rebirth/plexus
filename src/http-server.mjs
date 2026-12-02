@@ -1,4 +1,3 @@
-import { CodexBridgeConnection } from './codex-bridge-connection.mjs';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
@@ -20,10 +19,11 @@ import { promptPreviewSamples } from './maintenance-prompts.mjs';
 import { listenLoopback, DEFAULT_PORT } from './loopback-server.mjs';
 import { publicSessionHook } from './session-hooks.mjs';
 import { persistTranscriptCache } from './adapters/claude.mjs';
+import { resolveCodexExecutable } from './adapters/codex.mjs';
 import { persistArchiveUsage } from './context-usage.mjs';
 import { migrateLegacyData, LEGACY_DATA } from './data-directory.mjs';
 
-export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1', defaultDirectory = root, codexContext, adapters, bridgeProbe, runtimeFactory, startMonitoring = true, portFallback = false, onShutdown = () => {} } = {}) {
+export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1', defaultDirectory = root, adapters, runtimeFactory, startMonitoring = true, portFallback = false, onShutdown = () => {} } = {}) {
   if (host !== '127.0.0.1') throw new Error('管理台仅允许监听 127.0.0.1。');
   const legacy = migrateLegacyData(root), dataDirectory = join(root, '.plexus');
   // Discovery then reads only appended transcript bytes, even after a restart.
@@ -57,9 +57,10 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   const csrfToken = randomBytes(24).toString('hex');
   const streams = new Set();
   const publish = (event, data) => { for (const response of streams) response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
-  const codexBridge = !adapters ? await new CodexBridgeConnection({ root, context: codexContext, probe: bridgeProbe, onUpdate: state => publish('bridge', state) }).init() : null;
-  const bridgeStatus = () => codexBridge?.status() || { connected: Boolean(codexContext?.pipePath && codexContext?.callerThreadId), state: 'unmanaged' };
-  const service = new PlexusService({ store, root, codexContext, codexBridge, adapters, runtimeFactory, onMessage: (id) => {
+  // Codex messages go through `codex queue`, so the local Codex CLI is all a
+  // Codex connection needs; sessions report their own state separately.
+  const codexStatus = async (refresh = false) => (await resolveCodexExecutable({ refresh })) ? { connected: true, state: 'ready' } : { connected: false, state: 'cli_missing' };
+  const service = new PlexusService({ store, root, adapters, runtimeFactory, onMessage: (id) => {
     for (const response of streams) response.write(`event: message\ndata: ${JSON.stringify({ id })}\n\n`);
   } });
   const monitor = new ContextMonitor({ store, service, runtimeFactory, onUpdate: session => publish('management', { client: session.client, id: session.id }),
@@ -92,7 +93,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
     try {
       if (url.pathname === '/api/service/status' || url.pathname === '/api/service/stop') {
         if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本项目的管理服务凭据。' });
-        if (request.method === 'GET' && url.pathname === '/api/service/status') return json(response, 200, { service: 'plexus', root, pid: process.pid, startedAt: connection.startedAt, closing: closed, codexBridge: bridgeStatus() });
+        if (request.method === 'GET' && url.pathname === '/api/service/status') return json(response, 200, { service: 'plexus', root, pid: process.pid, startedAt: connection.startedAt, closing: closed, codex: await codexStatus() });
         if (request.method === 'POST' && url.pathname === '/api/service/stop') {
           const expected = await body(request);
           if (expected.pid !== process.pid || expected.startedAt !== connection.startedAt) return json(response, 409, { error: '管理服务实例已改变，请重新运行关闭脚本。' });
@@ -105,11 +106,10 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
       if (request.method === 'GET' && url.pathname === '/api/config') {
         return json(response, 200, { version: '0.3.0', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
           claudePeerCrossModeAccept: (await readWrapperDirectories(root)).peerCrossModeAccept === true,
-          bridge: { codex: bridgeStatus().connected, codexStatus: bridgeStatus() }, warnings: store.warnings });
+          codex: await codexStatus(), warnings: store.warnings });
       }
-      if (request.method === 'GET' && url.pathname === '/api/bridge') {
-        if (url.searchParams.get('refresh') === '1') await codexBridge?.refresh();
-        return json(response, 200, bridgeStatus());
+      if (request.method === 'GET' && url.pathname === '/api/codex') {
+        return json(response, 200, await codexStatus(url.searchParams.get('refresh') === '1'));
       }
       if (url.pathname === '/api/prompt-settings') {
         if (request.method === 'GET') return json(response, 200, { ...await prompts.read(), defaults: defaultPromptValues(), samples: promptPreviewSamples(root) });
@@ -331,7 +331,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
       }
     }
   }
-  catch (error) { await controller.close(); await service.mailbox.close(); await service.codexQuota?.close(); await codexBridge?.close(); store.close(); throw error; }
+  catch (error) { await controller.close(); await service.mailbox.close(); await service.codexQuota?.close(); store.close(); throw error; }
   actualPort = server.address().port;
   const connection = { url: `http://${host}:${actualPort}`, token, pid: process.pid, startedAt: new Date().toISOString() };
   const connectionFile = join(dataDirectory, 'connection.json');
@@ -340,7 +340,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   async function close() {
     if (closed) return closingPromise; closed = true;
     closingPromise = (async () => {
-    await controller.close(); await service.mailbox.close(); await service.codexQuota?.close(); await codexBridge?.close(); await prompts.close();
+    await controller.close(); await service.mailbox.close(); await service.codexQuota?.close(); await prompts.close();
     for (const response of streams) response.end();
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
@@ -349,7 +349,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
     })();
     return closingPromise;
   }
-  return { server, url: connection.url, close, service, store, monitor, controller, checkpoints, codexBridge };
+  return { server, url: connection.url, close, service, store, monitor, controller, checkpoints };
 }
 function equal(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;

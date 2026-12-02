@@ -115,11 +115,11 @@ export function projectMembers(project, sessions, mode = 'directories') {
   const current = new Map(sessions.map(s => [addressOf(s), s]));
   return (project.members || []).map(saved => current.get(addressOf(saved)) || { ...saved, missing: true, live: false, status: 'offline', directoryIds: [] });
 }
-export function workspaceAddresses({ project, sessions, mode, selectedAddress = null, query = '', onlyConnected = false, directories = [], bridge, online = true }) {
+export function workspaceAddresses({ project, sessions, mode, selectedAddress = null, query = '', onlyConnected = false, directories = [], codex, online = true }) {
   const needle = query.trim().toLocaleLowerCase();
   return new Set(projectMembers(project, sessions, mode).filter(s => (!selectedAddress || addressOf(s) === selectedAddress)
     && (!needle || [s.name, s.id, s.cwd, clientName(s.client)].some(v => String(v || '').toLocaleLowerCase().includes(needle)))
-    && (!onlyConnected || !s.missing && sessionConnected(s, { directory: directories.find(d => d.id === s.directoryIds?.[0]), bridge, online })))
+    && (!onlyConnected || !s.missing && sessionConnected(s, { directory: directories.find(d => d.id === s.directoryIds?.[0]), codex, online })))
     .map(addressOf));
 }
 export function visibleAddresses(directories, sessions, expandedDirectories, expandedClients, query = '', connectionFilter = {}) {
@@ -160,12 +160,12 @@ export class PolicySaver {
 }
 
 const connectionPath = value => String(value || '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
-export function directoryConnection({ client, directory = null, sessions = [], bridge = null, online = true, now = Date.now() }) {
+export function directoryConnection({ client, directory = null, sessions = [], codex = null, online = true, now = Date.now() }) {
   const members = [...new Map(sessions.filter(s => s.client === client && (!directory || s.directoryIds?.includes(directory.id))).map(s => [addressOf(s), s])).values()];
   const result = (tone, label, reason, connected = 0) => ({ tone, label, reason, connected, total: members.length });
   if (!online) return result('disconnected', '服务离线', 'service_offline');
   if (directory?.error) return result('disconnected', '目录不可用', 'directory_error');
-  if (client === 'codex' && !bridge?.connected) return result('disconnected', '未连接', 'codex_bridge');
+  if (client === 'codex' && !codex?.connected) return result('disconnected', '找不到程序', 'codex_cli');
   if (client === 'codex' && !directory) return result('connected', '已连接', 'ready');
   const allowed = session => client !== 'claude' || (connectionPath(session.cwd) === connectionPath(directory?.path)
     ? directory?.claudeControlEnabled === true : session.controlAccess?.directoryEnabled === true);

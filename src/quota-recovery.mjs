@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sessionKey } from './management-store.mjs';
-import { readCodexUsageLimits } from './adapters/codex.mjs';
+import { readCodexRateLimits } from './adapters/codex.mjs';
 import { publicCodexQuota, quotaHead, quotaIdentity, sameQuotaIdentity, freshAvailableQuota, quotaUnknownReason } from './quota-state.mjs';
 import { readPromptSettings } from './prompt-settings.mjs';
 import { renderPromptTemplate } from '../public/prompt-templates.mjs';
@@ -52,7 +52,7 @@ function resumeBlock(r) {
   return null;
 }
 export class QuotaRecovery {
-  constructor({ root, store, service, monitor, onUpdate = () => {}, pollMs = 60000, readCodex = readCodexUsageLimits }) {
+  constructor({ root, store, service, monitor, onUpdate = () => {}, pollMs = 60000, readCodex = readCodexRateLimits }) {
     Object.assign(this, { root, store, service, monitor, onUpdate, pollMs, readCodex }); this.closed = false;
     this.observerId = randomUUID();
   }
@@ -67,8 +67,7 @@ export class QuotaRecovery {
     if (this.service.codexQuota) return this.service.codexQuota.read();
     if (!this.codexReading && Date.now() >= (this.codexNextRead || 0)) {
       this.codexNextRead = Date.now() + this.pollMs;
-      this.codexReading = (async () => publicCodexQuota(await this.readCodex(
-        this.service.codexBridge ? await this.service.codexBridge.getContext() : this.service.codexContext)))()
+      this.codexReading = (async () => publicCodexQuota(await this.readCodex()))()
         .catch(() => ({ status: 'unknown', queriedAt: new Date().toISOString(), windows: [] }))
         .then(value => { this.codexValue = value; return value; }).finally(() => { this.codexReading = null; });
     }

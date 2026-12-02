@@ -96,7 +96,7 @@ node "C:/Tools/Plexus/bin/plexus-service.mjs" start
 | 关闭服务 | 双击 `关闭项目.cmd`；正常关闭本项目管理进程并保留数据，Codex 和 Claude 原生会话继续运行。 |
 | 在终端查看运行日志 | `node bin/plexus.mjs serve`（默认端口 47821）；保持终端运行，按 `Ctrl+C` 关闭。 |
 
-连接断开时页面会显示“Codex 待连接”，这只影响额度读取，不影响发消息；打开 Codex 并连接 Plexus MCP 后，状态会自动更新。发给 Codex 的消息最多 24000 个字符（Windows 命令行长度所限），更长的请拆分。排队结果不确定的消息需要核对，不会自动重发。
+发给 Codex 的消息由本机 Codex CLI 的 `codex queue` 投递，不依赖 Codex App 是否打开；找不到 `codex` 程序时，页面右上角显示“Codex 找不到程序”。发给 Codex 的消息最多 24000 个字符（Windows 命令行长度所限），更长的请拆分。排队结果不确定的消息需要核对，不会自动重发。
 
 ### 3. 接入 Claude Code
 
@@ -220,8 +220,9 @@ CLI 和 MCP 都连接同一个管理服务。**配置 MCP 是让 agent 能直接
 command = "node"
 args = ["C:/Tools/Plexus/bin/plexus.mjs", "mcp", "--client", "codex"]
 tool_timeout_sec = 75
-env_vars = ["CODEX_APP_TOOLS_PIPE_PATH", "CODEX_THREAD_ID", "CODEX_MCP_NODE_PATH"]
 ```
+
+旧版本示例中的 `env_vars`（`CODEX_APP_TOOLS_PIPE_PATH` 等）已不再需要，留着也没有影响。
 
 ### Claude Code
 
@@ -413,7 +414,7 @@ Codex、Claude 按恢复判据处理未完成提示；OpenCode 对已提交但�
 
 | 现象 | 检查与处理 |
 | --- | --- |
-| 管理页能打开，但消息发不到 Codex | 查看右上角 Codex 连接状态，确认 Codex App 已打开、Plexus MCP 已连接，且配置中包含示例的三个 env_vars。已有服务会自动重连，无需反复关闭和启动。 |
+| 管理页能打开，但消息发不到 Codex | 查看右上角 Codex 状态。显示“找不到程序”时，安装 Codex CLI 并确保 `codex` 在 PATH 中，或在启动 Plexus 前设置 `PLEXUS_CODEX_BIN`。消息详情里的“Codex 拒绝排队”会给出 Codex 的原因，例如找不到该会话。 |
 | Codex 显示“未加载” | 在 Codex App 中打开这个已有任务，再检查状态。独立自动维护通道目前不自动唤醒未加载任务。 |
 | Claude 能被发现，但接收或控制不可用 | 检查 wrapper 已构建、VS Code 配置路径正确、实际工作目录已允许“Claude 控制”，并重新打开面板。 |
 | Claude 已连接，但提示接入需要更新 | 当前原生进程仍使用旧代码。任务结束后重启对应 Claude 连接；仅刷新管理页或切换面板不足以更新它。 |
@@ -486,7 +487,7 @@ Codex、Claude 按恢复判据处理未完成提示；OpenCode 对已提交但�
 node --test test/*.test.mjs
 ```
 
-截至 **2026-12-02**，完整自动检查共 **457 项，456 项通过**。未通过的一项是启动脚本测试：在中文代码页下，cmd 无法解析中文脚本文件名，与功能无关。回归覆盖子目录接入继承与撤回、重连与额度接续、取消与新输入竞态、未知投递的原生回执核对、原生暂存与过期的回传、会话接口、空闲时的资源占用、更名后的数据迁移、大会话快照、两阶段回执、一次压缩、FIFO，以及思考强度和权限变化后继承当前设置。
+截至 **2026-12-02**，完整自动检查共 **446 项，445 项通过**。未通过的一项是启动脚本测试：在中文代码页下，cmd 无法解析中文脚本文件名，与功能无关。回归覆盖子目录接入继承与撤回、重连与额度接续、取消与新输入竞态、未知投递的原生回执核对、原生暂存与过期的回传、会话接口、空闲时的资源占用、更名后的数据迁移、大会话快照、两阶段回执、一次压缩、FIFO，以及思考强度和权限变化后继承当前设置。
 
 Codex、Claude 和 OpenCode 均有软/硬维护的原生验收记录；浏览器检查覆盖状态反馈、继续操作、消息队列及 390px 布局。版本、原生异常和恢复过程分别保存在 [验证范围](docs/VALIDATION.md)，本地原始日志不随源码发布。
 

@@ -99,15 +99,15 @@ test('recursive directory status uses the actual child control permission and ex
   assert.equal(directoryConnection({ client: 'claude', directory, sessions: [session], now: Date.parse('2026-09-09T00:00:20Z') }).connected, 1);
   assert.equal(directoryConnection({ client: 'claude', directory, sessions: [session], now: Date.parse('2026-09-09T00:02:00Z') }).reason, 'checking');
 });
-test('Codex directory readiness distinguishes a missing message bridge from an unopened task', () => {
+test('Codex directory readiness distinguishes a missing Codex CLI from an unopened task', () => {
   const directory = { id: 'a', path: 'E:/Work' };
   const session = { client: 'codex', id: idA, directoryIds: ['a'], monitoring: { runtime: { connected: true } } };
-  assert.equal(directoryConnection({ client: 'codex', directory, sessions: [session], bridge: { connected: false } }).reason, 'codex_bridge');
-  assert.equal(directoryConnection({ client: 'codex', directory, sessions: [session], bridge: { connected: true } }).connected, 1);
+  assert.equal(directoryConnection({ client: 'codex', directory, sessions: [session], codex: { connected: false } }).reason, 'codex_cli');
+  assert.equal(directoryConnection({ client: 'codex', directory, sessions: [session], codex: { connected: true } }).connected, 1);
   session.monitoring.runtime.connected = false;
-  assert.equal(directoryConnection({ client: 'codex', directory, sessions: [session], bridge: { connected: true } }).reason, 'codex_session');
-  assert.equal(directoryConnection({ client: 'codex', bridge: { connected: true } }).label, '已连接');
-  assert.equal(directoryConnection({ client: 'codex', directory, sessions: [session], bridge: { connected: true }, online: false }).reason, 'service_offline');
+  assert.equal(directoryConnection({ client: 'codex', directory, sessions: [session], codex: { connected: true } }).reason, 'codex_session');
+  assert.equal(directoryConnection({ client: 'codex', codex: { connected: true } }).label, '已连接');
+  assert.equal(directoryConnection({ client: 'codex', directory, sessions: [session], codex: { connected: true }, online: false }).reason, 'service_offline');
 });
 test('connection help provides everyday actions instead of installation commands and preserves a running Claude task', () => {
   const directory = { id: 'a', path: 'E:/Work/A', recursive: true };
@@ -117,16 +117,16 @@ test('connection help provides everyday actions instead of installation commands
   assert.equal(guide.steps.some(step => step.code), false);
   assert.equal(guide.primary.action, 'settings');
   assert.match(guide.note, /分别允许连接/);
-  const codex = connectionGuidance({ client: 'codex', directory, status: { reason: 'codex_bridge', connected: 0 }, installationDirectory: install });
+  const codex = connectionGuidance({ client: 'codex', directory, status: { reason: 'codex_cli', connected: 0 }, installationDirectory: install });
   assert.equal(codex.steps.some(step => step.code), false);
-  assert.match(codex.summary, /等待 Codex/);
+  assert.match(codex.summary, /找不到 Codex 命令行程序/); assert.match(JSON.stringify(codex.steps), /PLEXUS_CODEX_BIN/);
   const ready = connectionGuidance({ client: 'codex', directory, status: { reason: 'codex_session', connected: 0 }, installationDirectory: install });
   assert.equal(ready.steps.some(step => step.code), false);
   const connected = connectionGuidance({ client: 'claude', directory, status: { reason: 'ready', connected: 2 } });
   assert.equal(connected.steps.length, 0); assert.equal(connected.primary.action, 'done');
   const reopen = connectionGuidance({ client: 'claude', directory, status: { reason: 'claude_reopen', connected: 1 } });
   assert.ok(reopen.steps.some(s => s.text.includes('等当前任务结束后')));
-  for (const client of ['claude', 'codex', 'opencode']) for (const reason of ['ready','checking','no_sessions','claude_access','codex_bridge']) {
+  for (const client of ['claude', 'codex', 'opencode']) for (const reason of ['ready','checking','no_sessions','claude_access','codex_cli']) {
     const text = JSON.stringify(connectionGuidance({ client, directory, status: { reason } }));
     assert.doesNotMatch(text, /build-claude|claudeProcessWrapper|config\.toml|acceptUserMessages|CODEX_APP_TOOLS_PIPE_PATH/);
   }
@@ -137,11 +137,11 @@ test('connected-only filter shares connection badges, keeps busy sessions and fi
   const now=Date.now(),directory={id:'d',path:'E:/work',claudeControlEnabled:true};
   const live={client:'claude',id:idA,name:'busy',cwd:directory.path,directoryIds:['d'],monitoring:{observedAt:new Date(now).toISOString(),runtime:{connected:true,controlsEnabled:true,activity:'running'}}};
   const offline={...live,id:idB,name:'offline',monitoring:{runtime:{connected:false}}};
-  const options={onlyConnected:true,bridge:{connected:true},online:true,now};
+  const options={onlyConnected:true,codex:{connected:true},online:true,now};
   assert.equal(sessionConnected(live,{...options,directory}),true);
   assert.equal(sessionConnected({...live,monitoring:{...live.monitoring,observedAt:new Date(now-61000).toISOString()}},{...options,directory}),false);
   assert.equal(sessionConnected(live,{...options,directory,online:false}),false);
-  assert.equal(sessionConnected({...live,client:'codex'},{...options,directory,bridge:{connected:false}}),false);
+  assert.equal(sessionConnected({...live,client:'codex'},{...options,directory,codex:{connected:false}}),false);
   const dirs=[directory],open=new Set(['d']),groups=new Set(['d:claude']);
   const visible=visibleAddresses(dirs,[live,offline],open,groups,'',options);
   assert.deepEqual([...visible],['claude:'+idA]);

@@ -1,13 +1,12 @@
-import { probeCodexBridge } from '../src/adapters/codex.mjs';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { findCodexSession, listCodexSessions, sendCodexMessage } from '../src/adapters/codex.mjs';
+import { findCodexSession, listCodexSessions } from '../src/adapters/codex.mjs';
 
 async function workspaceFixture(t) {
-  // All temporary databases and mock bridges stay inside the project workspace.
+  // All temporary databases stay inside the project workspace.
   const root = await mkdtemp(join(resolve('.'), '.codex-adapter-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   return root;
@@ -136,101 +135,4 @@ test('history reads preserve the database and tolerate missing or incompatible s
   const missing = await listCodexSessions({ codexHome: join(root, 'missing') });
   assert.equal(missing.sessions.length, 0);
   assert.ok(missing.warnings.length > 0);
-});
-
-async function mockBridge(t, { behavior = 'success', discover = false } = {}) {
-  const root = await workspaceFixture(t);
-  const bridgeDirectory = discover ? join(root, 'plugins', 'cache', 'openai-bundled', 'codex-app-tools', '0.1.12') : root;
-  await mkdir(bridgeDirectory, { recursive: true });
-  const bridgePath = join(bridgeDirectory, 'server.mjs');
-  const logPath = join(root, 'calls.jsonl');
-  const pidPath = join(root, 'bridge.pid');
-  const script = `
-import { createInterface } from 'node:readline';
-import { appendFileSync, writeFileSync } from 'node:fs';
-writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));
-const behavior = ${JSON.stringify(behavior)};
-createInterface({input:process.stdin}).on('line', line => {
-  const request = JSON.parse(line);
-  appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(request) + '\\n');
-  if (request.id == null) return;
-  const reply = result => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result}) + '\\n');
-  if (request.method === 'initialize') return reply({protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'mock',version:'1'}});
-  if (request.method === 'tools/list') return reply({tools:behavior === 'missing-tool' ? [] : [{name:'send_message_to_thread'}]});
-  if (request.method === 'tools/call') {
-    if (behavior === 'timeout') return;
-    if (behavior === 'exit') return process.exit(1);
-    if (behavior === 'reject') return reply({isError:true,content:[{type:'text',text:'Rejected'}]});
-    return reply({isError:false,content:[{type:'text',text:JSON.stringify({threadId:request.params.arguments.threadId})}]});
-  }
-}).on('close', () => process.exit(0));
-`;
-  await writeFile(bridgePath, script);
-  if (discover) {
-    const old = join(root, 'plugins', 'cache', 'openai-bundled', 'codex-app-tools', '0.1.9');
-    await mkdir(old, { recursive: true });
-    await writeFile(join(old, 'server.mjs'), 'throw new Error("Wrong old bridge selected");');
-  }
-  return {
-    root, logPath, pidPath,
-    context: {
-      nodePath: process.execPath,
-      pipePath: 'mock-pipe-not-a-real-app',
-      callerThreadId: 'real-source-from-startup',
-      ...(discover ? { codexHome: root } : { bridgePath }),
-      requestTimeoutMs: 150,
-      handshakeTimeoutMs: 5000,
-    },
-  };
-}
-
-test('external stdio bridge sends once with source metadata separate from the exact target', async (t) => {
-  const fixture = await mockBridge(t, { discover: true });
-  const text = 'Business sender: claude:sender-123\nMessage with a newline and 中文';
-  const result = await sendCodexMessage({ targetId: 'target-456', text, context: fixture.context });
-  assert.equal(result.status, 'submitted');
-  assert.equal(result.transport, 'codex-app-tools');
-  assert.equal(result.targetId, 'target-456');
-  const calls = (await readFile(fixture.logPath, 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.deepEqual(calls.map((entry) => entry.method), ['initialize', 'notifications/initialized', 'tools/list', 'tools/call']);
-  assert.deepEqual(calls[3].params.arguments, { threadId: 'target-456', prompt: text });
-  assert.deepEqual(calls[3].params._meta, { 'openai/threadId': 'real-source-from-startup' });
-  const pid = Number(await readFile(fixture.pidPath, 'utf8'));
-  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
-});
-
-test('a timed-out send has unknown delivery, is cancelled, and is never retried', async (t) => {
-  const fixture = await mockBridge(t, { behavior: 'timeout' });
-  await assert.rejects(sendCodexMessage({ targetId: 'target', text: 'test', context: fixture.context }), (error) => {
-    assert.equal(error.code, 'CODEX_BRIDGE_TIMEOUT');
-    assert.equal(error.outcome, 'unknown');
-    assert.equal(error.retryable, false);
-    return true;
-  });
-  const calls = (await readFile(fixture.logPath, 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.equal(calls.filter((entry) => entry.method === 'tools/call').length, 1);
-  assert.ok(calls.some((entry) => entry.method === 'notifications/cancelled'));
-  const pid = Number(await readFile(fixture.pidPath, 'utf8'));
-  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
-});
-
-test('missing connection and missing bridge fail before any submission', async (t) => {
-  const root = await workspaceFixture(t);
-  await assert.rejects(sendCodexMessage({ targetId: 'target', text: 'test', context: { pipePath: '', callerThreadId: '' } }), { code: 'CODEX_CONTEXT_MISSING', outcome: 'not_submitted' });
-  await assert.rejects(sendCodexMessage({ targetId: 'target', text: 'test', context: { pipePath: 'mock', callerThreadId: 'source', codexHome: root } }), { code: 'CODEX_BRIDGE_MISSING', outcome: 'not_submitted' });
-});
-
-test('unavailable send tool fails before submission, while a lost send response stays unknown', async (t) => {
-  const noTool = await mockBridge(t, { behavior: 'missing-tool' });
-  await assert.rejects(sendCodexMessage({ targetId: 'target', text: 'test', context: noTool.context }), { code: 'CODEX_SEND_UNAVAILABLE', outcome: 'not_submitted' });
-  const lost = await mockBridge(t, { behavior: 'exit' });
-  await assert.rejects(sendCodexMessage({ targetId: 'target', text: 'test', context: lost.context }), { code: 'CODEX_BRIDGE_CLOSED', outcome: 'unknown', retryable: false });
-});
-
-
-test('readiness probe advertises messaging without calling the message tool', async t => {
-  const fixture = await mockBridge(t);
-  assert.deepEqual(await probeCodexBridge(fixture.context), { connected: true });
-  const calls = (await readFile(fixture.logPath, 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.deepEqual(calls.map(r => r.method), ['initialize', 'notifications/initialized', 'tools/list']);
 });

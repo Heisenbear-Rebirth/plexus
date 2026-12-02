@@ -11,14 +11,12 @@ const [command = 'help', ...args] = process.argv.slice(2);
 function option(name) { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; }
 try {
   if (command === 'serve') {
-    const codexContext = { pipePath: process.env.CODEX_APP_TOOLS_PIPE_PATH, callerThreadId: process.env.CODEX_THREAD_ID, nodePath: process.env.CODEX_MCP_NODE_PATH };
     // Loaded only here: MCP and one-shot commands stay small and start fast.
     const { startServer } = await import('../src/http-server.mjs');
-    const instance = await startServer({ root, port: servePort(option('--port')), portFallback: option('--port') === undefined && !process.env.PLEXUS_PORT, defaultDirectory: resolve(option('--directory') || process.cwd()), codexContext, onShutdown: () => process.exit(0) });
+    const instance = await startServer({ root, port: servePort(option('--port')), portFallback: option('--port') === undefined && !process.env.PLEXUS_PORT, defaultDirectory: resolve(option('--directory') || process.cwd()), onShutdown: () => process.exit(0) });
     console.log(`Plexus 管理台：${instance.url}`);
     for (const warning of instance.store.warnings) console.log(warning);
     console.log(`数据保存于：${resolve(root, '.plexus')}`);
-    if (!instance.codexBridge?.status().connected) console.log('正在等待 Codex 接入；配置 Plexus MCP 后，打开 Codex 可自动连接。');
     const stop = () => instance.close().finally(() => process.exit(0));
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
   } else if (command === 'mcp') startMcp({ root, client: option('--client') });

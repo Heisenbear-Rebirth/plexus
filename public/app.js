@@ -7,7 +7,7 @@ let { maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accou
 import { addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren } from './ui-state.mjs';
 const $ = id => document.getElementById(id);
 setupMotion();
-const state = { config: null, bridge: null, online: true, mode: 'directories', directories: [], groups: [], sessions: [],
+const state = { config: null, codex: null, online: true, mode: 'directories', directories: [], groups: [], sessions: [],
   picks: { directories: null, custom: null }, selectedAddress: null, expanded: new Set(), known: new Set(), connectedOnly: false,
   tab: 'overview', messages: [], selectedMessage: null, messageRequest: 0, scope: '', discoveryBusy: false, closed: false,
   editors: new Map(), cards: new Map(), connectionHelp: null, groupDraft: null, directoryDraft: null, events: null, discoveryReady: false, discoveryError: null };
@@ -25,7 +25,7 @@ const activity = s => s.missing ? 'offline' : s.monitoring?.runtime?.connected &
   : s.client === 'codex' && s.monitoring?.runtime?.activity === 'idle' && accountQuotaExhausted(s.monitoring.runtime) ? 'quota_limited'
   : s.monitoring?.runtime?.activity === 'unknown' && s.monitoring.runtime.pendingPeerMessages > 0 && !s.monitoring.runtime.busy ? 'peer_pending'
   : s.monitoring?.runtime?.activity || (s.live ? 'initializing' : 'unknown');
-const connected = s => !s.missing && sessionConnected(s, { directory: state.directories.find(d => d.id === s.directoryIds?.[0]), bridge: state.bridge, online: state.online });
+const connected = s => !s.missing && sessionConnected(s, { directory: state.directories.find(d => d.id === s.directoryIds?.[0]), codex: state.codex, online: state.online });
 async function refreshMaintenanceView(revision = String(Date.now())) {
   const next = await import('./maintenance-view.mjs?revision=' + encodeURIComponent(revision));
   ({ maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = next);
@@ -148,7 +148,7 @@ function renderNavigation() {
   if(!rendered)tree.append(el('div','nav-empty',query?'没有匹配的项目或会话':state.mode==='custom'?'点击 ＋，为几个会话创建协作分组。':'点击 ＋，添加一个项目目录。'));
   reconcileChildren(target,tree.childNodes);target.scrollTop=scroll;
 }
-function visible() { return workspaceAddresses({project:currentProject(),sessions:state.sessions,mode:state.mode,selectedAddress:state.selectedAddress,onlyConnected:state.connectedOnly,directories:state.directories,bridge:state.bridge,online:state.online}); }
+function visible() { return workspaceAddresses({project:currentProject(),sessions:state.sessions,mode:state.mode,selectedAddress:state.selectedAddress,onlyConnected:state.connectedOnly,directories:state.directories,codex:state.codex,online:state.online}); }
 function updateScope() {
   const addresses=[...visible()].sort(), signature=JSON.stringify(addresses);
   $('message-scope').textContent=addresses.length?(state.selectedAddress?'当前会话':'当前项目 · '+addresses.length+' 个成员')+'的发送与接收记录':'当前范围没有可显示的会话';
@@ -349,7 +349,7 @@ async function loadMessages(){const id=++state.messageRequest,addresses=[...visi
   const query=JSON.stringify(addresses),params={addresses:query};if(query===state.messageQuery&&state.messageRevision)params.revision=state.messageRevision;
   try{const result=await request('/api/messages?'+new URLSearchParams(params));if(id!==state.messageRequest||state.closed)return;state.messageRevision=result.revision;if(!result.unchanged){state.messageQuery=query;state.messages=result.messages;renderMessages();}setError('message-error');}catch(error){if(id===state.messageRequest)setError('message-error',error.message);}}
 function showConnectionHelp(client,directoryId){state.connectionHelp={client,directoryId};renderConnectionHelp();$('connection-dialog').showModal();}
-function renderConnectionHelp(){const c=state.connectionHelp;if(!c)return;const directory=state.directories.find(d=>d.id===c.directoryId),status=directoryConnection({client:c.client,directory,sessions:state.sessions,bridge:state.bridge,online:state.online}),guide=connectionGuidance({client:c.client,directory,status,installationDirectory:state.config.installationDirectory});
+function renderConnectionHelp(){const c=state.connectionHelp;if(!c)return;const directory=state.directories.find(d=>d.id===c.directoryId),status=directoryConnection({client:c.client,directory,sessions:state.sessions,codex:state.codex,online:state.online}),guide=connectionGuidance({client:c.client,directory,status,installationDirectory:state.config.installationDirectory});
   $('connection-help-title').textContent=guide.title;$('connection-help-scope').textContent=guide.scope;$('connection-help-summary').textContent=guide.summary;$('connection-help-steps').replaceChildren();
   for(const step of guide.steps){const li=el('li'),content=el('div','connection-step');content.append(el('h3','',step.title),el('p','',step.text));li.append(content);$('connection-help-steps').append(li);}$('connection-help-note').textContent=guide.note||'';
   $('connection-help-steps').hidden=!guide.steps.length;$('connection-help-note').hidden=!guide.note;
@@ -357,8 +357,8 @@ function renderConnectionHelp(){const c=state.connectionHelp;if(!c)return;const 
   $('connection-recheck').hidden=guide.primary.action==='recheck';
   $('connection-diagnostic').onclick=()=>copy(JSON.stringify({client:c.client,serviceOnline:state.online,status:status.reason,connected:status.connected,total:status.total,version:state.config.version},null,2));
 }
-function renderBridge(status){state.bridge=status;const display=directoryConnection({client:'codex',bridge:status,online:state.online});$('codex-connection').textContent='Codex '+display.label;$('codex-connection').className='bridge-status '+display.tone;renderNavigation();updateScope();if(state.connectionHelp)renderConnectionHelp();}
-async function loadBridge(force=false){try{const bridge=await request('/api/bridge'+(force?'?refresh=1':''),{signal:AbortSignal.timeout(12000)});if(state.closed)return;setServiceOnline(true);renderBridge(bridge);}catch{void checkServiceHealth();}}
+function renderCodex(status){state.codex=status;const display=directoryConnection({client:'codex',codex:status,online:state.online});$('codex-connection').textContent='Codex '+display.label;$('codex-connection').className='bridge-status '+display.tone;renderNavigation();updateScope();if(state.connectionHelp)renderConnectionHelp();}
+async function loadCodex(force=false){try{const codex=await request('/api/codex'+(force?'?refresh=1':''),{signal:AbortSignal.timeout(12000)});if(state.closed)return;setServiceOnline(true);renderCodex(codex);}catch{void checkServiceHealth();}}
 let eventStreamOnline=false,healthBusy=false,serviceSuccessRevision=0;
 function setServiceOnline(online){
   if(state.closed)return;
@@ -366,11 +366,11 @@ function setServiceOnline(online){
   const changed=state.online!==online;state.online=online;
   $('connection-dot').className='dot '+(online?'connected':'disconnected');
   $('connection-label').textContent=online?(eventStreamOnline?'本地服务在线':'服务在线 · 实时通知重连中'):'本地服务暂不可达';
-  if(changed)renderBridge(state.bridge);
+  if(changed)renderCodex(state.codex);
 }
 async function checkServiceHealth(){
   if(healthBusy||state.closed)return;healthBusy=true;const revision=serviceSuccessRevision;
-  try{const bridge=await request('/api/bridge',{signal:AbortSignal.timeout(5000)});if(state.closed)return;setServiceOnline(true);renderBridge(bridge);}
+  try{const codex=await request('/api/codex',{signal:AbortSignal.timeout(5000)});if(state.closed)return;setServiceOnline(true);renderCodex(codex);}
   catch{if(revision===serviceSuccessRevision)setServiceOnline(false);}
   finally{healthBusy=false;}
 }
@@ -396,16 +396,16 @@ $('mode-directories').addEventListener('click',()=>setMode('directories'));$('mo
 $('add-project').addEventListener('click',()=>state.mode==='custom'?openGroup():openDirectory());$('project-crumb').addEventListener('click',()=>{const p=currentProject();if(p)selectProject(p);});
 for(const tab of ['overview','messages'])$('tab-'+tab).addEventListener('click',()=>setTab(tab));
 document.querySelector('.workspace-tabs').addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const tab=e.key==='Home'?'overview':e.key==='End'?'messages':state.tab==='overview'?'messages':'overview';setTab(tab);$('tab-'+tab).focus();}});
-$('session-search').addEventListener('input',renderNavigation);$('refresh-all').addEventListener('click',async e=>{const target=e.currentTarget;target.disabled=true;try{await refreshMaintenanceView();await loadBridge(true);await loadSessions(true);}catch(error){toast(error.message);}finally{target.disabled=false;}});
+$('session-search').addEventListener('input',renderNavigation);$('refresh-all').addEventListener('click',async e=>{const target=e.currentTarget;target.disabled=true;try{await refreshMaintenanceView();await loadCodex(true);await loadSessions(true);}catch(error){toast(error.message);}finally{target.disabled=false;}});
 $('collapse-all').addEventListener('click',()=>{for(const p of projects())state.expanded.delete(state.mode+':'+p.id);$('session-search').value='';remember();renderNavigation();});
 $('connected-only').addEventListener('click',()=>{state.connectedOnly=!state.connectedOnly;try{localStorage.setItem('plexus-connected-only-v1',String(state.connectedOnly));}catch{}renderNavigation();if(!state.selectedAddress)renderProjectOverview();updateScope();});
 $('message-search').addEventListener('input',renderMessages);$('message-status').addEventListener('change',renderMessages);
 $('codex-connection').addEventListener('click',()=>showConnectionHelp('codex'));$('connection-dialog').addEventListener('close',()=>state.connectionHelp=null);
-$('connection-recheck').addEventListener('click',async e=>{const target=e.currentTarget;target.disabled=true;try{await loadBridge(true);await loadSessions(true);renderConnectionHelp();}finally{target.disabled=false;}});
+$('connection-recheck').addEventListener('click',async e=>{const target=e.currentTarget;target.disabled=true;try{await loadCodex(true);await loadSessions(true);renderConnectionHelp();}finally{target.disabled=false;}});
 $('connection-primary').addEventListener('click',async e=>{const target=e.currentTarget,action=target.dataset.action;
   if(action==='done'){$('connection-dialog').close();return;}
   if(action==='settings'){const directory=state.directories.find(d=>d.id===state.connectionHelp?.directoryId);$('connection-dialog').close();openDirectory(directory);return;}
-  target.disabled=true;try{await loadBridge(true);await loadSessions(true);renderConnectionHelp();}finally{target.disabled=false;}
+  target.disabled=true;try{await loadCodex(true);await loadSessions(true);renderConnectionHelp();}finally{target.disabled=false;}
 });
 $('sidebar-toggle').addEventListener('click',()=>{if(matchMedia('(max-width:760px)').matches)setMobileNavigation(!$('sidebar').classList.contains('mobile-open'));else document.body.classList.toggle('sidebar-hidden');updateNavigationButton();});
 $('sidebar-close').addEventListener('click',()=>closeMobileNavigation());$('sidebar-scrim').addEventListener('click',()=>closeMobileNavigation());
@@ -422,13 +422,13 @@ document.addEventListener('keydown',e=>{
   }
 });
 let discoverTimer,monitorTimer,messageTimer,eventMonitorTimer,eventMessageTimer,eventSessionsTimer;
-function connectEvents(){state.events=new EventSource('/api/events');state.events.addEventListener('open',()=>{eventStreamOnline=true;setServiceOnline(true);void loadBridge();void loadMonitoring();void loadGroups();});state.events.addEventListener('error',()=>{eventStreamOnline=false;setServiceOnline(state.online);void checkServiceHealth();});state.events.addEventListener('bridge',e=>{try{renderBridge(JSON.parse(e.data));}catch{}});state.events.addEventListener('groups',()=>void loadGroups());state.events.addEventListener('management',()=>{if(!eventMonitorTimer)eventMonitorTimer=setTimeout(()=>{eventMonitorTimer=null;void loadMonitoring();},200);});state.events.addEventListener('message',()=>{clearTimeout(eventMessageTimer);eventMessageTimer=setTimeout(loadMessages,200);});state.events.addEventListener('sessions',()=>{clearTimeout(eventSessionsTimer);eventSessionsTimer=setTimeout(()=>void loadSessions(),300);});}
+function connectEvents(){state.events=new EventSource('/api/events');state.events.addEventListener('open',()=>{eventStreamOnline=true;setServiceOnline(true);void loadCodex();void loadMonitoring();void loadGroups();});state.events.addEventListener('error',()=>{eventStreamOnline=false;setServiceOnline(state.online);void checkServiceHealth();});state.events.addEventListener('groups',()=>void loadGroups());state.events.addEventListener('management',()=>{if(!eventMonitorTimer)eventMonitorTimer=setTimeout(()=>{eventMonitorTimer=null;void loadMonitoring();},200);});state.events.addEventListener('message',()=>{clearTimeout(eventMessageTimer);eventMessageTimer=setTimeout(loadMessages,200);});state.events.addEventListener('sessions',()=>{clearTimeout(eventSessionsTimer);eventSessionsTimer=setTimeout(()=>void loadSessions(),300);});}
 window.addEventListener('pagehide',()=>{state.closed=true;state.events?.close();for(const t of [discoverTimer,monitorTimer,messageTimer,eventMonitorTimer,eventMessageTimer,eventSessionsTimer])clearTimeout(t);});
 try{
   // Page preferences saved before the rename to Plexus move to the new keys once.
   try{for(const name of ['workspace-v2','connected-only-v1','pending-session-operation-v1']){const old=localStorage.getItem('cooperation-'+name);if(old!==null&&localStorage.getItem('plexus-'+name)===null)localStorage.setItem('plexus-'+name,old);localStorage.removeItem('cooperation-'+name);}}catch{}
   try{const saved=JSON.parse(localStorage.getItem('plexus-workspace-v2'));if(saved){state.mode=saved.mode==='custom'?'custom':'directories';state.picks=saved.picks||state.picks;state.selectedAddress=saved.address||null;state.expanded=new Set(saved.expanded||[]);state.known=new Set(saved.known||[]);}state.connectedOnly=localStorage.getItem('plexus-connected-only-v1')==='true';}catch{}
-  state.config=await request('/api/config');$('version').textContent='v'+state.config.version;state.directories=state.config.directories||[];state.bridge=state.config.bridge?.codexStatus;await loadSessions(true);renderBridge(state.bridge);connectEvents();setMobileNavigation(false,{animate:false});
+  state.config=await request('/api/config');$('version').textContent='v'+state.config.version;state.directories=state.config.directories||[];state.codex=state.config.codex;await loadSessions(true);renderCodex(state.codex);connectEvents();setMobileNavigation(false,{animate:false});
   discoverTimer=setInterval(loadSessions,15000);monitorTimer=setInterval(loadMonitoring,5000);messageTimer=setInterval(loadMessages,10000);
 }catch(error){setError('global-error','无法连接本地管理服务：'+error.message);$('connection-label').textContent='服务未连接';}
 

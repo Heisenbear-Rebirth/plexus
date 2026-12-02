@@ -1,5 +1,16 @@
 # Validation and supported scope
 
+## 2026-12-02 Codex 额度改由 app-server 读取，删除 App Tools 桥接
+
+改用 `codex queue` 发消息后，旧的 App Tools 桥接只剩额度读取一个用途，却仍让页面在 Codex App 关闭时显示“Codex 待连接”，看起来像是发不了消息。现改为：
+
+- 额度：临时启动 `codex app-server`（stdio JSON-RPC），依次调用 `initialize`、`account/read`、`account/rateLimits/read`，读完关闭输入让它退出，2 秒内未退出则结束进程。不加载会话，不调用模型。返回格式与原 `get_usage_limits` 相同，沿用原来的解析。
+- 实测（CLI 0.164，本机用 Tibo API key）：冷启动到读完约 1.0 秒，退出码 0，无错误输出；`account/read` 返回 `account: null`，`account/rateLimits/read` 返回“需要 codex 账户认证”。这种情况记为“没有账户额度”，额度显示为未知，30 分钟后再查，不再每分钟启动一次。
+- 页面右上角的 Codex 状态改为检查本机能否找到 `codex` 程序（`PLEXUS_CODEX_BIN`、PATH、VS Code 插件或桌面 App 自带的版本）；找不到时显示“找不到程序”，并说明如何安装或指定。找不到的结果缓存 60 秒，“检查连接”会立即重新查找。接口 `/api/bridge` 改为 `/api/codex`，配置中的 `bridge` 字段改为 `codex`。
+- 删除 `codex-bridge-connection.mjs`、`sendCodexMessage`、`readCodexUsageLimits`、`probeCodexBridge`，以及 MCP、命令行和启动脚本中记录 Codex 环境变量的代码。Codex MCP 配置里的 `env_vars` 不再需要；用户自己的 `~/.codex` 配置未改动。本机 `.plexus/codex-bridge.json` 不再读取。
+
+测试：删除桥接测试 14 项（桥接连接 8 项、旧发送与探测 5 项、桥接资源 1 项）；新增 3 项，覆盖伪造 app-server 返回的额度窗口及其中账户信息不外泄、API key 登录、无响应超时和启动失败，以及无账户时 30 分钟后才重查；UI 测试改为检查 Codex CLI 状态。全量 446 项中 445 项通过，未通过的仍是启动脚本测试（代码页问题）。
+
 ## 2026-12-02 删除已取消的“主动创建会话”功能
 
 用户早已取消主动创建、加载原生会话的方向，此前只靠停用开关文件隐藏入口，代码一直留着。现整体删除：

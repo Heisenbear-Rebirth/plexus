@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { access, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, join, posix, resolve, win32 } from 'node:path';
+import { delimiter, join, posix, win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { readAccessPolicy } from '../access-policy.mjs';
@@ -174,204 +174,6 @@ export async function findCodexSession(id, { codexHome } = {}) {
   return sessions[0] || null;
 }
 
-async function discoverBridge(codexHome) {
-  const root = join(homeDirectory(codexHome), 'plugins', 'cache', 'openai-bundled', 'codex-app-tools');
-  let versions;
-  try {
-    versions = (await readdir(root, { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory())
-      .sort((a, b) => b.name.localeCompare(a.name, 'en', { numeric: true }));
-  } catch {
-    return null;
-  }
-  for (const version of versions) {
-    const candidate = join(root, version.name, 'server.mjs');
-    try {
-      await access(candidate);
-      return candidate;
-    } catch { /* An incomplete cache entry may have no bridge. */ }
-  }
-  return null;
-}
-
-function startBridge({ nodePath, bridgePath, pipePath, handshakeTimeoutMs, requestTimeoutMs }) {
-  const child = spawn(nodePath, [bridgePath], {
-    cwd: resolve('.'),
-    env: { ...process.env, CODEX_APP_TOOLS_PIPE_PATH: pipePath },
-    windowsHide: true,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-  let nextId = 1;
-  let closed = false;
-  const pending = new Map();
-  const lines = createInterface({ input: child.stdout });
-  const failAll = (error) => {
-    for (const request of pending.values()) {
-      clearTimeout(request.timer);
-      request.reject(error);
-    }
-    pending.clear();
-  };
-  child.stderr.resume(); // Never expose bridge diagnostics containing connection details.
-  child.stdin.on('error', () => failAll(adapterError('CODEX_BRIDGE_IO', 'Codex bridge input closed.')));
-  child.once('error', () => {
-    closed = true;
-    failAll(adapterError('CODEX_BRIDGE_START_FAILED', 'Could not start the Codex App Tools bridge.'));
-  });
-  const exited = new Promise((done) => {
-    child.once('close', () => {
-      closed = true;
-      failAll(adapterError('CODEX_BRIDGE_CLOSED', 'Codex App Tools bridge closed before completing the request.'));
-      done();
-    });
-  });
-  lines.on('line', (line) => {
-    let response;
-    try { response = JSON.parse(line); } catch {
-      failAll(adapterError('CODEX_BRIDGE_PROTOCOL', 'Codex bridge returned an invalid protocol response.'));
-      return;
-    }
-    if (response == null || typeof response !== 'object' || Array.isArray(response)) {
-      failAll(adapterError('CODEX_BRIDGE_PROTOCOL', 'Codex bridge returned an invalid protocol response.'));
-      return;
-    }
-    const request = pending.get(response.id);
-    if (!request) return;
-    pending.delete(response.id);
-    clearTimeout(request.timer);
-    if (response.error) request.reject(adapterError('CODEX_APP_REJECTED', 'Codex App rejected the bridge request.'));
-    else request.resolve(response.result);
-  });
-  function notify(method, params) {
-    if (!closed && child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, ...(params === undefined ? {} : { params }) })}\n`);
-  }
-  function request(method, params, timeout = handshakeTimeoutMs) {
-    if (closed || !child.stdin.writable) return Promise.reject(adapterError('CODEX_BRIDGE_CLOSED', 'Codex App Tools bridge is not connected.'));
-    const id = nextId++;
-    return new Promise((resolveRequest, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        notify('notifications/cancelled', { requestId: id, reason: 'Request deadline exceeded. Do not retry automatically.' });
-        reject(adapterError('CODEX_BRIDGE_TIMEOUT', 'Codex App did not acknowledge the request before the deadline.'));
-      }, timeout);
-      pending.set(id, { resolve: resolveRequest, reject, timer });
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-    });
-  }
-  return {
-    request,
-    notify,
-    call(name, args, callerThreadId) {
-      return request('tools/call', { name, arguments: args, _meta: { 'openai/threadId': callerThreadId } }, requestTimeoutMs);
-    },
-    async close() {
-      lines.close();
-      failAll(adapterError('CODEX_BRIDGE_CLOSED', 'Codex bridge connection closed.'));
-      if (!closed) child.stdin.end();
-      let timer;
-      await Promise.race([exited, new Promise((done) => { timer = setTimeout(done, 750); })]);
-      clearTimeout(timer);
-      if (!closed) {
-        child.kill();
-        await Promise.race([exited, new Promise((done) => { timer = setTimeout(done, 750); })]);
-        clearTimeout(timer);
-      }
-    },
-  };
-}
-
-/** Read-only readiness check; never calls a message tool. */
-export async function probeCodexBridge(context = {}) {
-  const pipePath = context.pipePath ?? process.env.CODEX_APP_TOOLS_PIPE_PATH;
-  const callerThreadId = context.callerThreadId ?? process.env.CODEX_THREAD_ID;
-  if (!pipePath || !callerThreadId) throw adapterError('CODEX_CONTEXT_MISSING', 'Codex 尚未连接。');
-  const bridgePath = context.bridgePath ?? await discoverBridge(context.codexHome);
-  if (!bridgePath) throw adapterError('CODEX_BRIDGE_MISSING', 'Codex App 的连接组件尚未就绪。');
-  const bridge = startBridge({ nodePath: context.nodePath ?? process.env.CODEX_MCP_NODE_PATH ?? process.execPath,
-    bridgePath, pipePath, handshakeTimeoutMs: context.handshakeTimeoutMs ?? 3000 });
-  try {
-    await bridge.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'plexus', version: '0.3.0' } });
-    bridge.notify('notifications/initialized');
-    const catalog = await bridge.request('tools/list', {});
-    if (!catalog.tools?.some(tool => tool.name === 'send_message_to_thread' || tool.name?.endsWith('__send_message_to_thread')))
-      throw adapterError('CODEX_SEND_UNAVAILABLE', 'Codex 暂未提供会话消息工具。');
-    return { connected: true };
-  } finally { await bridge.close(); }
-}
-
-/** Send once through the App bridge using the real originating Codex context. */
-export async function readCodexUsageLimits(context = {}) {
-  const pipePath = context.pipePath ?? process.env.CODEX_APP_TOOLS_PIPE_PATH;
-  const callerThreadId = context.callerThreadId ?? process.env.CODEX_THREAD_ID;
-  const bridgePath = context.bridgePath ?? await discoverBridge(context.codexHome);
-  if (!pipePath || !callerThreadId || !bridgePath) throw adapterError('CODEX_QUOTA_UNAVAILABLE', 'Codex 额度连接尚未就绪。');
-  const bridge = startBridge({ nodePath: context.nodePath ?? process.env.CODEX_MCP_NODE_PATH ?? process.execPath,
-    bridgePath, pipePath, handshakeTimeoutMs: context.handshakeTimeoutMs ?? 3000, requestTimeoutMs: context.requestTimeoutMs ?? 15000 });
-  try {
-    await bridge.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'plexus', version: '0.3.0' } });
-    bridge.notify('notifications/initialized');
-    const catalog = await bridge.request('tools/list', {});
-    const tool = catalog.tools?.find(t => t.name === 'get_usage_limits' || t.name?.endsWith('__get_usage_limits'));
-    if (!tool) throw adapterError('CODEX_QUOTA_UNAVAILABLE', '此版本 Codex 未开放额度读取。');
-    const result = await bridge.call(tool.name, {}, callerThreadId);
-    if (result?.isError) throw adapterError('CODEX_QUOTA_UNAVAILABLE', 'Codex 额度读取失败。');
-    if (result?.structuredContent) return result.structuredContent;
-    for (const item of result?.content || []) if (item.type === 'text') { try { return JSON.parse(item.text); } catch {} }
-    throw adapterError('CODEX_QUOTA_UNAVAILABLE', 'Codex 额度格式暂不受支持。');
-  } finally { await bridge.close(); }
-}
-
-/** Send once through the App bridge using the real originating Codex context. */
-export async function sendCodexMessage({ targetId, text, context = {} } = {}) {
-  if (typeof targetId !== 'string' || !targetId.trim() || typeof text !== 'string' || !text.trim()) {
-    throw adapterError('CODEX_INVALID_MESSAGE', 'A target conversation ID and non-empty message are required.');
-  }
-  const pipePath = context.pipePath ?? process.env.CODEX_APP_TOOLS_PIPE_PATH;
-  const callerThreadId = context.callerThreadId ?? process.env.CODEX_THREAD_ID;
-  if (typeof pipePath !== 'string' || !pipePath.trim() || typeof callerThreadId !== 'string' || !callerThreadId.trim()) {
-    throw adapterError('CODEX_CONTEXT_MISSING', 'Start the service from an authorized Codex App conversation so it inherits the App connection and caller identity.');
-  }
-  const bridgePath = context.bridgePath ?? await discoverBridge(context.codexHome);
-  if (!bridgePath) throw adapterError('CODEX_BRIDGE_MISSING', 'The installed Codex App Tools MCP bridge was not found. Open Codex App and ensure its bundled app tools are available.');
-  try { await access(bridgePath); } catch {
-    throw adapterError('CODEX_BRIDGE_MISSING', 'The configured Codex App Tools MCP bridge does not exist or cannot be read.');
-  }
-  const bridge = startBridge({
-    nodePath: context.nodePath ?? process.env.CODEX_MCP_NODE_PATH ?? process.execPath,
-    bridgePath,
-    pipePath,
-    handshakeTimeoutMs: context.handshakeTimeoutMs ?? 10000,
-    requestTimeoutMs: context.requestTimeoutMs ?? 120000,
-  });
-  let sendAttempted = false;
-  try {
-    await bridge.request('initialize', {
-      protocolVersion: '2025-06-18',
-      capabilities: {},
-      clientInfo: { name: 'plexus', version: '0.1.0' },
-    });
-    bridge.notify('notifications/initialized');
-    const catalog = await bridge.request('tools/list', {});
-    const tool = Array.isArray(catalog?.tools) ? catalog.tools.find((entry) => typeof entry?.name === 'string'
-      && (entry.name === 'send_message_to_thread' || entry.name.endsWith('__send_message_to_thread'))) : null;
-    if (!tool) throw adapterError('CODEX_SEND_UNAVAILABLE', 'The connected Codex App does not advertise send_message_to_thread.');
-    sendAttempted = true;
-    const result = await bridge.call(tool.name, { threadId: targetId.trim(), prompt: text }, callerThreadId);
-    if (!result || result.isError === true || !Array.isArray(result.content)) {
-      throw adapterError('CODEX_SEND_REJECTED', 'Codex App did not confirm the message submission.');
-    }
-    return { status: 'submitted', transport: 'codex-app-tools', targetId: targetId.trim(), submittedAt: new Date().toISOString() };
-  } catch (error) {
-    if (!error.code) error.code = 'CODEX_BRIDGE_ERROR';
-    error.outcome = sendAttempted ? 'unknown' : 'not_submitted';
-    error.retryable = false;
-    if (sendAttempted) error.message += ' Delivery is unknown; inspect the target conversation before trying again.';
-    throw error;
-  } finally {
-    await bridge.close();
-  }
-}
-
 // The Codex CLI, the VS Code extension and the Desktop app share the queue in
 // CODEX_HOME. Whichever app-server has the thread loaded takes a queued message
 // within seconds (idle) or after its current turn; an unloaded thread takes it
@@ -380,7 +182,7 @@ const QUEUED = /Queued message ([0-9a-f-]{36}) for thread/i;
 // The text is one command-line argument; Windows limits the whole line to
 // 32,767 UTF-16 units, and quoting can double some characters.
 export const MAX_CODEX_QUEUE_CHARS = 24000;
-let resolvedCodex;
+let resolvedCodex, missingUntil = 0;
 async function firstExisting(paths) {
   for (const candidate of paths) { try { await access(candidate); return candidate; } catch { /* next */ } }
   return null;
@@ -393,15 +195,18 @@ async function newestBundled(folder, pattern, relative) {
 }
 // Only a native executable is started, never through a shell: the message text
 // is an argument, and a .cmd shim would let cmd.exe interpret it.
-export async function resolveCodexExecutable() {
+// A missing executable is searched for again after a minute, or at once on refresh.
+export async function resolveCodexExecutable({ refresh = false } = {}) {
   if (process.env.PLEXUS_CODEX_BIN) return process.env.PLEXUS_CODEX_BIN;
   if (resolvedCodex) return resolvedCodex;
+  if (!refresh && Date.now() < missingUntil) return null;
   const name = process.platform === 'win32' ? 'codex.exe' : 'codex';
   resolvedCodex = await firstExisting((process.env.PATH || '').split(delimiter).filter(Boolean).map(dir => join(dir, name)));
   if (!resolvedCodex && process.platform === 'win32') {
     resolvedCodex = await newestBundled(join(homedir(), '.vscode', 'extensions'), /^openai\.chatgpt-/, ['bin', 'windows-x86_64', 'codex.exe'])
       || await newestBundled(join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'OpenAI', 'Codex', 'bin'), /./, ['codex.exe']);
   }
+  if (!resolvedCodex) missingUntil = Date.now() + 60000;
   return resolvedCodex;
 }
 
@@ -433,4 +238,52 @@ export async function queueCodexMessage({ targetId, text, command, timeoutMs = 3
       finish(adapterError('CODEX_QUEUE_REJECTED', `Codex 拒绝排队：${reason.slice(0, 200)}`));
     });
   });
+}
+
+/**
+ * Read the account usage windows once from a short-lived `codex app-server`
+ * (stdio JSON-RPC). Read-only: no thread is loaded and no model is called.
+ * A login without a ChatGPT account, such as an API key, has no windows and
+ * fails with CODEX_NO_ACCOUNT. Verified 2026-12-02 with CLI 0.164.
+ */
+export async function readCodexRateLimits({ command, timeoutMs = 15000 } = {}) {
+  const [file, ...prefix] = command || [await resolveCodexExecutable()];
+  if (!file) throw adapterError('CODEX_CLI_MISSING', '未找到 Codex 可执行文件。');
+  const child = spawn(file, [...prefix, 'app-server'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], shell: false });
+  const pending = new Map(), lines = createInterface({ input: child.stdout });
+  child.stdin.on('error', () => {}); // EPIPE after an early exit is reported by `close`.
+  let next = 1, timer;
+  const stopped = new Promise((_, reject) => {
+    child.once('error', () => reject(adapterError('CODEX_QUOTA_UNAVAILABLE', '无法启动 Codex app-server。')));
+    child.once('close', () => reject(adapterError('CODEX_QUOTA_UNAVAILABLE', 'Codex app-server 提前退出。')));
+    timer = setTimeout(() => reject(adapterError('CODEX_QUOTA_UNAVAILABLE', 'Codex 额度读取超时。')), timeoutMs);
+  });
+  stopped.catch(() => {});
+  lines.on('line', line => {
+    let message; try { message = JSON.parse(line); } catch { return; }
+    const waiter = message.method === undefined && pending.get(message.id);
+    if (!waiter) return;
+    pending.delete(message.id); message.error ? waiter.reject(message.error) : waiter.resolve(message.result);
+  });
+  const write = message => { if (child.stdin.writable) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n'); };
+  const request = (method, params) => Promise.race([stopped, new Promise((resolveReply, reject) => {
+    const id = next++; pending.set(id, { resolve: resolveReply, reject }); write({ id, method, params });
+  })]);
+  try {
+    await request('initialize', { clientInfo: { name: 'plexus', title: 'Plexus', version: '0.3.0' } });
+    write({ method: 'initialized' });
+    const { account } = await request('account/read', { refreshToken: false });
+    if (!account || account.type === 'apiKey') throw adapterError('CODEX_NO_ACCOUNT', 'Codex 未使用 ChatGPT 账户登录（例如使用 API key），没有账户额度可读。');
+    return await request('account/rateLimits/read', { excludeResetCreditDetails: true });
+  } catch (error) {
+    throw typeof error?.code === 'string' ? error : adapterError('CODEX_QUOTA_UNAVAILABLE', 'Codex 额度读取失败。');
+  } finally {
+    clearTimeout(timer); lines.close();
+    // The app-server exits when its input ends; a stuck one is killed.
+    child.stdin.end();
+    const exited = child.exitCode !== null || await new Promise(done => {
+      const wait = setTimeout(() => done(false), 2000); child.once('close', () => { clearTimeout(wait); done(true); });
+    });
+    if (!exited) child.kill();
+  }
 }
