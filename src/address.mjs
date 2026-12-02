@@ -28,6 +28,7 @@ export function publicSession(session) {
     client: session.client, id: session.id, name: session.name || '未命名会话', cwd: session.cwd || '',
     status: session.status || 'unknown', live: Boolean(session.live), updatedAt: session.updatedAt || null,
     address: sessionAddress(session), displayAddress: displayAddress(session),
+    ...(session.nativeActivity ? { nativeActivity: session.nativeActivity } : {}),
   };
 }
 export function messageEnvelope(from, text, id) {

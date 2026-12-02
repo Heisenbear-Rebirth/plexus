@@ -24,6 +24,8 @@ const currentSession = () => members().find(s => addressOf(s) === state.selected
 const activity = s => s.missing ? 'offline' : s.monitoring?.runtime?.connected && s.monitoring.runtime.quotaRestart?.pending ? 'recovery_pending'
   : s.client === 'codex' && s.monitoring?.runtime?.activity === 'idle' && accountQuotaExhausted(s.monitoring.runtime) ? 'quota_limited'
   : s.monitoring?.runtime?.activity === 'unknown' && s.monitoring.runtime.pendingPeerMessages > 0 && !s.monitoring.runtime.busy ? 'peer_pending'
+  // Sessions Plexus cannot control (Claude CLI, desktop Code tab) still report busy/idle natively.
+  : s.live && s.nativeActivity && !s.monitoring?.runtime?.connected ? s.nativeActivity
   : s.monitoring?.runtime?.activity || (s.live ? 'initializing' : 'unknown');
 const connected = s => !s.missing && sessionConnected(s, { directory: state.directories.find(d => d.id === s.directoryIds?.[0]), codex: state.codex, online: state.online });
 async function refreshMaintenanceView(revision = String(Date.now())) {

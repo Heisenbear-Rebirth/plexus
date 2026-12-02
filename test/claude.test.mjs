@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { findClaudeSession, listClaudeSessions, sendClaudeMessage, MAX_CLAUDE_MESSAGE_BYTES } from '../src/adapters/claude.mjs';
+import { publicSession } from '../src/address.mjs';
 
 async function fixture(t) {
   const workspace = path.resolve(process.cwd());
@@ -165,7 +166,9 @@ test('Windows LOCAL peer inbox retains key and process-lifetime checks', { skip:
   const endpoint = `\\\\.\\pipe\\LOCAL\\plexus-claude-mock-${process.pid}-${randomUUID()}`;
   const endpointHash = createHash('sha256').update(endpoint.toLowerCase()).digest('hex');
   const keyPath = path.join(root, 'sessions', `${process.pid}.${endpointHash}.key`);
-  await registry(root, id, cwd, { messagingSocketPath: endpoint });
+  const server = createServer(socket => socket.destroy());
+  await new Promise(resolve => server.listen(endpoint, resolve)); t.after(() => new Promise(resolve => server.close(resolve)));
+  await registry(root, id, cwd, { messagingSocketPath: endpoint, procStartFt: '2' });
   const send = () => sendClaudeMessage({ targetId: id, text: 'hello', configDir: root });
   await assert.rejects(send(), { code: 'CLAUDE_PEER_KEY_UNAVAILABLE' });
   await writeFile(keyPath, JSON.stringify({ peerToken: 'invalid' }));
@@ -218,13 +221,38 @@ test('expired registry-only entries are excluded while saved offline conversatio
   assert.equal(saved.name, 'Saved conversation'); assert.equal(saved.live, false);
 });
 
-test('a reused Windows PID cannot revive a stale Claude registry record', { skip: process.platform !== 'win32' }, async t => {
+test('a reused Windows PID cannot revive a stale Claude registry record whose inbox pipe is gone', { skip: process.platform !== 'win32' }, async t => {
   const root = await fixture(t), cwd = path.join(root, 'selected'), id = randomUUID();
-  await registry(root, id, cwd, { procStart: '1' });
+  await registry(root, id, cwd, { procStart: '1', messagingSocketPath: `\\\\.\\pipe\\LOCAL\\cc-msg-gone-${randomUUID().replaceAll('-', '')}` });
   assert.equal((await listClaudeSessions({ directory: cwd, configDir: root })).sessions.length, 0);
   assert.equal(await findClaudeSession(id, { configDir: root }), null);
   await transcript(root, cwd, id, [{ type: 'user', sessionId: id, cwd }, { type: 'ai-title', sessionId: id, aiTitle: 'Saved title' }]);
   const result = await listClaudeSessions({ directory: cwd, configDir: root });
   assert.equal(result.sessions.length, 1); assert.equal(result.sessions[0].live, false);
   assert.equal(result.sessions[0].name, 'Saved title');
+});
+
+test('a Claude record is live while its inbox pipe is listed, and offline once the pipe closes', { skip: process.platform !== 'win32' }, async t => {
+  const root = await fixture(t), cwd = path.join(root, 'selected'), id = randomUUID();
+  const endpoint = `\\\\.\\pipe\\LOCAL\\cc-msg-test-${randomUUID().replaceAll('-', '')}`;
+  const server = createServer(socket => socket.destroy());
+  await new Promise(resolve => server.listen(endpoint, resolve));
+  let open = true; t.after(() => open && new Promise(resolve => server.close(resolve)));
+  await registry(root, id, cwd, { procStart: '1', messagingSocketPath: endpoint });
+  const first = await listClaudeSessions({ directory: cwd, configDir: root });
+  assert.equal(first.sessions.length, 1); assert.equal(first.sessions[0].live, true); assert.equal(first.warnings.length, 0);
+  await new Promise(resolve => server.close(resolve)); open = false;
+  assert.equal((await listClaudeSessions({ directory: cwd, configDir: root })).sessions.length, 0);
+});
+
+test('sessions outside the wrapper report native busy and idle from the Claude registry', async t => {
+  const root = await fixture(t), cwd = path.join(root, 'selected'), id = randomUUID();
+  await registry(root, id, cwd, { status: 'busy', entrypoint: 'cli' });
+  const busy = (await listClaudeSessions({ directory: cwd, configDir: root })).sessions[0];
+  assert.equal(busy.nativeActivity, 'running'); assert.equal(publicSession(busy).nativeActivity, 'running');
+  await registry(root, id, cwd, { status: 'idle', entrypoint: 'cli' });
+  assert.equal((await findClaudeSession(id, { configDir: root })).nativeActivity, 'idle');
+  await registry(root, id, cwd, { status: 'waiting', entrypoint: 'cli' });
+  const other = await findClaudeSession(id, { configDir: root });
+  assert.equal(other.nativeActivity, undefined); assert.equal('nativeActivity' in publicSession(other), false);
 });
