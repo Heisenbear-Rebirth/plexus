@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { visibleAddresses, messageMatches, autoCompressEnabled, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected } from '../public/ui-state.mjs';
+import { visibleAddresses, messageMatches, autoCompressEnabled, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, recordedCodexWorking } from '../public/ui-state.mjs';
 import { ContextMonitor } from '../src/context-monitor.mjs';
 import { ManagementStore } from '../src/management-store.mjs';
 import { PlexusService } from '../src/service.mjs';
@@ -148,4 +148,15 @@ test('connected-only filter shares connection badges, keeps busy sessions and fi
   assert.equal(messageMatches({from:offline,to:offline},visible),false);
   assert.equal(visibleAddresses(dirs,[live,offline],open,groups).size,2);
   assert.equal(visibleAddresses(dirs,[live,offline],open,groups,'offline',options).size,0);
+});
+
+test('a Codex CLI turn recorded in the last 10 minutes shows as working; a stale or finished one does not', () => {
+  const now = Date.parse('2026-12-02T13:30:00Z');
+  const cli = (state, at, connected = false) => ({ client: 'codex', monitoring: { runtime: { connected }, usage: { recordedTurnState: state, recordedAt: at } } });
+  assert.equal(recordedCodexWorking(cli('task_started', '2026-12-02T13:25:00Z'), now), true);
+  assert.equal(recordedCodexWorking(cli('task_started', '2026-12-02T13:19:00Z'), now), false, 'a crashed CLI stops counting after 10 minutes');
+  assert.equal(recordedCodexWorking(cli('task_complete', '2026-12-02T13:29:00Z'), now), false);
+  assert.equal(recordedCodexWorking(cli('task_started', '2026-12-02T13:29:00Z', true), now), false, 'a connected runtime reports its own activity');
+  assert.equal(recordedCodexWorking(cli('task_started', 'not a time'), now), false);
+  assert.equal(recordedCodexWorking({ ...cli('task_started', '2026-12-02T13:29:00Z'), client: 'claude' }, now), false);
 });

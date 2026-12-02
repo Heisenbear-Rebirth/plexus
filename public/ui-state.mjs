@@ -192,3 +192,15 @@ export { connectionGuidance } from './connection-guidance.mjs';
 export function sessionConnected(session, options = {}) {
   return directoryConnection({ ...options, client: session.client, sessions: [session] }).connected === 1;
 }
+
+// A Codex CLI session runs its turns inside the CLI process, which offers no
+// status interface on Windows. Its record file shows an unfinished turn; one
+// still written to within 10 minutes is shown as working. A crashed CLI stops
+// counting as working after those 10 minutes.
+export const RECORDED_TURN_FRESH_MS = 10 * 60000;
+export function recordedCodexWorking(session, now = Date.now()) {
+  const usage = session?.monitoring?.usage;
+  if (session?.client !== 'codex' || session.monitoring?.runtime?.connected || usage?.recordedTurnState !== 'task_started') return false;
+  const at = Date.parse(usage.recordedAt);
+  return Number.isFinite(at) && now - at >= -60000 && now - at < RECORDED_TURN_FRESH_MS;
+}
