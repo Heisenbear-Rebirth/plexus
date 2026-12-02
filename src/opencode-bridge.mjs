@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, writeFile, unlink, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseAddress } from './address.mjs';
 import { openCodeUsage } from './opencode-usage.mjs';
@@ -71,60 +71,6 @@ export async function createOpenCodeBridge({ client, directory }, { root = insta
     return { client: 'opencode', id, cwd: directory, name: session.title || 'OpenCode', live: true, status: 'connected',
       updatedAt: Number.isFinite(session.time?.updated) ? new Date(session.time.updated).toISOString() : null };
   }
-  async function connection(id, status = 'connected') {
-    const session = await find(id);
-    if (!session) throw new Error('Native session unavailable.');
-    return { status, session, nativeRecorded: true, hostReachable: true, loaded: true, sendReady: acceptUserMessages,
-      instanceId, displayConfirmed: false, modelProcessed: false, reopenConfirmed: false,
-      detail: '已连接同一原生后端，可通过返回地址通信；原生窗口显示需单独核对。' };
-  }
-  // Sessions created before the rename carry the earlier metadata key.
-  const operationOf = session => session?.metadata?.plexusOperationId ?? session?.metadata?.cooperationOperationId;
-  async function reconcileCreate(operationId) {
-    if (!uuid(operationId)) throw new Error('Invalid operation ID.');
-    try {
-      const entry = JSON.parse(await readFile(join(root, '.plexus', 'opencode', 'session-operations', operationId + '.json'), 'utf8'));
-      if (entry.nativeSessionId) {
-        const session = await native('get', entry.nativeSessionId);
-        if (operationOf(session) === operationId && sameDirectory(session.directory, directory)) return connection(session.id, 'created');
-      }
-    } catch { /* A missing local completion record still permits read-only native reconciliation. */ }
-    const sessions = (await native('list')).filter(s => sameDirectory(s.directory, directory) && !s.parentID && !s.time?.archived
-      && operationOf(s) === operationId);
-    if (sessions.length > 1) throw new Error('Native operation is ambiguous.');
-    return sessions.length ? connection(sessions[0].id, 'created') : { status: 'unknown', detail: '尚未核实原生创建记录；不会重试创建。' };
-  }
-  async function createSession(input) {
-    if (!sameDirectory(input.cwd, directory) || !uuid(input.operationId)) throw new Error('Invalid creation scope.');
-    const folder = join(root, '.plexus', 'opencode', 'session-operations');
-    await mkdir(folder, { recursive: true });
-    const file = join(folder, input.operationId + '.json');
-    const fingerprint = digest(JSON.stringify([directory, input.title, input.source?.client, input.source?.id]));
-    let old;
-    try { old = JSON.parse(await readFile(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    if (old) {
-      if (old.fingerprint !== fingerprint) throw new Error('Creation ID conflict.');
-      return reconcileCreate(input.operationId);
-    }
-    const body = { ...(input.title ? { title: input.title } : {}), metadata: { plexusOperationId: input.operationId },
-      permission: [{ permission: '*', pattern: '*', action: 'ask' }] };
-    if (input.source?.client === 'opencode') {
-      if (!await find(input.source.id)) throw new Error('Source session unavailable.');
-      const source = await native('get', input.source.id);
-      if (source.model) body.model = source.model;
-      if (source.agent) body.agent = source.agent;
-      if (source.permission?.length) body.permission = [...body.permission, ...source.permission];
-    }
-    // No parentID: independent native session, not a hidden subagent.
-    const entry = { fingerprint, operationId: input.operationId, status: 'unknown', createdAt: new Date().toISOString() };
-    await writeFile(file, JSON.stringify(entry), { flag: 'wx', mode: 0o600 });
-    const created = await native('create', null, { body });
-    if (!created || !sameDirectory(created.directory, directory) || created.parentID || !sessionId(created.id)) throw new Error('Native creation identity mismatch.');
-    const temporary = file + '.' + randomUUID() + '.tmp';
-    try { await writeFile(temporary, JSON.stringify({ ...entry, status: 'created', nativeSessionId: created.id }), { mode: 0o600 }); await rename(temporary, file); }
-    finally { await unlink(temporary).catch(() => {}); }
-    return connection(created.id, 'created');
-  }
   async function evidence(entry) {
     const result = await native('message', entry.targetId, { path: { id: entry.targetId, messageID: entry.nativeMessageId } });
     const matched = result?.info?.id === entry.nativeMessageId && result.info.sessionID === entry.targetId && result.info.role === 'user'
@@ -193,16 +139,6 @@ export async function createOpenCodeBridge({ client, directory }, { root = insta
         .map(s => ({ client: 'opencode', id: s.id, cwd: directory, name: s.title || 'OpenCode', live: true, status: 'connected', updatedAt: Number.isFinite(s.time?.updated) ? new Date(s.time.updated).toISOString() : null })), warnings: [] };
     }
     if (input.action === 'find') return find(input.targetId);
-    if (input.action === 'lifecycle') return { create: true, connect: true, directory, instanceId };
-    if (input.action === 'reconcile-create') {
-      if (!sameDirectory(input.cwd, directory)) throw new Error('Directory mismatch.');
-      return reconcileCreate(input.operationId);
-    }
-    if (input.action === 'connect') {
-      if (!sameDirectory(input.cwd, directory)) throw new Error('Directory mismatch.');
-      return connection(input.targetId);
-    }
-    if (input.action === 'create') return createSession(input);
     if (input.action === 'maintenance') {
       if (!await find(input.targetId)) throw new Error('OpenCode session unavailable.');
       return maintenance.operate(input);
@@ -276,22 +212,6 @@ export async function createOpenCodeBridge({ client, directory }, { root = insta
         if (!response.ok) throw new Error('维护回执被拒绝，请核对阶段、控制轮次和交付文档。');
         return JSON.stringify(await response.json());
       } finally { proofs.delete(proof); }
-    },
-    async lifecycle(action, args, context) {
-      if (!['create', 'connect'].includes(action) || Object.keys(args).some(k => !['requestId','client','directory','title','to','prompt'].includes(k))) throw new Error('Invalid lifecycle arguments.');
-      if (!context || !sameDirectory(context.directory, directory) || !sessionId(context.sessionID) || !/^msg_/.test(context.messageID || '') || context.abort?.aborted || !await find(context.sessionID)) throw new Error('Missing native ToolContext identity.');
-      if (!sameDirectory(args.directory, directory)) throw new Error('Lifecycle target must be this native project directory.');
-      await context.ask({ permission: 'plexus_' + action + '_session', patterns: [args.to || args.client + ':' + directory], always: [], metadata: { action, directory, client: args.client, to: args.to } });
-      const proof = randomBytes(32).toString('hex');
-      proofs.set(proof, { action, args, from: { client: 'opencode', id: context.sessionID }, nativeMessageId: context.messageID, cwd: directory });
-      try {
-        const connection = JSON.parse(await readFile(join(root, '.plexus', 'connection.json'), 'utf8'));
-        const response = await fetch(localEndpoint(connection.url) + '/api/opencode/lifecycle', { method: 'POST', redirect: 'error', headers: { Authorization: 'Bearer ' + connection.token, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ instanceId, proof }), signal: AbortSignal.timeout(45000) });
-        if (!response.ok) throw new Error('Lifecycle request rejected.');
-        return JSON.stringify(await response.json());
-      } catch { throw new Error('会话操作未确认，请使用相同 requestId 和参数核对。'); }
-      finally { proofs.delete(proof); }
     },
     async sendMessage(args, context) {
       if (!context || !sameDirectory(context.directory, directory) || !sessionId(context.sessionID) || !/^msg_/.test(context.messageID || '') || context.abort?.aborted)

@@ -1,6 +1,6 @@
 # OpenCode 接入：TUI 与 GUI
 
-**当前决定：主动创建、加载会话方向已取消，本工作副本已停用相关实验入口。通信及上下文显示修复保留。下文涉及生命周期的描述作为此前进度保存，清理记录见 [取消与收尾](SESSION-LIFECYCLE-CANCELLED.md)。**
+**当前决定：主动创建、加载会话方向已取消，相关代码已于 2026-12-01 删除。通信及上下文显示修复保留。下文涉及生命周期的描述作为此前进度保存，清理记录见 [取消与收尾](SESSION-LIFECYCLE-CANCELLED.md)。**
 
 Plexus 通过 OpenCode 原生插件提供会话发现、上下文统计、双向消息、通信历史及按会话启用的自动维护。插件运行在会话所属后端，适用于独立 TUI、attach TUI、浏览器 GUI，以及桌面 GUI 的本地 sidecar 后端。维护流程和验证见 [OpenCode 自动维护](OPENCODE-MAINTENANCE.md)；创建/加载功能保持取消。
 
@@ -76,7 +76,7 @@ opencode:ses_ExampleSessionID
 opencode://会话标题:ses_ExampleSessionID
 ```
 
-OpenCode 使用原生插件工具 `plexus_send_message`，参数为用户给定或获准创建操作返回的 `to` 和正文 `message`。发送方 sessionID、messageID 和目录来自原生 `ToolContext`；插件请求原生工具权限，并生成仅在本次执行期间有效、消费一次的身份凭据。manager 从对应插件实例读取凭据绑定的原始参数，再进入普通消息 FIFO。审计保存 `source.kind=opencode-tool-context` 及来源原生消息 ID。新增 `plexus_create_session` / `plexus_connect_session` 使用相同来源核验，并独立持久化生命周期意图。
+OpenCode 使用原生插件工具 `plexus_send_message`，参数为用户给定的 `to` 和正文 `message`。发送方 sessionID、messageID 和目录来自原生 `ToolContext`；插件请求原生工具权限，并生成仅在本次执行期间有效、消费一次的身份凭据。manager 从对应插件实例读取凭据绑定的原始参数，再进入普通消息 FIFO。审计保存 `source.kind=opencode-tool-context` 及来源原生消息 ID。
 
 Codex、Claude 可沿用现有 CLI/MCP 向 `opencode:` 地址发送。OpenCode 自身只需加载原生插件；不要另加同名 `plexus` MCP。若已有 `--client opencode` MCP 配置，新版会返回空工具列表，避免 MCP 的 `plexus_` 前缀覆盖原生发送与回执工具；升级后重新连接该 MCP 或重开所属 OpenCode 后端，使旧进程重新加载代码。共享 CLI/MCP 无法确定具体 OpenCode 调用会话，因此 OpenCode 自身必须使用插件；不接受模型填写发送者 ID。维护使用新增的原生插件工具 `plexus_context_checkpoint`，绑定assistant及其父控制消息，不能经通用CLI伪造来源。
 

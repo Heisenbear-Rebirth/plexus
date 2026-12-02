@@ -7,9 +7,6 @@ export async function sendViaManager(root, payload) {
 export async function checkpointViaManager(root, payload) {
   return requestManager(root, '/api/checkpoint', payload);
 }
-export async function lifecycleViaManager(root, payload) {
-  return requestManager(root, '/api/lifecycle', payload);
-}
 // A pull-only receiver (Claude Desktop chat) reads its delivered messages.
 export async function inboxViaManager(root, payload) {
   return requestManager(root, '/api/inbox/read', payload);

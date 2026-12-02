@@ -28,7 +28,6 @@ export class ManagementStore {
     if (this.sql('PRAGMA user_version').get().user_version > 1) { this.close(); throw new Error('管理数据库版本高于当前程序，请使用匹配版本。'); }
     this.db.exec(`PRAGMA busy_timeout=2000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS session_operations (key TEXT PRIMARY KEY, state TEXT NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS manager (id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL, pid INTEGER NOT NULL, epoch INTEGER NOT NULL, started_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS directories (id TEXT PRIMARY KEY, normalized TEXT UNIQUE NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS policies (session_key TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -74,25 +73,6 @@ export class ManagementStore {
   getSetting(key) {
     if (!this.settings.has(key)) this.settings.set(key, this.sql('SELECT data FROM settings WHERE key=?').get(key)?.data ?? null);
     const text = this.settings.get(key); return text == null ? null : JSON.parse(text);
-  }
-  reserveLifecycle(input) {
-    return this.transaction(() => {
-      this.assertManager();
-      const old = parse(this.sql('SELECT data FROM session_operations WHERE key=?').get(input.key));
-      if (old) return { ...old, fresh: false };
-      // Unknown is durable before the first external call, including a crash in that call.
-      const record = { ...input, state: 'unknown', createdAt: now(), updatedAt: now(), result: { status: 'unknown', detail: '操作意图已保存，原生结果待核对。' } };
-      this.sql('INSERT INTO session_operations VALUES(?,?,?)').run(record.key, record.state, json(record));
-      return { ...record, fresh: true };
-    });
-  }
-  finishLifecycle(key, result) {
-    this.assertManager();
-    const record = parse(this.sql('SELECT data FROM session_operations WHERE key=?').get(key));
-    if (!record) throw new Error('生命周期操作不存在。');
-    const next = { ...record, state: result.status, result, updatedAt: now() };
-    this.sql('UPDATE session_operations SET state=?,data=? WHERE key=?').run(next.state, json(next), key);
-    return next;
   }
   setSetting(key, value) { const text = json(value); this.sql('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data').run(key, text); this.settings.set(key, text); }
   acquireManager() {

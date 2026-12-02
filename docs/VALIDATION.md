@@ -1,5 +1,18 @@
 # Validation and supported scope
 
+## 2026-12-02 删除已取消的“主动创建会话”功能
+
+用户早已取消主动创建、加载原生会话的方向，此前只靠停用开关文件隐藏入口，代码一直留着。现整体删除：
+
+- 服务端：`SessionLifecycle`、`/api/lifecycle`、`/api/ui/lifecycle`、`/api/opencode/lifecycle`，配置接口中的 lifecycle 字段，数据库的 `reserveLifecycle`/`finishLifecycle`。新数据库不再创建 `session_operations` 表；已有数据库中的这张表保留不动，程序不再读写。
+- MCP 不再有 `create_session`/`connect_session`，工具固定为 `send_message`、`context_checkpoint`、`session_interface`；命令行去掉 `session create/connect`。
+- OpenCode 插件去掉 `plexus_create_session`/`plexus_connect_session` 及后端的创建、核对、连接接口。
+- Claude：删除 `native-ui-adapter.mjs`、VS Code 实验扩展 `plugins/vscode-native/`，以及 wrapper 中只为它记录的 `nativeUiInstanceId`/`nativeLifecycleOperationId`。
+- 管理页去掉“新建会话”“连接会话”“连接此会话”按钮和对话框。
+- 删除停用开关 `session-lifecycle-cancelled.json` 和 `lifecycle-availability.mjs`。
+
+测试：删除只针对该功能的 8 项（OpenCode 创建/连接 5 项、停用开关 3 项）；MCP 工具列表测试改为断言固定的三个工具。全量 457 项中 456 项通过，未通过的仍是启动脚本测试（代码页问题）。
+
 ## 2026-12-01 Claude 桌面 App 的聊天接入
 
 桌面 App 的聊天界面不能被外部推送消息，Code 标签页里运行的则是普通的 Claude Code 会话，走跨会话消息通道。为了让聊天界面也能参与协作，新增一种只拉取、不推送的接收方：

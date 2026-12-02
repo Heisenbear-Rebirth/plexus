@@ -7,7 +7,7 @@ import { processAlive } from '../claude-instance-registry.mjs';
 
 // Read-only requests to a backend that refused the connection are skipped for
 // a while; sends and maintenance are always attempted.
-const READ_ONLY = new Set(['find', 'list', 'status', 'lifecycle']), REFUSED_MS = 30000;
+const READ_ONLY = new Set(['find', 'list', 'status']), REFUSED_MS = 30000;
 
 export function createOpenCodeAdapter({ root = installationRoot, timeout = 15000 } = {}) {
   const folder = join(root, '.plexus', 'opencode', 'instances'), refused = new Map();
@@ -52,20 +52,6 @@ export function createOpenCodeAdapter({ root = installationRoot, timeout = 15000
     if (candidates.length > 1) throw new Error('OpenCode 会话同时存在多个后端实例，无法唯一投递。');
     return candidates[0];
   }
-  async function lifecycleBackend(cwd) {
-    const candidates = [];
-    for (const record of await records()) if (sameDirectory(record.directory, cwd)) {
-      try {
-        await rpc(record, { action: 'list' }); candidates.push(record);
-      } catch { /* Offline plugins cannot establish a backend. */ }
-    }
-    if (candidates.length !== 1) throw Object.assign(new Error('需要唯一的已接入原生后端及新版插件。'), { outcome: 'not_submitted' });
-    let state;
-    try { state = await rpc(candidates[0], { action: 'lifecycle' }); }
-    catch { throw Object.assign(new Error('原生插件需在工作结束后正常重载以支持生命周期操作。'), { outcome: 'not_submitted' }); }
-    if (state.create !== true || state.instanceId !== candidates[0].instanceId || !sameDirectory(state.directory, cwd)) throw Object.assign(new Error('原生后端能力或目录不匹配。'), { outcome: 'not_submitted' });
-    return candidates[0];
-  }
   return {
     async control(id, input) {
       const selected = await target(id, input.expected?.cwd);
@@ -73,20 +59,6 @@ export function createOpenCodeAdapter({ root = installationRoot, timeout = 15000
       if (selected.record.instanceId !== input.expected?.instanceId) return { status: 'state_conflict', requestId: input.requestId };
       try { return await rpc(selected.record, { ...input, action: 'maintenance', targetId: id }); }
       catch { return { status: 'unknown', requestId: input.requestId, ...(input.messageId ? { activeTurnId: input.messageId } : {}) }; }
-    },
-    async createSession(input) {
-      const record = await lifecycleBackend(input.cwd);
-      if (input.source?.client === 'opencode' && input.source.instanceId && input.source.instanceId !== record.instanceId) throw Object.assign(new Error('创建前原生来源实例已改变。'), { outcome: 'not_submitted' });
-      return rpc(record, { ...input, action: 'create' });
-    },
-    async reconcileCreate(input) {
-      const record = await lifecycleBackend(input.cwd);
-      return rpc(record, { action: 'reconcile-create', cwd: input.cwd, operationId: input.operationId });
-    },
-    async connectSession({ targetId, cwd }) {
-      const selected = await target(targetId, cwd);
-      if (!selected) throw new Error('OpenCode backend unavailable.');
-      return rpc(selected.record, { action: 'connect', targetId, cwd });
     },
     async list({ directory, recursive = false }) {
       const sessions = [], warnings = [];

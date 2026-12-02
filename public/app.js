@@ -179,7 +179,6 @@ function renderWorkspace() {
     $('workspace-actions').append(button(state.mode==='custom'?'编辑分组':'项目设置','button',()=>state.mode==='custom'?openGroup(project):openDirectory(project)));
     if(state.mode==='directories'){
       $('workspace-actions').append(button('创建协作分组','button primary',()=>openGroup(null,null,projectMembers(project,state.sessions))));
-      if(state.config.lifecycle)$('workspace-actions').append(button('新建会话','button',()=>openLifecycle('create',project.path)),button('连接会话','button',()=>openLifecycle('connect',project.path)));
     }
     renderProjectOverview();
   }
@@ -246,7 +245,6 @@ function buildCard(session){
   const extra=el('div','session-extra'),actions=el('div','session-actions'),cycle=el('div','cycle-controls');extra.setAttribute('aria-label','当前会话状态');extra.append(el('h3','status-eyebrow','当前状态'));
   actions.append(button('查看连接','button',()=>showConnectionHelp(session.client,state.directories.find(d=>d.id===session.directoryIds?.[0])?.id)),button('更新状态','button',async e=>{const target=e.currentTarget;target.disabled=true;try{await refreshMaintenanceView();await post('/api/runtime',{address:key,native:true});await loadMonitoring();}catch(error){toast(error.message);}finally{target.disabled=false;}}));
   if(session.missing)actions.lastChild.disabled=true;
-  if(state.config.lifecycle&&session.client==='opencode'&&!connected(session))actions.append(button('连接此会话','button',()=>openLifecycle('connect',session.cwd,key)));
   extra.append(cycle,actions);card.append(extra,summary,controls);state.cards.set(key,{badge,amount,tokens,model,meter,freshness,toggle,fields,saveStatus,validation,retry,cycle,thresholdSettings,thresholdSummary,contextTitle,contextHint,signature:null});return card;
 }
 function refreshCards(){
@@ -305,43 +303,6 @@ function refreshCards(){
     reconcileChildren(card.cycle,panel.childNodes);
   }
 }
-let lifecycleDraft = null;
-const lifecycleStorage = 'plexus-pending-session-operation-v1';
-function lifecycleCapabilities(){
-  const client=$('lifecycle-client').value;
-  $('lifecycle-capability').textContent=lifecycleDraft?.action==='create'?state.config.lifecycle?.[client]?.detail||'能力待确认':'连接会保留原生 ID。Codex 和 Claude Code 当前需已有原生实例接入。';
-}
-function openLifecycle(action,directory,to=''){
-  let pending;try{pending=JSON.parse(localStorage.getItem(lifecycleStorage));}catch{}
-  lifecycleDraft=pending?.args?.requestId?pending:{action,args:{requestId:crypto.randomUUID(),directory,...(action==='create'?{client:'opencode'}:{to})}};
-  action=lifecycleDraft.action;const args=lifecycleDraft.args;
-  $('lifecycle-title').textContent=action==='create'?'新建原生会话':'连接原生会话';
-  $('lifecycle-description').textContent=pending?'有待核对的会话操作，保留原参数继续核对。':'在当前项目的原生客户端中操作，完成后返回可用于通信的地址。';
-  $('lifecycle-directory').value=args.directory;$('lifecycle-client').value=args.client||'opencode';$('lifecycle-name').value=args.title||'';$('lifecycle-address').value=args.to||'';
-  $('lifecycle-create-fields').hidden=action!=='create';$('lifecycle-connect-fields').hidden=action!=='connect';$('lifecycle-address').required=action==='connect';
-  for(const option of $('lifecycle-client').options)option.disabled=state.config.lifecycle?.[option.value]?.create!==true;
-  for(const id of ['lifecycle-client','lifecycle-name','lifecycle-address'])$(id).disabled=Boolean(pending);
-  $('lifecycle-submit').hidden=false;$('lifecycle-submit').disabled=false;$('lifecycle-submit').textContent=pending?'核对原操作':action==='create'?'新建会话':'连接会话';
-  $('lifecycle-result').textContent='';$('lifecycle-copy').hidden=true;setError('lifecycle-error');lifecycleCapabilities();$('lifecycle-dialog').showModal();
-}
-$('lifecycle-client').addEventListener('change',lifecycleCapabilities);
-$('lifecycle-form').addEventListener('submit',async e=>{
-  e.preventDefault();const submit=$('lifecycle-submit');submit.disabled=true;setError('lifecycle-error');
-  if(!lifecycleDraft.submitted){const args=lifecycleDraft.args; if(lifecycleDraft.action==='create'){args.client=$('lifecycle-client').value;const title=$('lifecycle-name').value.trim();if(title)args.title=title;else delete args.title;}else args.to=$('lifecycle-address').value.trim();lifecycleDraft.submitted=true;}
-  try{localStorage.setItem(lifecycleStorage,JSON.stringify(lifecycleDraft));}catch{setError('lifecycle-error','无法保存操作编号，请先允许此页面使用本地存储。');submit.disabled=false;return;}
-  for(const id of ['lifecycle-client','lifecycle-name','lifecycle-address'])$(id).disabled=true;
-  try{
-    const result=await post('/api/ui/lifecycle',{action:lifecycleDraft.action,args:lifecycleDraft.args});
-    $('lifecycle-result').textContent=({created:'已创建',connected:'已连接',unknown:'结果待核对',unavailable:'暂不可连接',unsupported:'当前不支持',blocked:'暂不可操作'})[result.status]+'。'+(result.detail||'')+(result.address?'\n'+result.address:'');
-    if(result.address){$('lifecycle-copy').hidden=false;$('lifecycle-copy').onclick=()=>copy(result.address);}
-    if(result.status==='unknown')submit.textContent='核对原操作';
-    else{localStorage.removeItem(lifecycleStorage);submit.hidden=true;}
-    if(['created','connected'].includes(result.status))await loadSessions(true);
-  }catch(error){setError('lifecycle-error',error.message+' 操作编号：'+lifecycleDraft.args.requestId);submit.textContent='核对原操作';
-    if(error.notSubmitted){localStorage.removeItem(lifecycleStorage);lifecycleDraft.submitted=false;for(const id of ['lifecycle-client','lifecycle-name','lifecycle-address'])$(id).disabled=false;submit.textContent='重新提交';}
-  }
-  finally{submit.disabled=false;}
-});
 function adoptProjects(){for(const mode of ['directories','custom'])for(const p of mode==='custom'?state.groups:state.directories){const key=mode+':'+p.id;if(!state.known.has(key)){state.known.add(key);state.expanded.add(key);}}ensureSelection();}
 async function loadGroups(){try{const result=await request('/api/groups');if(JSON.stringify(result.groups)!==JSON.stringify(state.groups)){state.groups=result.groups;adoptProjects();renderNavigation();if(state.mode==='custom'){renderWorkspace();updateScope();}}}catch(error){toast(error.message);}}
 async function loadSessions(force=false){

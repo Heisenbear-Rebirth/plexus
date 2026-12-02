@@ -15,7 +15,6 @@ async function fixture(t) {
   const base = await mkdtemp(join(parent, 'case-'));
   const root = join(base, 'manager'), a = join(base, 'project-a'), b = join(base, 'project-b'), configDir = join(base, 'claude');
   for (const p of [join(root, '.plexus'), a, b, join(configDir, 'sessions')]) await mkdir(p, { recursive: true });
-  await writeFile(join(root, '.plexus/session-lifecycle-cancelled.json'), '{}');
   const claudeId = randomUUID();
   await writeFile(join(configDir, 'sessions', process.pid + '.json'), JSON.stringify({ sessionId: claudeId, pid: process.pid, cwd: b, name: 'Claude fixture' }));
   const adapters = { opencode: createOpenCodeAdapter({ root }), claude: { list: query => listClaudeSessions({ ...query, configDir }) } };
