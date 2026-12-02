@@ -33,8 +33,10 @@ export class ContextMonitor {
     const result = new Map();
     // Pausing maintenance must not freeze its connection/settings display.
     // Retain paused sessions even when native discovery temporarily omits them.
+    // A session kept only by its paused cycle was not found running just now:
+    // the record saved with the cycle may say live, and that is long past.
     const paused = new Map(this.store.activeCycles().filter(c => ['needs_attention', 'user_intervened'].includes(c.state))
-      .map(c => [sessionKey(c.session), c.session]));
+      .map(c => { const { nativeActivity, entrypoint, ...session } = c.session; return [sessionKey(session), { ...session, live: false, status: 'offline' }]; }));
     const sessions = [...new Map([...paused, ...this.discovered.map(s => [sessionKey(s), s])]).values()]; let index = 0;
     // Keep large directory sets from starting unbounded native operations.
     const worker = async () => {

@@ -9,7 +9,7 @@ import { ManagementStore, sessionKey } from '../src/management-store.mjs';
 for (const pausedState of ['needs_attention', 'user_intervened']) test(`monitor refreshes ${pausedState} sessions without resuming maintenance, even when discovery omits them`, async t => {
   const root = await mkdtemp(join(resolve('.plexus'), 'monitor-paused-'));
   const store = await new ManagementStore(join(root, '.plexus')).init();
-  const session = { client: 'opencode', id: randomUUID(), cwd: root };
+  const session = { client: 'opencode', id: randomUUID(), cwd: root, live: true, status: 'connected' };
   const cycle = store.createCycle({ session, state: pausedState, previousState: 'restoring', reason: '等待人工检查' });
   store.saveSnapshot(session, { session, runtime: { connected: false, activity: 'offline' } });
   let connected = true, reads = 0;
@@ -19,6 +19,7 @@ for (const pausedState of ['needs_attention', 'user_intervened']) test(`monitor 
   t.after(async () => { monitor.close(); store.close(); assert.ok(root.startsWith(resolve('.plexus') + sep)); await rm(root, { recursive: true, force: true }); });
   await monitor.observeAll();
   assert.equal(store.getSnapshot(session).runtime.connected, true);
+  assert.equal(store.getSnapshot(session).session.live, false, 'a session discovery did not find is not reported live from the saved cycle record');
   await monitor.observeAll(); assert.equal(reads, 1, 'paused sessions share observation throttling');
   connected = false; monitor.nextSampleAt.set(sessionKey(session), 0); await monitor.observeAll();
   assert.equal(store.getSnapshot(session).runtime.connected, false); assert.equal(reads, 2);

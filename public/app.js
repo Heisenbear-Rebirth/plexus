@@ -3,7 +3,7 @@ import { setupRestartConfirmation } from './restart-confirmation.mjs';
 import { setupPeerSettings } from './peer-settings.mjs';
 import { setupSessionHook } from './session-hook.mjs';
 import { setupMotion, revealPanel, syncTabIndicator } from './ui-state.mjs';
-import { createContextRing, updateContextRing } from './context-ring.mjs';
+import { createContextRing, updateContextRing, fillContextRing, countTo, retarget } from './context-ring.mjs';
 let { maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = await import('./maintenance-view.mjs');
 import { addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking, claudeAttachHint } from './ui-state.mjs';
 const $ = id => document.getElementById(id);
@@ -38,6 +38,8 @@ async function refreshMaintenanceView(revision = String(Date.now())) {
   for (const card of state.cards.values()) card.signature = null;
 }
 function el(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; }
+// The threshold slider paints its fill up to the knob from --fraction.
+function paintRange(range){const min=Number(range.min),max=Number(range.max),v=Number(range.value);range.style.setProperty('--fraction',String(Math.max(0,Math.min(1,(v-min)/(max-min)))||0));}
 function setText(node, value) { const next=String(value??'');if(node.textContent!==next)node.textContent=next; }
 function projectIcon(custom, expanded) {
   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
@@ -112,7 +114,7 @@ function setTab(tab) {
 // The desktop island opens a session with #session=<address>; a group that
 // already holds it keeps the custom view, otherwise its directory is shown.
 function focusAddressFromHash(){const match=/^#session=(.+)$/.exec(location.hash);if(!match||!state.config)return;const address=decodeURIComponent(match[1]);history.replaceState(null,'',location.pathname+location.search);
-  const session=state.sessions.find(s=>addressOf(s)===address);if(!session)return;
+  const session=state.sessions.find(s=>addressOf(s)===address);if(!session){toast('找不到这个会话，它可能已经关闭');return;}
   const group=state.mode==='custom'&&state.groups.find(g=>(g.members||[]).some(m=>addressOf(m)===address));if(group){selectProject(group,address);return;}
   if(state.mode!=='directories')setMode('directories');const project=state.directories.find(d=>session.directoryIds?.includes(d.id));if(project)selectProject(project,address);}
 window.addEventListener('hashchange',focusAddressFromHash);
@@ -240,11 +242,11 @@ function buildCard(session){
   for(const[field,caption,description]of[['softPercent','空闲时整理','达到后，等当前工作结束再整理'],['hardPercent','优先整理','达到后，暂停工作并先保存进度']]){
     const block=el('div','threshold'),top=el('div','threshold-top'),title=el('span','',caption);title.append(el('small','',description));
     const number=el('label','threshold-value'),input=el('input');input.type='number';input.min='.01';input.max='99.99';input.step='.01';input.value=value.draft[field];input.setAttribute('aria-label',caption+'数值');
-    const range=el('input','threshold-range');range.type='range';range.min='.01';range.max='99.99';range.step='.01';range.value=value.draft[field];range.setAttribute('aria-label',caption+'滑动条');
+    const range=el('input','threshold-range');range.type='range';range.min='.01';range.max='99.99';range.step='.01';range.value=value.draft[field];paintRange(range);range.setAttribute('aria-label',caption+'滑动条');
     const edit=next=>{value.draft[field]=next;value.editing=true;value.dirty=true;value.status='editing';value.error=null;};
-    input.addEventListener('focus',()=>value.editing=true);input.addEventListener('input',()=>{edit(input.value===''?NaN:Number(input.value));if(Number.isFinite(value.draft[field]))range.value=value.draft[field];saveStatus.textContent='编辑中';});
+    input.addEventListener('focus',()=>value.editing=true);input.addEventListener('input',()=>{edit(input.value===''?NaN:Number(input.value));if(Number.isFinite(value.draft[field])){range.value=value.draft[field];paintRange(range);}saveStatus.textContent='编辑中';});
     const finish=()=>{if(value.dirty)commit(session);else value.editing=false;};input.addEventListener('blur',finish);input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();finish();input.blur();}});
-    range.addEventListener('input',()=>{const other=Number(value.draft[field==='softPercent'?'hardPercent':'softPercent']);let n=Number(range.value);if(Number.isFinite(other))n=field==='softPercent'?Math.min(n,other-.01):Math.max(n,other+.01);n=Math.max(.01,Math.min(99.99,Math.round(n*100)/100));edit(n);input.value=n;range.value=n;saveStatus.textContent='松手后保存';});range.addEventListener('change',()=>commit(session));
+    range.addEventListener('input',()=>{const other=Number(value.draft[field==='softPercent'?'hardPercent':'softPercent']);let n=Number(range.value);if(Number.isFinite(other))n=field==='softPercent'?Math.min(n,other-.01):Math.max(n,other+.01);n=Math.max(.01,Math.min(99.99,Math.round(n*100)/100));edit(n);input.value=n;range.value=n;paintRange(range);saveStatus.textContent='松手后保存';});range.addEventListener('change',()=>commit(session));
     number.append(input,el('span','','%'));top.append(title,number);block.append(top,range);thresholdSettings.append(block);fields[field]={input,range};
   }
   const saveStatus=el('span','save-status'),validation=el('p','policy-error'),retry=button('重新保存','text-button',()=>commit(session));saveStatus.setAttribute('role','status');validation.setAttribute('role','alert');retry.hidden=true;validation.hidden=true;
@@ -260,16 +262,18 @@ function buildCard(session){
 }
 function refreshCards(){
   for(const [key,card]of state.cards){const session=members().find(s=>addressOf(s)===key);if(!session)continue;const value=editor(session),u=session.monitoring?.usage,r=session.monitoring?.runtime,a=activity(session),p=Number.isFinite(u?.usedTokens)&&u.contextWindowTokens>0?u.usedTokens*100/u.contextWindowTokens:null;
-    setText(card.badge,activities[a]||'待确认');card.badge.className='activity-badge '+a;setText(card.amount,p===null?'—':p.toFixed(1)+'%');card.amount.className='usage-number '+(p>=value.draft.hardPercent?'high':p>=value.draft.softPercent?'warm':'');
+    setText(card.badge,activities[a]||'待确认');card.badge.className='activity-badge '+a;if(p===null){cancelAnimationFrame(card.amount.countFrame);card.amount.countFrame=0;setText(card.amount,'—');}else if(!retarget(card.amount,p))setText(card.amount,p.toFixed(1)+'%');card.amount.className='usage-number '+(p>=value.draft.hardPercent?'high':p>=value.draft.softPercent?'warm':'');
     const contextState=openCodeContextState(session);if(contextState){setText(card.contextTitle,contextState.label);setText(card.contextHint,contextState.detail);}
     if(session.client==='opencode'){
       card.toggle.disabled=Boolean(session.missing)||r?.capabilities?.automaticMaintenance!==true&&!value.draft.autoCompress;
       card.toggle.title=card.toggle.disabled?'等待已接入维护能力的原生插件':'';
     }
     setText(card.tokens,Number.isFinite(u?.usedTokens)?u.usedTokens.toLocaleString()+' / '+(u.contextWindowTokens>0?u.contextWindowTokens.toLocaleString():'容量未知')+' tokens':contextState?.label||'等待有效上下文统计');setText(card.model,r?.model||u?.model||'模型待确认');
-    updateContextRing(card.ring,p,{soft:Number(value.draft.softPercent),hard:Number(value.draft.hardPercent)});card.meter.hidden=p===null;card.meter.value=p===null?0:Math.min(100,p);card.meter.low=value.draft.softPercent;card.meter.high=value.draft.hardPercent;card.meter.optimum=0;
+    updateContextRing(card.ring,p,{soft:Number(value.draft.softPercent),hard:Number(value.draft.hardPercent)});
+    // The first reading fills the ring from empty and counts the figure up.
+    if(p!==null&&!card.filled){card.filled=true;requestAnimationFrame(()=>{fillContextRing(card.ring,{delay:60});countTo(card.amount,p,{delay:60,duration:560,format:n=>n.toFixed(1)+'%'});});}card.meter.hidden=p===null;card.meter.value=p===null?0:Math.min(100,p);card.meter.low=value.draft.softPercent;card.meter.high=value.draft.hardPercent;card.meter.optimum=0;
     setText(card.freshness,(r?.connected?(u?'最近统计 · ':'状态检查 · '):'离线快照 · ')+timestamp(u?.measuredAt||u?.queriedAt||u?.observedAt||session.monitoring?.observedAt)+(u?.historyChangedAfterMeasurement?' · 上下文已有后续变化':''));card.toggle.setAttribute('aria-checked',String(value.draft.autoCompress));
-    for(const[field,control]of Object.entries(card.fields))if(!value.editing&&document.activeElement!==control.input&&document.activeElement!==control.range){control.input.value=Number.isFinite(Number(value.draft[field]))?value.draft[field]:'';control.range.value=value.draft[field];}
+    for(const[field,control]of Object.entries(card.fields))if(!value.editing&&document.activeElement!==control.input&&document.activeElement!==control.range){control.input.value=Number.isFinite(Number(value.draft[field]))?value.draft[field]:'';control.range.value=value.draft[field];paintRange(control.range);}
     setText(card.saveStatus,({saved:'已保存',saving:'保存中…',editing:'编辑中',error:'保存失败'})[value.status]||'');card.saveStatus.className='save-status '+value.status;card.validation.hidden=!value.error;setText(card.validation,value.error||'');card.retry.hidden=value.status!=='error';
     setText(card.thresholdSummary,'空闲 '+value.draft.softPercent+'% · 优先 '+value.draft.hardPercent+'%');
     if(value.error&&!validThresholds(Number(value.draft.softPercent),Number(value.draft.hardPercent)))card.thresholdSettings.open=true;

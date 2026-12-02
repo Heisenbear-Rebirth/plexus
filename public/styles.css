@@ -64,6 +64,10 @@
   --spring: linear(0, .0596, .186, .3294, .4656, .584, .6819, .7601, .821, .8677, .9029, .9292, .9487, .963, .9734, .9809, .9864, .9903, .9931, .9951, 1);
   --spring-snappy: linear(0, .0894, .2623, .4396, .5912, .71, .7985, .8622, .9069, .9377, .9587, .9728, .9822, .9884, .9925, .9951, 1);
   --spring-bounce: linear(0, .0531, .1749, .3235, .4728, .608, .7222, .8134, .8829, .9333, .9682, .9909, 1.0046, 1.0119, 1.0148, 1.015, 1.0137, 1.0116, 1.0093, 1.0071, 1.0052, 1.0036, 1.0024, 1.0014, 1);
+  /* Ring fill: damping 0.58, response 0.55 s — about 11 % overshoot, one soft undershoot. */
+  --spring-fill: linear(0, .0364, .129, .2555, .3977, .5413, .6761, .7952, .8948, .9736, 1.032, 1.0717, 1.0953, 1.1056, 1.1058, 1.0986, 1.0866, 1.0721, 1.0566, 1.0417, 1.028, 1.0163, 1.0068, .9995, .9942, .9909, .9891, .9886, .989, .9901, .9915, .9931, .9948, .9963, .9977, .9988, .9997, 1.0004, 1.0008, 1.0011, 1);
+  /* Slider knob: damping 0.62, response 0.32 s. */
+  --spring-knob: linear(0, .0652, .2179, .406, .5932, .7572, .8873, .9808, 1.0406, 1.0724, 1.0833, 1.0799, 1.0682, 1.0528, 1.0369, 1.0228, 1.0113, 1.0029, .9974, .9943, .9931, .9932, .9941, .9953, .9967, .9979, 1);
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --ease-in-out: cubic-bezier(.65, 0, .35, 1);
   --ease-drawer: cubic-bezier(.32, .72, 0, 1);
@@ -331,6 +335,7 @@ code { font-family: var(--font-mono); font-size: .92em; }
   stroke: var(--accent); stroke-width: 5.5; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 22px 22px;
   transition: stroke-dasharray var(--motion-disclosure) var(--spring), stroke var(--motion-panel) ease;
 }
+.ring-value.filling { transition: stroke-dasharray 1000ms var(--spring-fill) var(--fill-delay, 0ms), stroke var(--motion-panel) ease; }
 .context-ring[data-level=warm] .ring-value { stroke: var(--yellow); }
 .context-ring[data-level=high] .ring-value { stroke: var(--orange); }
 .context-ring[data-level=unknown] .ring-value { stroke: transparent; }
@@ -386,7 +391,35 @@ code { font-family: var(--font-mono); font-size: .92em; }
   font-size: .875rem; font-variant-numeric: tabular-nums;
 }
 .threshold-value input:focus { outline: none; box-shadow: 0 0 0 3px var(--focus); background: var(--surface); }
-.threshold-range { width: 100%; margin: 8px 0 0; accent-color: var(--accent); height: 28px; cursor: pointer; }
+/* Threshold slider, iOS style: a thin track filled up to the knob, and a white
+   knob that grows the moment it is pressed and settles back with a little
+   bounce when let go. --fraction (0–1) is set by the page; the fill stops
+   under the knob's centre at either end. */
+.threshold-range {
+  -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 28px; margin: 8px 0 0; padding: 0;
+  background: transparent; cursor: pointer; --knob: 24px; --fraction: .5;
+  --filled: calc(var(--knob) / 2 + (100% - var(--knob)) * var(--fraction));
+}
+.threshold-range::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 99px; background: linear-gradient(to right, var(--accent) var(--filled), var(--fill) var(--filled));
+}
+.threshold-range::-moz-range-track { height: 6px; border-radius: 99px; background: var(--fill); }
+.threshold-range::-moz-range-progress { height: 6px; border-radius: 99px; background: var(--accent); }
+.threshold-range::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: var(--knob); height: var(--knob); margin-top: calc(3px - var(--knob) / 2); border-radius: 50%;
+  background: #fff; box-shadow: 0 .5px 4px rgba(0, 0, 0, .12), 0 6px 13px rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .06);
+  transition: transform 520ms var(--spring-knob), box-shadow var(--motion-panel) ease;
+}
+.threshold-range::-moz-range-thumb {
+  width: var(--knob); height: var(--knob); border: 0; border-radius: 50%; background: #fff;
+  box-shadow: 0 .5px 4px rgba(0, 0, 0, .12), 0 6px 13px rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .06);
+  transition: transform 520ms var(--spring-knob), box-shadow var(--motion-panel) ease;
+}
+.threshold-range:active::-webkit-slider-thumb { transform: scale(1.35); box-shadow: 0 1px 6px rgba(0, 0, 0, .14), 0 10px 22px rgba(0, 0, 0, .18), 0 0 0 .5px rgba(0, 0, 0, .06); }
+.threshold-range:active::-moz-range-thumb { transform: scale(1.35); box-shadow: 0 1px 6px rgba(0, 0, 0, .14), 0 10px 22px rgba(0, 0, 0, .18), 0 0 0 .5px rgba(0, 0, 0, .06); }
+.threshold-range:focus { outline: none; }
+.threshold-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 .5px 4px rgba(0, 0, 0, .12), 0 0 0 4px var(--focus); }
+.threshold-range:focus-visible::-moz-range-thumb { box-shadow: 0 .5px 4px rgba(0, 0, 0, .12), 0 0 0 4px var(--focus); }
 .policy-hint { font-size: .8125rem; color: var(--muted); line-height: 1.75; margin: 14px 0 0; }
 .save-status { font-size: .75rem; color: var(--muted); }
 .save-status.saved { color: var(--green); }
@@ -745,6 +778,8 @@ html.desktop .brand { pointer-events: none; }
   .sidebar, #sidebar-scrim { transition: none !important; }
   .toast, .toast[hidden] { transform: translateX(-50%) !important; transition: opacity var(--motion-fade) ease, display var(--motion-fade) allow-discrete !important; }
   .mode-switch::before, .switch::after, .threshold-settings > summary::after, .project-toggle span, .workspace-tab-indicator, details::details-content, .project-sessions { transition: none !important; }
+  .threshold-range::-webkit-slider-thumb { transition: none !important; }
+  .threshold-range::-moz-range-thumb { transition: none !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
   dialog { background: var(--surface); backdrop-filter: none; }

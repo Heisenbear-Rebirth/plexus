@@ -16,8 +16,15 @@ test('island states follow the runtime, native status, Codex CLI records and mai
   assert.equal(islandState(sample('codex', 'c', { usage: { recordedTurnState: 'task_started', recordedAt: at(30) } }), now), null, 'a stale unfinished turn is not shown as working');
   assert.equal(islandState(sample('claude', 'a', { runtime: { connected: true, activity: 'quota_limited' } }), now), 'quota');
   assert.equal(islandState(sample('codex', 'm', { cycle: { state: 'compacting' }, runtime: { connected: true, activity: 'running' } }), now), 'maintaining');
-  assert.equal(islandState(sample('codex', 'm', { cycle: { state: 'waiting_client' }, restartConsent: 'pending' }), now), 'attention', 'a restart waits for the user');
-  assert.equal(islandState(sample('codex', 'm', { cycle: { state: 'waiting_client' } }), now), 'paused', 'a closed session pauses its maintenance');
+  const open = { session: { live: true } };
+  assert.equal(islandState(sample('codex', 'm', { ...open, cycle: { state: 'waiting_client' }, restartConsent: 'pending' }), now), 'attention', 'a restart waits for the user');
+  assert.equal(islandState(sample('codex', 'm', { ...open, cycle: { state: 'needs_attention' } }), now), 'attention', 'a stopped maintenance needs the user');
+  assert.equal(islandState(sample('codex', 'm', { ...open, cycle: { state: 'user_intervened' } }), now), 'paused');
+  assert.equal(islandState(sample('codex', 'm', { ...open, cycle: { state: 'writing_handoff' } }), now), 'maintaining');
+  // An OpenCode session from an old cycle, OpenCode not running: the monitor
+  // reports it offline and the island leaves it out, even with a restart pending.
+  assert.equal(islandState(sample('opencode', 'o', { cycle: { state: 'needs_attention' }, restartConsent: 'pending' }), now), null, 'a closed session is not shown');
+  assert.equal(islandState(sample('codex', 'm', { cycle: { state: 'waiting_client' } }), now), null);
   assert.equal(islandState({ ...sample('claude', 'a', { runtime: { connected: true, activity: 'running' } }), observedAt: at(5) }, now), null, 'old snapshots are ignored');
   assert.equal(islandState(sample('claude', 'a'), now), null, 'an offline session is not shown');
 });
