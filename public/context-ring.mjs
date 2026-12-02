@@ -42,7 +42,7 @@ const reducedMotion = view => Boolean(view?.matchMedia?.('(prefers-reduced-motio
 // gesture: an underdamped spring (the stylesheet's `.filling` curve) that
 // overshoots a little and settles. Call once the ring is on screen and has
 // its value; later updates retarget from wherever the arc is.
-export function fillContextRing(svg, { delay = 0 } = {}) {
+export function fillContextRing(svg, { delay = 0, duration = 1000 } = {}) {
   const arc = svg.querySelector('.ring-value'), view = svg.ownerDocument.defaultView;
   if (!arc || !view || reducedMotion(view)) return;
   const target = arc.getAttribute('stroke-dasharray');
@@ -50,7 +50,7 @@ export function fillContextRing(svg, { delay = 0 } = {}) {
   void view.getComputedStyle(arc).strokeDasharray; // commits the empty arc
   arc.style.transition = ''; arc.style.setProperty('--fill-delay', delay + 'ms'); arc.classList.add('filling');
   arc.setAttribute('stroke-dasharray', target);
-  view.clearTimeout(arc.fillTimer); arc.fillTimer = view.setTimeout(() => arc.classList.remove('filling'), delay + 1100);
+  view.clearTimeout(arc.fillTimer); arc.fillTimer = view.setTimeout(() => arc.classList.remove('filling'), delay + duration + 100);
 }
 
 // Counts a figure up from zero alongside the fill, easing out without

@@ -66,8 +66,6 @@
   --spring-bounce: linear(0, .0531, .1749, .3235, .4728, .608, .7222, .8134, .8829, .9333, .9682, .9909, 1.0046, 1.0119, 1.0148, 1.015, 1.0137, 1.0116, 1.0093, 1.0071, 1.0052, 1.0036, 1.0024, 1.0014, 1);
   /* Ring fill: damping 0.58, response 0.55 s — about 11 % overshoot, one soft undershoot. */
   --spring-fill: linear(0, .0364, .129, .2555, .3977, .5413, .6761, .7952, .8948, .9736, 1.032, 1.0717, 1.0953, 1.1056, 1.1058, 1.0986, 1.0866, 1.0721, 1.0566, 1.0417, 1.028, 1.0163, 1.0068, .9995, .9942, .9909, .9891, .9886, .989, .9901, .9915, .9931, .9948, .9963, .9977, .9988, .9997, 1.0004, 1.0008, 1.0011, 1);
-  /* Slider knob: damping 0.62, response 0.32 s. */
-  --spring-knob: linear(0, .0652, .2179, .406, .5932, .7572, .8873, .9808, 1.0406, 1.0724, 1.0833, 1.0799, 1.0682, 1.0528, 1.0369, 1.0228, 1.0113, 1.0029, .9974, .9943, .9931, .9932, .9941, .9953, .9967, .9979, 1);
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --ease-in-out: cubic-bezier(.65, 0, .35, 1);
   --ease-drawer: cubic-bezier(.32, .72, 0, 1);
@@ -392,9 +390,10 @@ code { font-family: var(--font-mono); font-size: .92em; }
 }
 .threshold-value input:focus { outline: none; box-shadow: 0 0 0 3px var(--focus); background: var(--surface); }
 /* Threshold slider, iOS style: a thin track filled up to the knob, and a white
-   knob that grows the moment it is pressed and settles back with a little
-   bounce when let go. --fraction (0–1) is set by the page; the fill stops
-   under the knob's centre at either end. */
+   knob that slider-motion.mjs scales on Apple springs (--knob-x, --knob-y):
+   it grows into a glassy capsule while held and stretches with the drag.
+   --fraction (0–1) is set by the page; the fill stops under the knob's centre
+   at either end. */
 .threshold-range {
   -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 28px; margin: 8px 0 0; padding: 0;
   background: transparent; cursor: pointer; --knob: 24px; --fraction: .5;
@@ -408,15 +407,15 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .threshold-range::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none; width: var(--knob); height: var(--knob); margin-top: calc(3px - var(--knob) / 2); border-radius: 50%;
   background: #fff; box-shadow: 0 .5px 4px rgba(0, 0, 0, .12), 0 6px 13px rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .06);
-  transition: transform 520ms var(--spring-knob), box-shadow var(--motion-panel) ease;
+  transform: scale(var(--knob-x, 1), var(--knob-y, 1)); transition: background-color 160ms ease, box-shadow var(--motion-panel) ease;
 }
 .threshold-range::-moz-range-thumb {
   width: var(--knob); height: var(--knob); border: 0; border-radius: 50%; background: #fff;
   box-shadow: 0 .5px 4px rgba(0, 0, 0, .12), 0 6px 13px rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .06);
-  transition: transform 520ms var(--spring-knob), box-shadow var(--motion-panel) ease;
+  transform: scale(var(--knob-x, 1), var(--knob-y, 1)); transition: background-color 160ms ease, box-shadow var(--motion-panel) ease;
 }
-.threshold-range:active::-webkit-slider-thumb { transform: scale(1.35); box-shadow: 0 1px 6px rgba(0, 0, 0, .14), 0 10px 22px rgba(0, 0, 0, .18), 0 0 0 .5px rgba(0, 0, 0, .06); }
-.threshold-range:active::-moz-range-thumb { transform: scale(1.35); box-shadow: 0 1px 6px rgba(0, 0, 0, .14), 0 10px 22px rgba(0, 0, 0, .18), 0 0 0 .5px rgba(0, 0, 0, .06); }
+.threshold-range.pressing::-webkit-slider-thumb { background: rgba(255, 255, 255, .58); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .95), inset 0 1px 2px rgba(255, 255, 255, .7), 0 8px 20px rgba(0, 0, 0, .16), 0 0 0 .5px rgba(0, 0, 0, .08); }
+.threshold-range.pressing::-moz-range-thumb { background: rgba(255, 255, 255, .58); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .95), inset 0 1px 2px rgba(255, 255, 255, .7), 0 8px 20px rgba(0, 0, 0, .16), 0 0 0 .5px rgba(0, 0, 0, .08); }
 .threshold-range:focus { outline: none; }
 .threshold-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 .5px 4px rgba(0, 0, 0, .12), 0 0 0 4px var(--focus); }
 .threshold-range:focus-visible::-moz-range-thumb { box-shadow: 0 .5px 4px rgba(0, 0, 0, .12), 0 0 0 4px var(--focus); }

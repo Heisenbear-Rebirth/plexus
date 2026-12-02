@@ -1,12 +1,16 @@
 // Plexus Dynamic Island: reads the same monitoring data as the management page
 // and shows, at a glance, which sessions are working, which need you, and how
 // full each context is. In the desktop app a preload exposes `plexusDesktop`,
-// which docks the island to a screen edge and moves its window when dragged.
+// which docks the island to a screen edge, moves its window when dragged and
+// passes on the island settings (snapping, springiness, Liquid Glass).
 // Elements are kept per session and updated in place, so rings glide to new
 // values and nothing restarts on a refresh.
 import { createContextRing, updateContextRing, fillContextRing, countTo, retarget } from './context-ring.mjs';
 import { visibleSessions, islandAlerts } from './island-state.mjs';
-import { islandRect, growthOf, orientationOf, previewLayout, dragTracker, PILL, HOLD_MS } from './island-layout.mjs';
+import { islandRect, growthOf, orientationOf, previewLayout, dragTracker, PILL } from './island-layout.mjs';
+import { Spring, springEasing } from './spring.mjs';
+import { DEFAULTS, sanitizeAppearance, glassUniforms } from './island-appearance.mjs';
+import { createLiquidGlass } from './liquid-glass.mjs';
 
 const desktop = window.plexusDesktop || null;
 const $ = id => document.getElementById(id);
@@ -58,16 +62,6 @@ function updateRing(wrap, entry) {
   if (text && value === null) { cancelAnimationFrame(text.countFrame); text.countFrame = 0; setText(text, ''); }
   else if (text && !retarget(text, value)) setText(text, String(value));
 }
-// When a layer opens, its rings fill from empty with a springy overshoot and
-// their figures count up; rows follow one another down the list.
-function playFill(wraps, delay, stagger = 45) {
-  wraps.forEach((wrap, i) => {
-    const at = delay + i * stagger, text = wrap.querySelector('.ring-percent');
-    fillContextRing(wrap.querySelector('svg'), { delay: at });
-    if (text && wrap.dataset.percent) countTo(text, Number(wrap.dataset.percent), { delay: at, duration: 480 });
-  });
-}
-
 // ——— Compact pill ———
 const compactRings = new Map();
 function renderCompact() {
@@ -130,46 +124,222 @@ function renderAlert() {
   const badge = $('alert-badge'); badge.className = 'alert-badge ' + alert.kind; setText(badge, { done: '完成', attention: '需要你', maintaining: '整理中' }[alert.kind]);
 }
 
+// ——— Settings ———
+// The desktop app sends the island settings; without it the defaults apply.
+let appearance = sanitizeAppearance(DEFAULTS), uniforms = glassUniforms(appearance);
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)'), reducedTransparency = matchMedia('(prefers-reduced-transparency: reduce)');
+
+// ——— Springs ———
+// Every motion of the shape is an Apple spring (duration and bounce, see
+// spring.mjs) stepped once per frame, so it can be interrupted mid-flight and
+// turns around without a seam. CSS transitions that need no velocity use the
+// same springs as `linear()` curves.
+const motion = {
+  x: new Spring(0, {}, 0.1), y: new Spring(8, {}, 0.1), w: new Spring(128, {}, 0.1), h: new Spring(PILL, {}, 0.1), r: new Spring(PILL / 2, {}, 0.05),
+  lift: new Spring(1, {}, 0.0005), press: new Spring(1, {}, 0.0005), sx: new Spring(1, {}, 0.0005), sy: new Spring(1, {}, 0.0005), bulge: new Spring(0, {}, 0.002),
+};
+const bounceOf = extra => Math.min(0.6, appearance.bounce + extra);
+function springs() {
+  return {
+    morph: { duration: 0.5, bounce: appearance.bounce },
+    alert: { duration: 0.5, bounce: bounceOf(0.1) },
+    lift: { duration: 0.35, bounce: bounceOf(0.15) },
+    jelly: { duration: 0.42, bounce: bounceOf(0.25) },
+  };
+}
+let fillTiming = { duration: 1000 };
+function applyMotion() {
+  const spec = springs();
+  for (const key of ['lift', 'press', 'bulge']) motion[key].configure(spec.lift);
+  motion.sx.configure(spec.jelly); motion.sy.configure(spec.jelly);
+  const root = document.documentElement.style, content = springEasing({ duration: 0.45, bounce: appearance.bounce });
+  const fill = springEasing({ duration: 0.6, bounce: bounceOf(0.15) }), pop = springEasing({ duration: 0.38, bounce: bounceOf(0.3) });
+  root.setProperty('--content-spring', content.easing); root.setProperty('--content-duration', content.duration + 'ms');
+  root.setProperty('--spring-fill', fill.easing); root.setProperty('--fill-duration', fill.duration + 'ms');
+  root.setProperty('--spring-pop', pop.easing); root.setProperty('--pop-duration', pop.duration + 'ms');
+  fillTiming = { duration: fill.duration };
+}
+
+// When a layer opens, its rings fill from empty and pop from small with a
+// springy overshoot, and their figures count up; rows follow one another.
+function playFill(wraps, delay, stagger = 45) {
+  wraps.forEach((wrap, i) => {
+    const at = delay + i * stagger, text = wrap.querySelector('.ring-percent');
+    fillContextRing(wrap.querySelector('svg'), { delay: at, duration: fillTiming.duration });
+    if (text && wrap.dataset.percent) countTo(text, Number(wrap.dataset.percent), { delay: at, duration: 480 });
+    if (reducedMotion.matches) return;
+    wrap.style.setProperty('--fill-delay', at + 'ms'); wrap.classList.remove('popping'); void wrap.offsetWidth; wrap.classList.add('popping');
+    clearTimeout(wrap.popTimer); wrap.popTimer = setTimeout(() => wrap.classList.remove('popping'), at + fillTiming.duration + 50);
+  });
+}
+
 // ——— Docking and morphing ———
-// The desktop app sends where the pill is anchored, the edge it is docked to
-// and the work area. While dragged, and until the new dock arrives, the island
-// floats as a horizontal pill; the window has moved since the work area was
-// sent, so it is not used for clamping then.
-let layout = null, floating = false, lastRect = null;
+// The desktop app sends where the pill is anchored, the edge it is docked to,
+// the work area and the display. While dragged, and until the new dock
+// arrives, the island floats as a horizontal pill; the window has moved since
+// the work area was sent, so it is not used for clamping then.
+let layout = null, floating = false, lastRect = null, placed = false, previewing = false;
 function view() {
   const base = layout || previewLayout(new URLSearchParams(location.search).get('edge'), innerWidth, innerHeight);
   return floating ? { ...base, edge: null, area: null } : base;
 }
-function setMode(mode, { bounce = false } = {}) {
+function setMode(mode, { spec } = {}) {
   const current = view(), orientation = orientationOf(current.edge), height = current.area ? current.area.bottom - current.area.top : innerHeight;
   const opening = island.dataset.mode !== mode;
   island.dataset.mode = mode; island.dataset.orientation = orientation; island.dataset.grow = growthOf(current.edge, current.anchor, current.area);
-  island.style.setProperty('--curve', bounce ? 'var(--spring-bounce)' : 'var(--spring)');
   island.style.setProperty('--list-max', Math.max(150, Math.min(372, height - 170)) + 'px');
   const layer = $('layer-' + mode);
   const size = mode !== 'compact' ? { w: Math.ceil(layer.offsetWidth), h: Math.ceil(layer.offsetHeight) }
     : orientation === 'vertical' ? { w: PILL, h: Math.max(64, Math.ceil(layer.offsetHeight)) } : { w: Math.max(112, Math.ceil(layer.offsetWidth)), h: PILL };
   const rect = lastRect = islandRect({ mode, edge: current.edge, anchor: current.anchor, area: current.area, size });
-  for (const [name, value] of [['--x', rect.x], ['--y', rect.y], ['--w', rect.w], ['--h', rect.h]]) island.style.setProperty(name, value + 'px');
-  island.style.setProperty('--r', (mode === 'compact' ? PILL / 2 : mode === 'alert' ? 30 : 28) + 'px');
+  const radius = mode === 'compact' ? PILL / 2 : mode === 'alert' ? 30 : 28, target = { x: rect.x, y: rect.y, w: rect.w, h: rect.h, r: radius };
+  const curve = spec || (mode === 'alert' ? springs().alert : springs().morph);
+  for (const [key, value] of Object.entries(target)) {
+    if (!placed || reducedMotion.matches) motion[key].jump(value); else motion[key].to(value, curve);
+  }
+  wake();
   // The fill starts as the content fades in, while the shape is still growing.
   if (opening && mode === 'expanded') playFill([...$('session-list').querySelectorAll('.ring-wrap')], 110);
   else if (opening && mode === 'alert' && alertRing) playFill([alertRing], 150);
 }
-function settle({ bounce = false } = {}) {
-  if (drag?.moved) setMode('compact', { bounce });
-  else if (hover) setMode('expanded');
-  else if (alert) setMode('alert', { bounce: true });
-  else setMode('compact', { bounce });
+function settle() {
+  if (drag?.moved) setMode('compact');
+  else if (hover || previewing) setMode('expanded');
+  else if (alert) setMode('alert');
+  else setMode('compact');
 }
 function render() { renderCompact(); renderExpanded(); renderAlert(); settle(); }
 function applyLayout(next) {
-  const first = !layout; layout = next; floating = false;
+  const first = !layout, display = layout?.display?.id;
+  layout = next; floating = false;
   island.classList.remove('waiting');
-  settle({ bounce: !first });
-  // Transitions start after the first placement, so the island never slides
-  // in from where it was guessed to be.
-  if (first) requestAnimationFrame(() => requestAnimationFrame(() => island.classList.add('ready')));
+  settle(); placed = true;
+  if (first) island.classList.add('ready');
+  // Docked on another display: the glass reads that display instead.
+  if (glass && next.display?.id !== display) void startCapture();
+}
+
+// ——— The frame loop: springs, the window's own motion, the glass ———
+// Runs only while something moves or the glass has a new backdrop frame.
+let frame = 0, lastTime = 0, motionUntil = 0, lastScreen = null, velocity = { x: 0, y: 0 }, written = '';
+function wake() { if (!frame) { lastTime = performance.now(); frame = requestAnimationFrame(tick); } }
+function tick(now) {
+  frame = 0;
+  const dt = Math.max(0.001, Math.min(0.064, (now - lastTime) / 1000)); lastTime = now;
+  // Jelly: while the window travels (dragged, flung, gliding to an edge) the
+  // shape stretches along its motion; when it stops, it wobbles back.
+  const screen = [screenX, screenY], tracking = drag?.moved || now < motionUntil;
+  if (tracking && lastScreen && !reducedMotion.matches) {
+    const vx = (screen[0] - lastScreen[0]) / dt, vy = (screen[1] - lastScreen[1]) / dt;
+    velocity = { x: velocity.x * 0.55 + vx * 0.45, y: velocity.y * 0.55 + vy * 0.45 };
+    const ax = Math.min(0.13, Math.abs(velocity.x) / 9000), ay = Math.min(0.13, Math.abs(velocity.y) / 9000);
+    motion.sx.to(1 + ax - ay * 0.5); motion.sy.to(1 + ay - ax * 0.5);
+  } else { velocity = { x: 0, y: 0 }; motion.sx.to(1); motion.sy.to(1); }
+  lastScreen = screen;
+  let active = false;
+  for (const spring of Object.values(motion)) active = spring.step(dt) || active;
+  const sx = motion.lift.value * motion.press.value * motion.sx.value, sy = motion.lift.value * motion.press.value * motion.sy.value;
+  const state = `${motion.x.value.toFixed(2)} ${motion.y.value.toFixed(2)} ${motion.w.value.toFixed(2)} ${motion.h.value.toFixed(2)} ${motion.r.value.toFixed(2)} ${sx.toFixed(4)} ${sy.toFixed(4)}`;
+  if (state !== written) {
+    written = state; const style = island.style;
+    style.setProperty('--x', motion.x.value + 'px'); style.setProperty('--y', motion.y.value + 'px');
+    style.setProperty('--w', Math.max(1, motion.w.value) + 'px'); style.setProperty('--h', Math.max(1, motion.h.value) + 'px');
+    style.setProperty('--r', Math.max(0, motion.r.value) + 'px'); style.setProperty('--sx', sx); style.setProperty('--sy', sy);
+  }
+  tuneCapture();
+  const drew = drawGlass(now, active || tracking);
+  if (active || tracking || drew) wake();
+}
+
+// ——— Liquid Glass ———
+// The desktop app names the display under the island and excludes the island
+// from capture; the page reads that display as a video and draws the glass
+// from it. If reading fails, a smoky glass without a backdrop stands in.
+let glass = null, capture = null, glassFrame = false, lastUpload = 0, lastProbe = 0, adaptiveDim = 0, pointer = null;
+const canvas = $('glass');
+// Frames per second read from the screen: smooth while the island is open or
+// moving, a slow refresh while it rests as a pill.
+const CAPTURE_RATE = { busy: 10, rest: 4 };
+const captureBusy = () => island.dataset.mode !== 'compact' || drag?.moved === true || performance.now() < motionUntil;
+function tuneCapture() {
+  if (!capture || capture.fixed) return;
+  const rate = captureBusy() ? CAPTURE_RATE.busy : CAPTURE_RATE.rest;
+  if (rate === capture.rate) return;
+  capture.rate = rate;
+  const track = capture.stream.getVideoTracks()[0], current = capture;
+  track?.applyConstraints({ frameRate: { max: rate } }).catch(() => { current.fixed = true; });
+}
+function ensureGlass() {
+  if (glass && !glass.lost) return true;
+  try { glass = createLiquidGlass(canvas); glass.resize(440, 560, devicePixelRatio); return true; }
+  catch (error) { glass = null; desktop?.reportGlass?.({ ok: false, reason: 'webgl', detail: String(error.message || error) }); return false; }
+}
+function stopCapture() {
+  if (!capture) return;
+  capture.stream.getTracks().forEach(track => track.stop()); capture.video.srcObject = null; capture = null; glass?.clearSource();
+}
+async function startCapture() {
+  stopCapture();
+  if (!desktop?.captureSource) return;
+  const token = Symbol('capture'); startCapture.token = token;
+  try {
+    const source = await desktop.captureSource();
+    if (!source?.id) throw new Error('no screen source');
+    // One texel per DIP: a quarter of the pixels of a 2× display, which the
+    // frost and the lensing hide, at a fraction of the copying cost.
+    const size = { width: Math.round(source.display.bounds.width), height: Math.round(source.display.bounds.height) };
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: {
+      chromeMediaSource: 'desktop', chromeMediaSourceId: source.id, maxWidth: size.width, maxHeight: size.height, maxFrameRate: CAPTURE_RATE.busy } } });
+    if (startCapture.token !== token || !glass) { stream.getTracks().forEach(track => track.stop()); return; }
+    const video = document.createElement('video'); video.muted = true; video.playsInline = true; video.srcObject = stream; await video.play();
+    capture = { stream, video, display: source.display, rate: CAPTURE_RATE.busy };
+    tuneCapture();
+    const onFrame = () => {
+      if (capture?.video !== video) return;
+      // If the capture rate cannot be lowered, resting frames are skipped here.
+      const now = performance.now();
+      if (captureBusy() || now - lastUpload > 1000 / CAPTURE_RATE.rest) { glass?.upload(video, video.videoWidth, video.videoHeight, video.videoWidth / source.display.bounds.width); lastUpload = now; glassFrame = true; wake(); }
+      video.requestVideoFrameCallback(onFrame);
+    };
+    video.requestVideoFrameCallback(onFrame);
+    desktop.reportGlass?.({ ok: true });
+  } catch (error) {
+    if (startCapture.token === token) { capture = null; desktop.reportGlass?.({ ok: false, reason: 'capture', detail: String(error.message || error) }); wake(); }
+  }
+}
+function setMaterial() {
+  const want = appearance.material === 'glass';
+  island.classList.toggle('glass', want);
+  if (want && ensureGlass()) { if (!capture) void startCapture(); wake(); }
+  else if (!want) { stopCapture(); glass?.destroy(); glass = null; }
+}
+// Draws one glass frame when something changed; returns whether it drew.
+function drawGlass(now, moving) {
+  if (!glass || appearance.material !== 'glass') return false;
+  if (!moving && !glassFrame && !pointer?.fresh) return false;
+  glassFrame = false; if (pointer) pointer.fresh = false;
+  const display = capture?.display || layout?.display, width = motion.w.value, height = motion.h.value;
+  const origin = display ? [screenX + motion.x.value - display.bounds.x, screenY + motion.y.value - display.bounds.y] : [0, 0];
+  let u = uniforms;
+  if (reducedTransparency.matches) u = { ...u, blur: Math.max(u.blur, 18), dim: Math.max(u.dim, 0.75) };
+  // Light from the top left; with interaction on it leans towards the pointer.
+  let light = [-0.55, -0.83];
+  if (u.interactive && pointer?.inside) {
+    const dx = pointer.x - (motion.x.value + width / 2), dy = pointer.y - (motion.y.value + height / 2), length = Math.hypot(dx, dy);
+    if (length > 1) light = [dx / length, dy / length];
+  }
+  // Keep white content legible: darken more over bright backdrops.
+  if (now - lastProbe > 400) {
+    lastProbe = now; const lum = glass.luminance({ origin, width, height });
+    if (lum !== null) adaptiveDim = Math.max(0, Math.min(0.5, (lum - 0.32) * 0.85));
+  }
+  const dim = Math.min(0.94, u.dim + adaptiveDim * (1 - u.dim));
+  glass.render({ width, height, radius: motion.r.value, origin, dpr: devicePixelRatio, light, press: motion.bulge.value, uniforms: u, dim });
+  return true;
+}
+function applyAppearance(next) {
+  appearance = sanitizeAppearance(next); uniforms = glassUniforms(appearance);
+  applyMotion(); setMaterial(); wake();
 }
 
 // ——— Alerts: a finished turn, a session that needs you, a maintenance start ———
@@ -220,6 +390,7 @@ function openSession(address) {
 $('layer-alert').addEventListener('click', () => { if (alert) openSession(alert.address); });
 $('layer-compact').addEventListener('click', () => { hover = true; settle(); });
 $('open-app').addEventListener('click', () => desktop?.openMain ? desktop.openMain() : window.open('/', 'plexus-main'));
+if (desktop?.openSettings) { $('open-settings').hidden = false; $('open-settings').addEventListener('click', () => desktop.openSettings()); }
 
 // ——— Pointer: hover expands, everything outside the shape stays click-through ———
 // Hover follows mouse movement rather than enter/leave events: the window
@@ -232,23 +403,36 @@ function pointerAt(inside) {
   pointerIn = inside; clearTimeout(hoverTimer);
   hoverTimer = setTimeout(() => { if (!drag?.moved && hover !== pointerIn) { hover = pointerIn; settle(); } }, inside ? 110 : 260);
 }
-window.addEventListener('mousemove', event => pointerAt(island.contains(event.target) || drag?.moved === true));
-document.documentElement.addEventListener('mouseleave', () => { if (!drag?.moved) pointerAt(false); });
+window.addEventListener('mousemove', event => {
+  const inside = island.contains(event.target) || drag?.moved === true, was = pointer?.inside;
+  pointerAt(inside);
+  // The highlight only follows a pointer over the island.
+  const follow = appearance.material === 'glass' && uniforms.interactive && (inside || was);
+  pointer = { x: event.clientX, y: event.clientY, inside, fresh: follow };
+  if (follow) wake();
+});
+document.documentElement.addEventListener('mouseleave', () => { if (!drag?.moved) pointerAt(false); if (pointer) { pointer.inside = false; pointer.fresh = true; wake(); } });
 
-// ——— Dragging ———
-// Picked up, the island lifts and floats as a horizontal pill under the
-// pointer. Let go, it snaps to the edge the flick points at; held still for a
-// moment first, it sets down and stays exactly there.
+// ——— Pressing and dragging ———
+// Pressed, the black island squeezes like a button and the glass bulges.
+// Picked up, it lifts and floats as a horizontal pill under the pointer, and
+// stretches with its speed. Let go, it snaps to the edge the flick points at
+// (unless automatic snapping is off); held still for the hold time first, it
+// sets down and stays exactly there.
 let drag = null, swallowClick = false;
-// The "set down" cue appears once the pointer has been still for HOLD_MS;
-// the decision itself is the tracker's, from timestamps.
+function pressed(down) {
+  const glassy = appearance.material === 'glass';
+  motion.press.to(down ? (glassy ? 1.035 : 0.97) : 1); motion.bulge.to(down && glassy ? 1 : 0); wake();
+}
 function armHold() {
-  clearTimeout(drag.timer); island.classList.remove('parked');
-  drag.timer = setTimeout(() => { if (drag?.moved) island.classList.add('parked'); }, HOLD_MS);
+  clearTimeout(drag.timer); island.classList.remove('parked'); motion.lift.to(1.06); wake();
+  if (!appearance.autoSnap) return;
+  drag.timer = setTimeout(() => { if (drag?.moved) { island.classList.add('parked'); motion.lift.to(1); wake(); } }, appearance.holdMs);
 }
 island.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || !desktop?.moveBy) return;
-  drag = { x: event.screenX, y: event.screenY, id: event.pointerId, moved: false, timer: null, pull: { x: 0, y: 0 } };
+  if (event.button !== 0) return;
+  pressed(true);
+  if (desktop?.moveBy) drag = { x: event.screenX, y: event.screenY, id: event.pointerId, moved: false, timer: null, pull: { x: 0, y: 0 } };
 });
 // Moves and the release are heard on the window, so a drag that outruns the
 // shape is never lost.
@@ -259,10 +443,10 @@ window.addEventListener('pointermove', event => {
   const dx = event.screenX - drag.x, dy = event.screenY - drag.y;
   if (!drag.moved) {
     if (Math.hypot(dx, dy) < 5) return;
-    drag.moved = true; island.classList.add('dragging');
+    drag.moved = true; island.classList.add('dragging'); pressed(false);
     try { island.setPointerCapture(event.pointerId); } catch { /* the window listeners still follow it */ }
     hover = false; floating = true; settle();
-    drag.tracker = dragTracker(event.screenX, event.screenY, performance.now()); armHold();
+    drag.tracker = dragTracker(event.screenX, event.screenY, performance.now(), appearance.holdMs); armHold();
     // An upright pill turning horizontal can leave the pointer off its ends;
     // the next few moves draw the pill back under it.
     const offset = { x: event.clientX - view().anchor.x, y: event.clientY - view().anchor.y };
@@ -274,14 +458,19 @@ window.addEventListener('pointermove', event => {
   const stillSince = drag.tracker.stillSince();
   drag.tracker.move(event.screenX, event.screenY, performance.now());
   if (drag.tracker.stillSince() !== stillSince) armHold();
+  wake();
 });
 function endDrag() {
+  pressed(false);
   if (!drag) return;
   clearTimeout(drag.timer);
   if (drag.moved) {
     swallowClick = true;
-    desktop?.moveEnd?.(drag.tracker.release(performance.now()));
-    island.classList.remove('dragging', 'parked');
+    const release = drag.tracker.release(performance.now());
+    desktop?.moveEnd?.({ ...release, hold: release.hold || !appearance.autoSnap, bounce: appearance.bounce });
+    island.classList.remove('dragging', 'parked'); motion.lift.to(1);
+    // Watch the window glide to its dock, so the shape can stretch and wobble.
+    motionUntil = performance.now() + 1600;
     // The window is about to glide away: stop catching clicks until the
     // pointer moves again, and let hover be decided afresh.
     hover = false; pointerIn = null; interactive = false; desktop?.setInteractive?.(false);
@@ -289,12 +478,17 @@ function endDrag() {
     // back to its old orientation first.
   }
   drag = null;
-  settle();
+  settle(); wake();
 }
-window.addEventListener('pointerup', event => { if (drag && event.pointerId === drag.id) endDrag(); });
-window.addEventListener('pointercancel', event => { if (drag && event.pointerId === drag.id) endDrag(); });
+window.addEventListener('pointerup', event => { if (!drag) pressed(false); else if (event.pointerId === drag.id) endDrag(); });
+window.addEventListener('pointercancel', event => { if (!drag) pressed(false); else if (event.pointerId === drag.id) endDrag(); });
 island.addEventListener('click', event => { if (swallowClick) { swallowClick = false; event.stopPropagation(); event.preventDefault(); } }, true);
 
+// ——— Start ———
+applyMotion();
+if (desktop?.onAppearance) desktop.onAppearance(applyAppearance);
+if (desktop?.onPreview) desktop.onPreview(value => { previewing = value === true; settle(); });
 if (desktop?.onLayout) { island.classList.add('waiting'); desktop.onLayout(applyLayout); }
 else { island.classList.add('ready'); addEventListener('resize', () => settle()); }
-render(); void load(); connectEvents(); setInterval(() => { if (Date.now() - lastLoad > 9000) void load(); }, 10000);
+render(); if (!desktop?.onLayout) placed = true;
+void load(); connectEvents(); setInterval(() => { if (Date.now() - lastLoad > 9000) void load(); }, 10000);

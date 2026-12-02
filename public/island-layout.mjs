@@ -47,7 +47,7 @@ export function islandRect({ mode, edge, anchor, area, size }) {
 // HOLD_MS means "leave it here"; otherwise the release velocity over the last
 // 100 ms is passed on, and is zero if the pointer had already stopped.
 export const HOLD_MS = 550, STILL_PX = 4;
-export function dragTracker(x, y, t) {
+export function dragTracker(x, y, t, holdMs = HOLD_MS) {
   const samples = [{ x, y, t }];
   let still = { x, y, t };
   return {
@@ -58,7 +58,7 @@ export function dragTracker(x, y, t) {
     },
     stillSince: () => still.t,
     release(t) {
-      if (t - still.t >= HOLD_MS) return { vx: 0, vy: 0, hold: true };
+      if (t - still.t >= holdMs) return { vx: 0, vy: 0, hold: true };
       const recent = samples.filter(s => t - s.t <= 100), first = recent[0], last = recent[recent.length - 1];
       if (recent.length < 2 || t - last.t > 50 || last.t === first.t) return { vx: 0, vy: 0, hold: false };
       const seconds = (last.t - first.t) / 1000;
