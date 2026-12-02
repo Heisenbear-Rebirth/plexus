@@ -92,5 +92,7 @@ test('the glide spring starts at the release velocity and settles on the target'
   const end = springAt({ from: 0, to: 100, velocity: 800 }, 1.2);
   assert.ok(Math.abs(end.value - 100) < 0.5 && end.done);
   let peak = 0; for (let t = 0; t < 1.2; t += 0.004) peak = Math.max(peak, springAt({ from: 0, to: 100 }, t).value);
-  assert.ok(peak > 100 && peak < 103, 'a slight overshoot, no wobble');
+  assert.ok(peak > 104 && peak < 105.5, 'bounce 0.3 by default: about 4.6 % overshoot');
+  let smooth = 0; for (let t = 0; t < 1.2; t += 0.004) smooth = Math.max(smooth, springAt({ from: 0, to: 100, bounce: 0 }, t).value);
+  assert.ok(smooth <= 100.0001, 'bounce 0 never overshoots');
 });

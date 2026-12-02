@@ -39,29 +39,38 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ——— The shape ———
-   The page sets the rectangle (--x, --y, --w, --h) for each layer and dock. */
+   The page moves the rectangle (--x, --y, --w, --h), corner radius and scale
+   (--sx, --sy) with Apple-style springs every frame, so every motion can be
+   interrupted and carries its velocity. */
 .island {
   position: absolute; left: var(--x, 0px); top: var(--y, 8px); width: var(--w, 128px); height: var(--h, 36px);
   background: var(--island); border-radius: var(--r, 18px); overflow: hidden; box-shadow: var(--shadow);
+  scale: var(--sx, 1) var(--sy, 1);
 }
-/* Until the desktop app says where the island is docked, it stays out of sight
-   and does not animate in from a guessed place. */
+/* Until the desktop app says where the island is docked, it stays out of sight. */
 .island.waiting { visibility: hidden; }
-.island.ready {
-  transition: left var(--morph) var(--curve, var(--spring)), top var(--morph) var(--curve, var(--spring)),
-    width var(--morph) var(--curve, var(--spring)), height var(--morph) var(--curve, var(--spring)),
-    border-radius var(--morph) var(--curve, var(--spring)), scale 280ms var(--spring-bounce), box-shadow 280ms ease;
-}
-/* Pressing squeezes it slightly, like a physical button. Picked up, it lifts;
-   held still long enough to stay where it is, it sets down again. */
-.island:active:not(.dragging) { scale: .985; }
-.island.dragging { scale: 1.04; cursor: grabbing; box-shadow: var(--shadow-lifted); }
-.island.dragging.parked { scale: 1; box-shadow: var(--shadow); }
+.island.ready { transition: box-shadow 280ms ease, background-color 300ms ease; }
+/* Picked up, it lifts and its shadow deepens; held still long enough to stay
+   put, it sets down again. */
+.island.dragging { cursor: grabbing; box-shadow: var(--shadow-lifted); }
+.island.dragging.parked { box-shadow: var(--shadow); }
 
 .layer {
-  position: absolute; left: 50%; top: 50%; translate: -50% -50%; opacity: 0; filter: blur(6px); scale: .94; pointer-events: none;
-  transition: opacity 220ms ease, filter 260ms ease, scale var(--morph) var(--spring);
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%; opacity: 0; filter: blur(6px); scale: .9; pointer-events: none; z-index: 1;
+  transition: opacity 220ms ease, filter 260ms ease, scale var(--content-duration, 520ms) var(--content-spring, var(--spring));
 }
+
+/* ——— Liquid Glass ———
+   The canvas draws the glass from the screen behind the island; the content
+   keeps white type with a soft shadow so it reads on any backdrop. */
+.glass-canvas { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; display: none; }
+.island.glass { background: transparent; box-shadow: 0 10px 30px rgba(0, 0, 0, .22), 0 2px 6px rgba(0, 0, 0, .14); }
+.island.glass .glass-canvas { display: block; }
+.island.glass.dragging { box-shadow: 0 22px 50px rgba(0, 0, 0, .3), 0 6px 14px rgba(0, 0, 0, .18); }
+.island.glass.dragging.parked { box-shadow: 0 10px 30px rgba(0, 0, 0, .22), 0 2px 6px rgba(0, 0, 0, .14); }
+.island.glass .layer { text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
+.island.glass .ring-track { stroke: rgba(255, 255, 255, .24); }
+.island.glass .session-row:hover { background: rgba(255, 255, 255, .12); }
 /* The alert and the list keep to the pill's docked side while the shape grows. */
 .island[data-grow=down] :is(.alert, .expanded) { top: 0; translate: -50% 0; }
 .island[data-grow=up] :is(.alert, .expanded) { top: auto; bottom: 0; translate: -50% 0; }
@@ -95,7 +104,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .context-ring circle { fill: none; }
 .ring-track { stroke: rgba(255, 255, 255, .16); stroke-width: 6; }
 .ring-value { stroke: var(--arc); stroke-width: 6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 22px 22px; transition: stroke-dasharray 600ms var(--spring), stroke 240ms ease; }
-.ring-value.filling { transition: stroke-dasharray 1000ms var(--spring-fill) var(--fill-delay, 0ms), stroke 240ms ease; }
+.ring-value.filling { transition: stroke-dasharray var(--fill-duration, 1000ms) var(--spring-fill) var(--fill-delay, 0ms), stroke 240ms ease; }
+/* As a ring fills it also pops from small, on the same spring. */
+.ring-wrap.popping { animation: ring-pop var(--fill-duration, 1000ms) var(--spring-fill) var(--fill-delay, 0ms) both; }
+@keyframes ring-pop { from { scale: .5; } to { scale: 1; } }
 .context-ring[data-level=warm] .ring-value { stroke: var(--arc-warm); }
 .context-ring[data-level=high] .ring-value { stroke: var(--arc-high); }
 .context-ring[data-level=unknown] .ring-value { stroke: transparent; }
@@ -108,8 +120,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .ring-wrap[data-state=quota] .ring-core { fill: var(--quota); }
 .ring-wrap[data-state=idle] .ring-core { fill: var(--idle); }
 /* A change of state pops the dot once; a steady state stays still. */
-.ring-core.pop { animation: core-pop 460ms var(--spring); }
-@keyframes core-pop { 0% { scale: .3; } 55% { scale: 1.18; } 100% { scale: 1; } }
+.ring-core.pop { animation: core-pop var(--pop-duration, 460ms) var(--spring-pop, var(--spring-bounce)); }
+@keyframes core-pop { from { scale: .25; } to { scale: 1; } }
 .ring-percent { position: absolute; font-size: 9px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--label-2); }
 
 /* ——— Alert ——— */
@@ -148,15 +160,18 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .row-state.idle { color: var(--idle); background: rgba(48, 209, 88, .14); }
 .row-state.paused { color: var(--label-2); background: rgba(255, 255, 255, .08); }
 .session-empty { margin: 8px 8px 12px; color: var(--label-3); font-size: 12px; }
-.expanded-foot { display: flex; justify-content: center; padding-top: 8px; }
+.expanded-foot { position: relative; display: flex; justify-content: center; padding-top: 8px; }
+.foot-icon { position: absolute; right: 4px; bottom: 0; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--label-2); transition: background-color 140ms ease, color 140ms ease; }
+.foot-icon svg { width: 16px; height: 16px; fill: currentColor; }
+.foot-icon:hover { background: var(--row-hover); color: var(--label); }
+.foot-icon:active { background: var(--row-active); }
 .open-app { font-size: 12px; font-weight: 600; color: var(--label-2); padding: 6px 14px; border-radius: 99px; transition: background-color 140ms ease, color 140ms ease; }
 .open-app:hover { background: var(--row-hover); color: var(--label); }
 .open-app:active { background: var(--row-active); }
 
 @media (prefers-reduced-motion: reduce) {
   .island.ready { transition: none; }
-  .island.dragging { scale: 1; }
   .layer { transition: opacity 160ms ease; filter: none; scale: 1; }
-  .ring-core.pop { animation: none; }
-  .ring-value { transition: none; }
+  .ring-core.pop, .ring-wrap.popping { animation: none; }
+  .ring-value, .ring-value.filling { transition: none; }
 }

@@ -2,12 +2,12 @@
 // icon, and the Dynamic Island. Both windows load pages from the local Plexus
 // service; the app starts that service when it is not running and leaves it
 // running on exit, because the MCP tools of every session depend on it.
-import { app, BrowserWindow, Tray, Menu, nativeTheme, screen, ipcMain, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeTheme, screen, ipcMain, shell, systemPreferences, desktopCapturer } from 'electron';
 import { spawn } from 'node:child_process';
 import { cp, mkdir, open, readFile, writeFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defaultDock, dockTarget, normalizeDock, springAt } from './island-dock.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -108,7 +108,7 @@ async function stopService(root) {
 // ——— Windows ———
 let root, base, mainWindow, islandWindow, tray, quitting = false;
 const icon = join(here, 'build', 'icon.ico');
-const overlay = () => ({ color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#f5f5f7' : '#1d1d1f', height: 52 });
+const overlay = (height = 52) => ({ color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#f5f5f7' : '#1d1d1f', height });
 function sameOrigin(url) { try { return new URL(url).origin === new URL(base).origin; } catch { return false; } }
 function guard(contents) {
   contents.on('will-navigate', (event, url) => { if (!sameOrigin(url)) { event.preventDefault(); if (/^https:/.test(url)) void shell.openExternal(url); } });
@@ -160,13 +160,14 @@ function savedDock() {
 // the work area, given here in window coordinates.
 function sendLayout() {
   if (!islandWindow || islandWindow.isDestroyed() || !dock) return;
-  const rect = windowRect(dock), area = areaAt({ x: dock.cx, y: dock.cy });
+  const rect = windowRect(dock), display = screen.getDisplayNearestPoint({ x: Math.round(dock.cx), y: Math.round(dock.cy) }), area = display.workArea;
   islandWindow.webContents.send('island:layout', { edge: dock.edge, anchor: { x: ISLAND.width / 2, y: ISLAND.height / 2 },
-    area: { left: area.x - rect.x, top: area.y - rect.y, right: area.x + area.width - rect.x, bottom: area.y + area.height - rect.y } });
+    area: { left: area.x - rect.x, top: area.y - rect.y, right: area.x + area.width - rect.x, bottom: area.y + area.height - rect.y },
+    display: { id: display.id, bounds: display.bounds, scaleFactor: display.scaleFactor } });
 }
 function stopSnap() { clearTimeout(snapTimer); snapTimer = null; }
 // Moves the window along a spring that starts at the release velocity.
-function glideIsland(target, velocity = { x: 0, y: 0 }) {
+function glideIsland(target, velocity = { x: 0, y: 0 }, bounce = 0.3) {
   stopSnap();
   const to = windowRect(target), [x0, y0] = islandWindow.getPosition();
   if (systemPreferences.getAnimationSettings?.().prefersReducedMotion) { islandWindow.setBounds(to); return; }
@@ -176,7 +177,7 @@ function glideIsland(target, velocity = { x: 0, y: 0 }) {
   const step = () => {
     if (!islandWindow || islandWindow.isDestroyed()) return;
     const t = (performance.now() - started) / 1000;
-    const x = springAt({ from: x0, to: to.x, velocity: velocity.x }, t), y = springAt({ from: y0, to: to.y, velocity: velocity.y }, t);
+    const x = springAt({ from: x0, to: to.x, velocity: velocity.x, bounce }, t), y = springAt({ from: y0, to: to.y, velocity: velocity.y, bounce }, t);
     if ((x.done && y.done) || t > 1.5) { islandWindow.setBounds(to); snapTimer = null; return; }
     islandWindow.setBounds({ x: Math.round(x.value), y: Math.round(y.value), ...ISLAND });
     snapTimer = setTimeout(step, 8);
@@ -199,7 +200,8 @@ function createIsland() {
   islandWindow.setIgnoreMouseEvents(true, { forward: true });
   guard(islandWindow.webContents);
   placeIsland();
-  islandWindow.webContents.on('did-finish-load', sendLayout);
+  islandWindow.webContents.on('did-finish-load', () => { sendLayout(); applyAppearance(); sendPreview(); });
+  islandWindow.setContentProtection(appearance().material === 'glass');
   islandWindow.once('ready-to-show', () => { if (settings.island) islandWindow.showInactive(); });
   void islandWindow.loadURL(new URL('/island.html', base).href);
 }
@@ -213,6 +215,7 @@ function buildTray() {
   const menu = Menu.buildFromTemplate([
     { label: '打开 Plexus', click: () => showMain() },
     { label: '显示灵动岛', type: 'checkbox', checked: settings.island, click: item => setIsland(item.checked) },
+    { label: '灵动岛设置…', click: () => showSettings() },
     { label: '灵动岛回到顶部中央', enabled: Boolean(settings.islandDock), click: () => { settings.islandDock = null; void saveSettings(); placeIsland({ glide: true }); buildTray(); } },
     { type: 'separator' },
     { label: '开机时启动', type: 'checkbox', enabled: app.isPackaged, checked: app.isPackaged && app.getLoginItemSettings(LOGIN).openAtLogin,
@@ -247,7 +250,76 @@ ipcMain.on('island:move-end', (event, release) => {
   const velocity = { x: Number.isFinite(release?.vx) ? release.vx : 0, y: Number.isFinite(release?.vy) ? release.vy : 0 };
   dock = dockTarget({ cx: point.x, cy: point.y, vx: velocity.x, vy: velocity.y, hold: release?.hold === true }, areaAt(point));
   settings.islandDock = dock; void saveSettings(); buildTray();
-  sendLayout(); glideIsland(dock, velocity);
+  const bounce = Number.isFinite(release?.bounce) ? Math.max(0, Math.min(0.6, release.bounce)) : 0.3;
+  sendLayout(); glideIsland(dock, velocity, bounce);
+});
+
+// ——— Island settings ———
+// Snapping, springiness and the Liquid Glass material, edited in their own
+// window and applied to the island live. The rules come from the Plexus
+// copy in use (public/island-appearance.mjs); an older copy without them gets
+// the values stored as plain primitives.
+let sanitize = value => Object.fromEntries(Object.entries(value && typeof value === 'object' ? value : {})
+  .filter(([key, item]) => /^[A-Za-z]{1,32}$/.test(key) && ['string', 'number', 'boolean'].includes(typeof item)));
+async function loadAppearanceRules() {
+  try { ({ sanitizeAppearance: sanitize } = await import(pathToFileURL(join(root, 'public', 'island-appearance.mjs')).href)); }
+  catch { /* keep the plain filter */ }
+}
+const appearance = () => sanitize(settings.islandAppearance || {});
+let settingsWindow = null, glassStatus = null;
+// Liquid Glass reads the screen behind the island, so the island itself is
+// left out of every capture while it is on (screenshots included).
+function applyAppearance() {
+  const value = appearance();
+  if (islandWindow && !islandWindow.isDestroyed()) { islandWindow.setContentProtection(value.material === 'glass'); islandWindow.webContents.send('island:appearance', value); }
+  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('island-settings:changed', value);
+}
+// While the settings window is open the island can stay expanded as a preview.
+function sendPreview() {
+  const on = Boolean(settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible() && appearance().previewWhileEditing);
+  if (islandWindow && !islandWindow.isDestroyed()) islandWindow.webContents.send('island:preview', on);
+}
+function showSettings() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) { settingsWindow.show(); settingsWindow.focus(); return; }
+  const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  settingsWindow = new BrowserWindow({
+    width: 440, height: Math.min(720, workArea.height - 32), minWidth: 380, minHeight: 420, show: false, title: '灵动岛设置', icon, maximizable: false, fullscreenable: false,
+    titleBarStyle: 'hidden', titleBarOverlay: overlay(44), backgroundMaterial: 'mica', backgroundColor: '#00000000',
+    webPreferences: { preload: join(here, 'settings-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
+  });
+  guard(settingsWindow.webContents);
+  settingsWindow.once('ready-to-show', () => { settingsWindow.show(); sendPreview(); });
+  settingsWindow.on('closed', () => { settingsWindow = null; sendPreview(); });
+  void settingsWindow.loadURL(new URL('/island-settings.html', base).href);
+}
+const fromSettings = event => Boolean(settingsWindow && !settingsWindow.isDestroyed() && event.sender === settingsWindow.webContents);
+ipcMain.handle('island-settings:get', event => fromSettings(event) ? { settings: appearance(), glass: glassStatus } : null);
+ipcMain.handle('island-settings:set', (event, changes) => {
+  if (!fromSettings(event)) return null;
+  if (changes && typeof changes === 'object' && JSON.stringify(changes).length <= 4096) {
+    settings.islandAppearance = sanitize({ ...appearance(), ...changes }); void saveSettings(); applyAppearance(); sendPreview();
+  }
+  return appearance();
+});
+ipcMain.handle('island-settings:reset', event => {
+  if (!fromSettings(event)) return null;
+  settings.islandAppearance = sanitize({}); void saveSettings(); applyAppearance(); sendPreview();
+  return appearance();
+});
+ipcMain.on('island:open-settings', event => { if (event.sender === islandWindow?.webContents) showSettings(); });
+// The screen under the island, for the glass to read. Only the island asks,
+// and only while the glass is on.
+ipcMain.handle('island:capture-source', async event => {
+  if (event.sender !== islandWindow?.webContents || appearance().material !== 'glass' || !dock) return null;
+  const display = screen.getDisplayNearestPoint({ x: Math.round(dock.cx), y: Math.round(dock.cy) });
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+  const source = sources.find(item => item.display_id === String(display.id)) || (sources.length === 1 ? sources[0] : null);
+  return source ? { id: source.id, display: { id: display.id, bounds: display.bounds, scaleFactor: display.scaleFactor } } : null;
+});
+ipcMain.on('island:glass-status', (event, status) => {
+  if (event.sender !== islandWindow?.webContents) return;
+  glassStatus = status;
+  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('island-settings:glass-status', status);
 });
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -259,13 +331,17 @@ else {
     app.setAppUserModelId('dev.plexus.desktop');
     await loadSettings();
     root = await pickRoot();
+    await loadAppearanceRules();
     try { base = await ensureService(root); }
     catch (error) { const { dialog } = await import('electron'); dialog.showErrorBox('Plexus', error.message); app.exit(1); return; }
     tray = new Tray(join(here, 'build', 'tray.png')); tray.setToolTip('Plexus'); tray.on('click', () => showMain());
     buildTray();
     createMain();
     if (settings.island) createIsland();
-    nativeTheme.on('updated', () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitleBarOverlay(overlay()); });
+    nativeTheme.on('updated', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitleBarOverlay(overlay());
+      if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.setTitleBarOverlay(overlay(44));
+    });
     screen.on('display-metrics-changed', placeIsland); screen.on('display-added', placeIsland); screen.on('display-removed', placeIsland);
   });
 }

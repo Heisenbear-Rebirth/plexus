@@ -4,6 +4,7 @@ import { setupPeerSettings } from './peer-settings.mjs';
 import { setupSessionHook } from './session-hook.mjs';
 import { setupMotion, revealPanel, syncTabIndicator } from './ui-state.mjs';
 import { createContextRing, updateContextRing, fillContextRing, countTo, retarget } from './context-ring.mjs';
+import { attachSliderMotion } from './slider-motion.mjs';
 let { maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = await import('./maintenance-view.mjs');
 import { addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking, claudeAttachHint } from './ui-state.mjs';
 const $ = id => document.getElementById(id);
@@ -242,7 +243,7 @@ function buildCard(session){
   for(const[field,caption,description]of[['softPercent','空闲时整理','达到后，等当前工作结束再整理'],['hardPercent','优先整理','达到后，暂停工作并先保存进度']]){
     const block=el('div','threshold'),top=el('div','threshold-top'),title=el('span','',caption);title.append(el('small','',description));
     const number=el('label','threshold-value'),input=el('input');input.type='number';input.min='.01';input.max='99.99';input.step='.01';input.value=value.draft[field];input.setAttribute('aria-label',caption+'数值');
-    const range=el('input','threshold-range');range.type='range';range.min='.01';range.max='99.99';range.step='.01';range.value=value.draft[field];paintRange(range);range.setAttribute('aria-label',caption+'滑动条');
+    const range=el('input','threshold-range');range.type='range';range.min='.01';range.max='99.99';range.step='.01';range.value=value.draft[field];paintRange(range);attachSliderMotion(range);range.setAttribute('aria-label',caption+'滑动条');
     const edit=next=>{value.draft[field]=next;value.editing=true;value.dirty=true;value.status='editing';value.error=null;};
     input.addEventListener('focus',()=>value.editing=true);input.addEventListener('input',()=>{edit(input.value===''?NaN:Number(input.value));if(Number.isFinite(value.draft[field])){range.value=value.draft[field];paintRange(range);}saveStatus.textContent='编辑中';});
     const finish=()=>{if(value.dirty)commit(session);else value.editing=false;};input.addEventListener('blur',finish);input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();finish();input.blur();}});

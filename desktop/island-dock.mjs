@@ -41,13 +41,22 @@ export function dockTarget({ cx, cy, vx = 0, vy = 0, hold = false }, area) {
 
 export const defaultDock = area => normalizeDock({ cx: area.x + area.width / 2, cy: area.y, edge: 'top' }, area);
 
-// A damped spring from `from` to `to`, starting with the release velocity
-// (px/s). Slightly underdamped, so a fast flick overshoots a hair and settles.
-export function springAt({ from, to, velocity = 0, response = 0.4, damping = 0.86 }, t) {
-  const omega = 2 * Math.PI / response, x0 = from - to;
-  const decay = Math.exp(-damping * omega * t), wd = omega * Math.sqrt(1 - damping * damping);
-  const a = x0, b = (velocity + damping * omega * x0) / wd;
-  const offset = decay * (a * Math.cos(wd * t) + b * Math.sin(wd * t));
-  const speed = decay * ((b * wd - damping * omega * a) * Math.cos(wd * t) - (a * wd + damping * omega * b) * Math.sin(wd * t));
+// The glide from `from` to `to`, an Apple spring (duration and bounce, as in
+// public/spring.mjs: damping ratio = 1 − bounce, response = duration) that
+// starts at the release velocity (px/s), so a flick carries into it.
+export function springAt({ from, to, velocity = 0, duration = 0.45, bounce = 0.3 }, t) {
+  const w0 = 2 * Math.PI / duration, zeta = 1 - Math.max(-0.9, Math.min(0.9, bounce)), x0 = from - to;
+  let offset, speed;
+  if (zeta < 0.9999) {
+    const wd = w0 * Math.sqrt(1 - zeta * zeta), decay = Math.exp(-zeta * w0 * t), a = x0, b = (velocity + zeta * w0 * x0) / wd;
+    offset = decay * (a * Math.cos(wd * t) + b * Math.sin(wd * t));
+    speed = decay * ((b * wd - zeta * w0 * a) * Math.cos(wd * t) - (a * wd + zeta * w0 * b) * Math.sin(wd * t));
+  } else if (zeta <= 1.0001) {
+    const decay = Math.exp(-w0 * t), b = velocity + w0 * x0;
+    offset = (x0 + b * t) * decay; speed = (b - w0 * (x0 + b * t)) * decay;
+  } else {
+    const root = w0 * Math.sqrt(zeta * zeta - 1), r1 = -zeta * w0 + root, r2 = -zeta * w0 - root, c2 = (velocity - r1 * x0) / (r2 - r1), c1 = x0 - c2;
+    offset = c1 * Math.exp(r1 * t) + c2 * Math.exp(r2 * t); speed = c1 * r1 * Math.exp(r1 * t) + c2 * r2 * Math.exp(r2 * t);
+  }
   return { value: to + offset, done: Math.abs(offset) < 0.5 && Math.abs(speed) < 12 };
 }
