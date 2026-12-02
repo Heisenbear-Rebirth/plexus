@@ -25,10 +25,10 @@ export function connectionGuidance({ client, directory = null, status }) {
     { title: '打开项目中的会话', text: '在 VS Code 中打开这个项目，再打开要使用的 Claude 会话。' },
     { title: '仍未连接时重新打开面板', text: '等当前任务结束后，关闭并重新打开该 Claude 面板，然后检查连接。' },
   ] };
-  if (client === 'codex') return { ...base,
-    summary: status.reason === 'codex_bridge' ? '正在等待 Codex 连接。' : 'Codex 已就绪，请打开要使用的会话。',
-    steps: [{ title: '打开 Codex 中的项目和会话', text: '保持 Codex 桌面应用打开，并进入这个项目中已有的会话。连接建立后会自动显示在这里。' },
-      ...(status.reason === 'codex_bridge' ? [{ title: '需要时重新连接', text: '如果一直未连接，在 Codex 的连接设置中重新连接 Plexus，然后回到这里检查。' }] : [])] };
+  if (client === 'codex' && status.reason === 'codex_cli') return { ...base, summary: '找不到 Codex 命令行程序，暂时无法给 Codex 发消息。',
+    steps: [{ title: '安装或指定 Codex CLI', text: '安装 Codex CLI 并确保 codex 在 PATH 中；也可以在启动 Plexus 前把环境变量 PLEXUS_CODEX_BIN 设为 codex 可执行文件的完整路径。然后回到这里检查连接。' }] };
+  if (client === 'codex') return { ...base, summary: 'Codex 已就绪，请打开要使用的会话。',
+    steps: [{ title: '打开 Codex 中的项目和会话', text: '保持 Codex 桌面应用打开，并进入这个项目中已有的会话。连接建立后会自动显示在这里。' }] };
   return { ...base, summary: '正在等待 OpenCode 中的项目会话。', steps: [
     { title: '打开对应项目', text: '在你平时使用的 OpenCode 中打开这个项目及已有会话，连接后这里会自动更新。' },
     { title: '更新后重新打开', text: '如果刚更新过 Plexus，等当前任务结束后重新打开 OpenCode，再检查连接。' },

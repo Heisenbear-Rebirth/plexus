@@ -14,8 +14,8 @@ import { quotaSettingKey } from '../src/quota-recovery.mjs';
 test('account observer shares in-flight queries, polls without model calls and replaces failed/stale results with unknown', async () => {
   let at = Date.now(), reads = 0, fail = false, used = 100, release;
   const gate = new Promise(resolve => { release = resolve; });
-  const observer = new CodexAccountQuota({ now: () => at, context: async () => ({ caller: 'fixture' }), read: async context => {
-    assert.equal(context.caller, 'fixture'); reads++; await gate;
+  const observer = new CodexAccountQuota({ now: () => at, read: async () => {
+    reads++; await gate;
     if (fail) throw Error('private connection information');
     return { accountId: 'private-account', rateLimitResetCredits: { private: true }, rateLimits: { primary: { usedPercent: used } } };
   } });
@@ -27,6 +27,14 @@ test('account observer shares in-flight queries, polls without model calls and r
   at += 60001; fail = true; assert.equal((await observer.read()).status, 'unknown'); assert.equal(reads, 3);
   assert.equal(accountQuotaBlocked({ accountQuota: { ...exhausted, queriedAt: new Date(Date.now() - 121000).toISOString() } }), false);
   await observer.close(); at += 60001; await observer.read(); assert.equal(reads, 3);
+});
+
+test('a login without account windows is read again after 30 minutes, not every minute', async () => {
+  let at = Date.now(), reads = 0;
+  const observer = new CodexAccountQuota({ now: () => at, read: async () => { reads++; throw Object.assign(Error('no account'), { code: 'CODEX_NO_ACCOUNT' }); } });
+  const value = await observer.read(); assert.equal(value.status, 'unknown'); assert.equal(value.account, 'none'); assert.equal(reads, 1);
+  at += 61000; await observer.read(); assert.equal(reads, 1);
+  at += 30 * 60000; await observer.read(); assert.equal(reads, 2);
 });
 
 test('idle Codex sessions with exhausted account quota stay observable, hold FIFO and never fabricate an interrupted task', async t => {

@@ -3,7 +3,6 @@ import { readFile, mkdir, open } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { rememberCodexEnvironment } from '../src/codex-bridge-connection.mjs';
 import { migrateLegacyData, LEGACY_DATA } from '../src/data-directory.mjs';
 
 const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
@@ -45,7 +44,6 @@ async function start() {
   if (current?.service === 'cooperation') throw new Error('The manager from before the rename is still running. Stop it with the stop launcher, then start again.');
   // Move the pre-rename data directory before anything below writes into .plexus.
   if (!current) migrateLegacyData(root);
-  await rememberCodexEnvironment(root);
   if (current) {
     if (current.closing) throw new Error('The manager is still stopping. Try again shortly.');
     console.log(`Already running: ${saved.url}`); openPage(saved.url); return;

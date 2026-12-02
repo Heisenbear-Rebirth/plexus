@@ -20,9 +20,9 @@ import { accountQuotaBlocked } from './quota-state.mjs';
 import { CodexDeliveryReceipts } from './codex-delivery-receipts.mjs';
 
 export class PlexusService {
-  constructor({ store, root, codexContext, codexBridge, onMessage = () => {}, adapters, runtimeFactory, accessPolicy } = {}) {
+  constructor({ store, root, onMessage = () => {}, adapters, runtimeFactory, accessPolicy } = {}) {
     this.accessPolicy = accessPolicy;
-    this.store = store; this.root = root; this.codexContext = codexContext; this.codexBridge = codexBridge; this.onMessage = onMessage;
+    this.store = store; this.root = root; this.onMessage = onMessage;
     this.hookCalls = new Map();
     this.adapters = adapters || {
       claude: { list: listClaudeSessions, find: findClaudeSession, send: sendVisibleClaudeMessage },
@@ -30,8 +30,7 @@ export class PlexusService {
       opencode: createOpenCodeAdapter({ root }),
       desktop: createDesktopAdapter({ root }),
     };
-    this.codexQuota = !adapters ? new CodexAccountQuota({ context: async () => this.codexBridge
-      ? this.codexBridge.getContext() : this.codexContext }) : null;
+    this.codexQuota = !adapters ? new CodexAccountQuota() : null;
     this.runtimeFactory = runtimeFactory || (session => createRuntime(session, { opencode: this.adapters.opencode, codexQuota: this.codexQuota }));
     // Injected transports may provide their own runtime. Production Codex
     // deliveries read the existing native owner for quota, then use codex queue.
@@ -56,7 +55,7 @@ export class PlexusService {
         }
         // Codex messages enter Codex's own queue, which needs no borrowed caller
         // conversation, so a closed Codex App no longer stops delivery.
-        return this.adapters[record.to.client].send({ ...await this.deliveryPayload(record), context: this.codexContext });
+        return this.adapters[record.to.client].send(await this.deliveryPayload(record));
       },
       deliverResume: async item => {
         const runtime = this.runtimeFactory(item.to);
@@ -202,7 +201,7 @@ export class PlexusService {
     await this.store.create(record);
     this.onMessage(record.id);
     try {
-      const result = await this.adapters[target.client].send({ ...await this.deliveryPayload(record), context: this.codexContext });
+      const result = await this.adapters[target.client].send(await this.deliveryPayload(record));
       await this.store.update(record.id, { ...result, status: result.status || 'unknown', completedAt: new Date().toISOString() });
     } catch (error) {
       await this.store.update(record.id, { status: error.outcome === 'unknown' ? 'unknown' : 'failed', error: error.message, completedAt: new Date().toISOString() });

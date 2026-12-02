@@ -9,10 +9,10 @@ async function harness(){
  const app=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
  const elements=new Map(),events=new Map();let failing=false,healthPending;
  const context=vm.createContext({AbortSignal,setTimeout,clearTimeout,console,
-  state:{closed:false,online:true,bridge:{connected:true},events:null},
+  state:{closed:false,online:true,codex:{connected:true},events:null},
   $:id=>{if(!elements.has(id))elements.set(id,{});return elements.get(id);},
   request:async()=>{if(healthPending)return healthPending;if(failing)throw Error('network');return{connected:true};},
-  renderBridge:value=>{context.state.bridge=value;},loadGroups(){},loadMonitoring(){},loadMessages(){},
+  renderCodex:value=>{context.state.codex=value;},loadGroups(){},loadMonitoring(){},loadMessages(){},
   EventSource:class{addEventListener(name,callback){events.set(name,callback);}},
  });
  const health=app.slice(app.indexOf('let eventStreamOnline='),app.indexOf('function openDirectory('));
@@ -23,12 +23,12 @@ async function harness(){
 }
 test('SSE failure does not disconnect both clients when HTTP still responds',async()=>{
  const h=await harness();h.events.get('error')();await h.flush();
- assert.equal(h.context.state.online,true);assert.equal(h.context.state.bridge.connected,true);
+ assert.equal(h.context.state.online,true);assert.equal(h.context.state.codex.connected,true);
  assert.match(h.elements.get('connection-label').textContent,/实时通知重连中/);
 });
 test('Actual service failure is shown and HTTP success recovers without SSE reopening',async()=>{
  const h=await harness();h.fail(true);h.events.get('error')();await h.flush();
- assert.equal(h.context.state.online,false);assert.equal(h.context.state.bridge.connected,true);
+ assert.equal(h.context.state.online,false);assert.equal(h.context.state.codex.connected,true);
  h.fail(false);await vm.runInContext('checkServiceHealth()',h.context);
  assert.equal(h.context.state.online,true);
 });
