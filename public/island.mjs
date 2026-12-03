@@ -9,7 +9,7 @@ import { createContextRing, updateContextRing, fillContextRing, countTo, retarge
 import { visibleSessions, islandAlerts } from './island-state.mjs';
 import { islandRect, growthOf, orientationOf, previewLayout, dragTracker, PILL } from './island-layout.mjs';
 import { Spring, springEasing } from './spring.mjs';
-import { DEFAULTS, sanitizeAppearance, glassUniforms } from './island-appearance.mjs';
+import { DEFAULTS, REFRESH, sanitizeAppearance, glassUniforms } from './island-appearance.mjs';
 import { createLiquidGlass } from './liquid-glass.mjs';
 
 const desktop = window.plexusDesktop || null;
@@ -212,6 +212,8 @@ function render() { renderCompact(); renderExpanded(); renderAlert(); settle(); 
 function applyLayout(next) {
   const first = !layout, display = layout?.display?.id;
   layout = next; floating = false;
+  // The window may glide to its new dock now; keep following it.
+  motionUntil = Math.max(motionUntil, performance.now() + 1200);
   island.classList.remove('waiting');
   settle(); placed = true;
   if (first) island.classList.add('ready');
@@ -246,42 +248,100 @@ function tick(now) {
     style.setProperty('--w', Math.max(1, motion.w.value) + 'px'); style.setProperty('--h', Math.max(1, motion.h.value) + 'px');
     style.setProperty('--r', Math.max(0, motion.r.value) + 'px'); style.setProperty('--sx', sx); style.setProperty('--sy', sy);
   }
-  tuneCapture();
-  const drew = drawGlass(now, active || tracking);
-  if (active || tracking || drew) wake();
+  tuneCapture(); requestRegion();
+  const drew = drawGlass(now, active || tracking);  if (active || tracking || drew) wake();
 }
 
 // ——— Liquid Glass ———
-// The desktop app names the display under the island and excludes the island
-// from capture; the page reads that display as a video and draws the glass
-// from it. If reading fails, a smoky glass without a backdrop stands in.
+// The desktop app excludes the island from capture and reads what is behind
+// it. Preferred: its native reader, which sends only the region under the
+// island, straight from the GPU and only when that region changes, so the
+// glass follows the backdrop in real time at little cost. Fallback: Chromium's
+// capture of the whole display, at a few frames a second. If neither works, a
+// smoky glass without a backdrop stands in.
 let glass = null, capture = null, glassFrame = false, lastUpload = 0, lastProbe = 0, adaptiveDim = 0, pointer = null;
-const canvas = $('glass');
-// Frames per second read from the screen: smooth while the island is open or
-// moving, a slow refresh while it rests as a pill.
-const CAPTURE_RATE = { busy: 10, rest: 4 };
+let canvas = $('glass');
+// Frames per second: the native reader only sends changes, so its cap follows
+// the chosen refresh; Chromium's capture copies the whole screen every frame,
+// so it stays low.
+const CAPTURE_RATE = { display: { busy: 10, rest: 4 } };
 const captureBusy = () => island.dataset.mode !== 'compact' || drag?.moved === true || performance.now() < motionUntil;
 function tuneCapture() {
   if (!capture || capture.fixed) return;
-  const rate = captureBusy() ? CAPTURE_RATE.busy : CAPTURE_RATE.rest;
+  const rates = capture.native ? REFRESH[appearance.glassRefresh] : CAPTURE_RATE.display, rate = captureBusy() ? rates.busy : rates.rest;
   if (rate === capture.rate) return;
   capture.rate = rate;
+  if (capture.native) { desktop.backdropRate(rate); return; }
   const track = capture.stream.getVideoTracks()[0], current = capture;
   track?.applyConstraints({ frameRate: { max: rate } }).catch(() => { current.fixed = true; });
 }
+// The native reader is told which part of the display to read: the shape now
+// and where it is heading, with room for the rim's lensing, the frost and the
+// lift. It is asked again only when the shape outgrows that, with extra room
+// while the island travels, so moving rarely waits for a new region.
+function requestRegion() {
+  if (!capture?.native) return;
+  const d = capture.display.bounds, moving = drag?.moved === true || performance.now() < motionUntil;
+  const left = Math.min(motion.x.value, motion.x.target), top = Math.min(motion.y.value, motion.y.target);
+  const right = Math.max(motion.x.value + motion.w.value, motion.x.target + motion.w.target), bottom = Math.max(motion.y.value + motion.h.value, motion.y.target + motion.h.target);
+  // Room for the rim's lensing and the frost; while moving, also for the lift and the stretch.
+  const ox = screenX - d.x, oy = screenY - d.y, margin = 6 + uniforms.blur + uniforms.thickness * uniforms.refraction * 1.6 + (moving ? Math.max(right - left, bottom - top) * 0.1 : 0);
+  // Clamped to the display: docked at an edge, the margin reaches past it.
+  const need = { left: Math.max(0, ox + left - margin), top: Math.max(0, oy + top - margin), right: Math.min(d.width, ox + right + margin), bottom: Math.min(d.height, oy + bottom + margin) }, have = capture.region;
+  if (have && need.left >= have.x && need.top >= have.y && need.right <= have.x + have.width && need.bottom <= have.y + have.height) return;
+  const extra = moving ? 140 : 10, x = Math.max(0, Math.floor(need.left - extra)), y = Math.max(0, Math.floor(need.top - extra));
+  const region = { x, y, width: Math.ceil(Math.min(d.width, need.right + extra) - x), height: Math.ceil(Math.min(d.height, need.bottom + extra) - y) };
+  if (region.width <= 0 || region.height <= 0) return;
+  capture.region = region; desktop.backdropRegion(region);
+}
 function ensureGlass() {
   if (glass && !glass.lost) return true;
+  // A lost context cannot be revived on the same canvas: start on a fresh one.
+  if (glass?.lost) { const fresh = canvas.cloneNode(false); canvas.replaceWith(fresh); canvas = fresh; glass = null; }
   try { glass = createLiquidGlass(canvas); glass.resize(440, 560, devicePixelRatio); return true; }
   catch (error) { glass = null; desktop?.reportGlass?.({ ok: false, reason: 'webgl', detail: String(error.message || error) }); return false; }
 }
 function stopCapture() {
   if (!capture) return;
-  capture.stream.getTracks().forEach(track => track.stop()); capture.video.srcObject = null; capture = null; glass?.clearSource();
+  if (capture.native) desktop.backdropStop();
+  else { capture.stream.getTracks().forEach(track => track.stop()); capture.video.srcObject = null; }
+  capture = null; glass?.clearSource();
 }
-async function startCapture() {
+if (desktop?.onBackdropFrame) {
+  desktop.onBackdropFrame(frame => {
+    if (!capture?.native || !glass) return;
+    const scale = capture.display.scaleFactor;
+    glass.uploadPixels(frame.pixels, frame.columns, frame.rows, { scale: scale / frame.step, origin: [frame.x / scale, frame.y / scale], bgra: true });
+    glassFrame = true; wake();
+  });
+  // The reader stopped (no duplication on this machine, a driver reset…):
+  // carry on with Chromium's capture.
+  desktop.onBackdropLost(status => {
+    if (!capture?.native) return;
+    capture = null; glass?.clearSource();
+    if (glass && appearance.material === 'glass') void startCapture({ native: false, reason: status?.detail });
+  });
+}
+// One start at a time; a newer start replaces the reader in the desktop app,
+// so an older one that finds itself superseded just steps aside.
+async function startCapture(options) {
+  if (startCapture.running) { startCapture.again = options || {}; return; }
+  startCapture.running = true;
+  try { await beginCapture(options); } finally { startCapture.running = false; }
+  if (startCapture.again) { const next = startCapture.again; startCapture.again = null; void startCapture(next); }
+}
+async function beginCapture({ native = true, reason = '' } = {}) {
   stopCapture();
-  if (!desktop?.captureSource) return;
   const token = Symbol('capture'); startCapture.token = token;
+  if (native && desktop?.backdropStart) {
+    const started = await desktop.backdropStart().catch(() => null);
+    if (startCapture.token !== token) return;
+    if (started?.display && glass) {
+      capture = { native: true, display: started.display, region: null, rate: 0 };
+      tuneCapture(); requestRegion(); desktop.reportGlass?.({ ok: true, reason: 'native' }); return;
+    }
+  }
+  if (!desktop?.captureSource) return;
   try {
     const source = await desktop.captureSource();
     if (!source?.id) throw new Error('no screen source');
@@ -289,20 +349,20 @@ async function startCapture() {
     // frost and the lensing hide, at a fraction of the copying cost.
     const size = { width: Math.round(source.display.bounds.width), height: Math.round(source.display.bounds.height) };
     const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: {
-      chromeMediaSource: 'desktop', chromeMediaSourceId: source.id, maxWidth: size.width, maxHeight: size.height, maxFrameRate: CAPTURE_RATE.busy } } });
+      chromeMediaSource: 'desktop', chromeMediaSourceId: source.id, maxWidth: size.width, maxHeight: size.height, maxFrameRate: CAPTURE_RATE.display.busy } } });
     if (startCapture.token !== token || !glass) { stream.getTracks().forEach(track => track.stop()); return; }
     const video = document.createElement('video'); video.muted = true; video.playsInline = true; video.srcObject = stream; await video.play();
-    capture = { stream, video, display: source.display, rate: CAPTURE_RATE.busy };
+    capture = { stream, video, display: source.display, rate: CAPTURE_RATE.display.busy };
     tuneCapture();
     const onFrame = () => {
       if (capture?.video !== video) return;
       // If the capture rate cannot be lowered, resting frames are skipped here.
       const now = performance.now();
-      if (captureBusy() || now - lastUpload > 1000 / CAPTURE_RATE.rest) { glass?.upload(video, video.videoWidth, video.videoHeight, video.videoWidth / source.display.bounds.width); lastUpload = now; glassFrame = true; wake(); }
+      if (captureBusy() || now - lastUpload > 1000 / CAPTURE_RATE.display.rest) { glass?.upload(video, video.videoWidth, video.videoHeight, video.videoWidth / source.display.bounds.width); lastUpload = now; glassFrame = true; wake(); }
       video.requestVideoFrameCallback(onFrame);
     };
     video.requestVideoFrameCallback(onFrame);
-    desktop.reportGlass?.({ ok: true });
+    desktop.reportGlass?.({ ok: true, reason: 'display', detail: reason });
   } catch (error) {
     if (startCapture.token === token) { capture = null; desktop.reportGlass?.({ ok: false, reason: 'capture', detail: String(error.message || error) }); wake(); }
   }
@@ -310,8 +370,9 @@ async function startCapture() {
 function setMaterial() {
   const want = appearance.material === 'glass';
   island.classList.toggle('glass', want);
-  if (want && ensureGlass()) { if (!capture) void startCapture(); wake(); }
-  else if (!want) { stopCapture(); glass?.destroy(); glass = null; }
+  if (want && ensureGlass()) { if (!capture && !startCapture.running) void startCapture(); wake(); }
+  // Back to classic: stop reading the screen; the small renderer stays for next time.
+  else if (!want) stopCapture();
 }
 // Draws one glass frame when something changed; returns whether it drew.
 function drawGlass(now, moving) {
@@ -339,6 +400,7 @@ function drawGlass(now, moving) {
 }
 function applyAppearance(next) {
   appearance = sanitizeAppearance(next); uniforms = glassUniforms(appearance);
+  if (capture) capture.rate = 0;   // re-tune to the chosen refresh
   applyMotion(); setMaterial(); wake();
 }
 

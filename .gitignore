@@ -35,3 +35,4 @@ scripts/verify-management-migration.mjs
 # Desktop app: local download caches and build output
 desktop/.cache/
 desktop/dist/
+native/plexus-backdrop.exe

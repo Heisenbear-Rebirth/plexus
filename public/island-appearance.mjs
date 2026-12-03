@@ -19,13 +19,16 @@ export const DEFAULTS = Object.freeze({
   glassSpecular: 65,       // rim highlight, %
   glassDim: 30,            // darkening behind the content, %
   glassInteractive: true,  // highlight follows the pointer, presses bulge
+  glassRefresh: 'live',    // how often the backdrop is read: live | balanced | saver
   previewWhileEditing: true,
 });
 export const RANGES = Object.freeze({
   holdMs: [250, 2000], bounce: [0, 0.6], glassBlur: [0, 24], glassRefraction: [0, 100], glassThickness: [4, 28],
   glassDispersion: [0, 100], glassSpecular: [0, 100], glassDim: [0, 100],
 });
-const CHOICES = { material: ['classic', 'glass'], glassVariant: ['clear', 'tinted'], glassTint: Object.keys(TINTS) };
+const CHOICES = { material: ['classic', 'glass'], glassVariant: ['clear', 'tinted'], glassTint: Object.keys(TINTS), glassRefresh: ['live', 'balanced', 'saver'] };
+// Backdrop reads per second (native reader), resting and while open or moving.
+export const REFRESH = Object.freeze({ live: { rest: 24, busy: 60 }, balanced: { rest: 12, busy: 30 }, saver: { rest: 4, busy: 12 } });
 
 export function sanitizeAppearance(input = {}) {
   const source = input && typeof input === 'object' ? input : {}, result = {};

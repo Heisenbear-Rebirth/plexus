@@ -27,10 +27,10 @@ test('the ring fill uses the spring its comment names', () => {
   }
 });
 
-test('slider knobs are scaled by the spring-driven variables, glassy while held', () => {
+test('slider knobs stay round and opaque, scaled evenly by the spring', () => {
   for (const [css, name] of [[styles, 'threshold-range'], [settings, 'range']]) {
-    assert.match(css, new RegExp(`\\.${name}::-webkit-slider-thumb\\s*\\{[^}]*transform:\\s*scale\\(var\\(--knob-x, 1\\), var\\(--knob-y, 1\\)\\)`));
-    assert.match(css, new RegExp(`\\.${name}\\.pressing::-webkit-slider-thumb`));
+    assert.match(css, new RegExp(`\\.${name}::-webkit-slider-thumb\\s*\\{[^}]*border-radius:\\s*50%[^}]*background:\\s*#fff;[^}]*transform:\\s*scale\\(var\\(--knob-scale, 1\\)\\)`));
+    assert.doesNotMatch(css, /pressing::-webkit-slider-thumb|--knob-x|--knob-y/);
     assert.match(css, new RegExp(`\\.${name}::-webkit-slider-runnable-track\\s*\\{[^}]*var\\(--filled\\)`));
   }
 });
