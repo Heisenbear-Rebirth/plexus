@@ -71,6 +71,7 @@ test('island settings are clamped to their ranges and unknown values fall back',
   const s = sanitizeAppearance({ holdMs: 99999, bounce: -1, material: 'glass', glassVariant: 'mirror', glassTint: 'blue', glassBlur: '7', autoSnap: 'no', extra: 1 });
   assert.equal(s.holdMs, 2000); assert.equal(s.bounce, 0); assert.equal(s.material, 'glass'); assert.equal(s.glassVariant, 'clear');
   assert.equal(s.glassTint, 'blue'); assert.equal(s.glassBlur, 7); assert.equal(s.autoSnap, true); assert.equal('extra' in s, false);
+  assert.equal(sanitizeAppearance({ glassRefresh: 'turbo' }).glassRefresh, 'live'); assert.equal(sanitizeAppearance({ glassRefresh: 'saver' }).glassRefresh, 'saver');
   // Tinted is the more opaque, higher-contrast choice.
   const clear = glassUniforms({ glassTint: 'blue' }), tinted = glassUniforms({ glassTint: 'blue', glassVariant: 'tinted' });
   assert.ok(tinted.dim > clear.dim && tinted.blur > clear.blur && tinted.tintAmount > clear.tintAmount);

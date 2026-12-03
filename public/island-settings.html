@@ -45,8 +45,18 @@
           <input type="checkbox" class="switch" data-key="glassInteractive">
         </label>
       </div>
+      <div class="card">
+        <div class="row">
+          <span class="label">背景刷新<small>背景变化时，玻璃跟上的快慢</small></span>
+          <div class="segmented" role="radiogroup" aria-label="背景刷新" data-key="glassRefresh">
+            <button type="button" role="radio" data-value="live">实时</button>
+            <button type="button" role="radio" data-value="balanced">均衡</button>
+            <button type="button" role="radio" data-value="saver">省电</button>
+          </div>
+        </div>
+      </div>
       <div class="card" id="glass-sliders"></div>
-      <p class="note">液态玻璃要读取灵动岛后面的屏幕画面，用来计算折射和模糊。画面只在本机内存里用于绘制，不保存、不上传。开启期间，截图和录屏里不会出现灵动岛。</p>
+      <p class="note">液态玻璃要读取灵动岛后面的屏幕画面，用来计算折射和模糊。画面只在本机内存里用于绘制，不保存、不上传。开启期间，截图和录屏里不会出现灵动岛。背景不变时几乎不占资源；背景一直在变（比如后面在播视频）时，“实时”会多用一些 CPU，可改用“均衡”或“省电”。</p>
       <p class="note warn" id="glass-status" hidden></p>
     </section>
 

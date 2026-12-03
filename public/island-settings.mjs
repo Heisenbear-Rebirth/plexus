@@ -2,6 +2,7 @@
 // applies to the island live; the island stays expanded meanwhile as a preview.
 import { DEFAULTS, RANGES, TINTS, sanitizeAppearance } from './island-appearance.mjs';
 import { attachSliderMotion } from './slider-motion.mjs';
+import { attachGlassSegmented } from './glass-segmented.mjs';
 
 const bridge = window.plexusIslandSettings || null;
 const $ = id => document.getElementById(id);
@@ -73,6 +74,7 @@ function reflect({ skipSliders = false } = {}) {
 }
 function glassStatus(status) {
   const note = $('glass-status');
+  if (status?.ok && status.reason === 'display') { note.hidden = false; note.textContent = '正在用兼容方式读取屏幕：背景变化后，玻璃里的画面会慢一点跟上。'; return; }
   if (!status || status.ok) { note.hidden = true; return; }
   note.hidden = false;
   note.textContent = status.reason === 'webgl' ? '这台电脑的显卡无法绘制液态玻璃，灵动岛会显示为烟熏玻璃。' : '没能读取屏幕画面，灵动岛暂时显示为烟熏玻璃（没有折射和模糊）。';
@@ -89,6 +91,7 @@ $('reset').addEventListener('click', async () => {
 });
 
 buildSwatches(); buildSliders();
+for (const group of document.querySelectorAll('.segmented')) attachGlassSegmented(group);
 if (bridge) {
   const initial = await bridge.get().catch(() => null);
   if (initial) { current = sanitizeAppearance(initial.settings); glassStatus(initial.glass); }

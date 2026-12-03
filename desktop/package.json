@@ -21,7 +21,7 @@
     "productName": "Plexus",
     "executableName": "Plexus",
     "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.mjs", "island-dock.mjs", "preload.cjs", "island-preload.cjs", "settings-preload.cjs", "build/icon.ico", "build/tray.png", "build/tray@2x.png", "package.json"],
+    "files": ["main.mjs", "island-dock.mjs", "backdrop-stream.mjs", "preload.cjs", "island-preload.cjs", "settings-preload.cjs", "build/icon.ico", "build/tray.png", "build/tray@2x.png", "package.json"],
     "extraResources": [
       { "from": "../bin", "to": "plexus/bin", "filter": ["*.mjs"] },
       { "from": "../src", "to": "plexus/src" },

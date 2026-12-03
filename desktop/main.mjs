@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defaultDock, dockTarget, normalizeDock, springAt } from './island-dock.mjs';
+import { frameParser } from './backdrop-stream.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ADDRESS = /^(claude|codex|opencode|desktop):[A-Za-z0-9_-]{1,128}$/;
@@ -208,7 +209,7 @@ function createIsland() {
 function setIsland(visible) {
   settings.island = visible; void saveSettings();
   if (visible) { if (!islandWindow || islandWindow.isDestroyed()) createIsland(); else islandWindow.showInactive(); }
-  else islandWindow?.hide();
+  else { islandWindow?.hide(); stopBackdrop(); }
   buildTray();
 }
 function buildTray() {
@@ -254,6 +255,60 @@ ipcMain.on('island:move-end', (event, release) => {
   sendLayout(); glideIsland(dock, velocity, bounce);
 });
 
+// ——— Live backdrop for Liquid Glass ———
+// native/plexus-backdrop.exe reads only the region under the island, straight
+// from the GPU, and only when Windows reports a change there; the island gets
+// one frame at a time (the next goes once it has drawn the last). Without the
+// reader, or if it stops, the island falls back to Chromium's screen capture.
+const backdropReader = () => app.isPackaged ? join(process.resourcesPath, 'plexus', 'native', 'plexus-backdrop.exe') : join(sourceRoot, 'native', 'plexus-backdrop.exe');
+let backdrop = null;
+function stopBackdrop() {
+  if (!backdrop) return;
+  const { child } = backdrop; backdrop = null;
+  try { child.stdin.end('quit\n'); } catch { /* already gone */ }
+  setTimeout(() => { if (child.exitCode === null) child.kill(); }, 1000);
+}
+function startBackdrop() {
+  stopBackdrop();
+  const reader = backdropReader();
+  if (!dock || !existsSync(reader)) return null;
+  const display = screen.getDisplayNearestPoint({ x: Math.round(dock.cx), y: Math.round(dock.cy) });
+  const center = screen.dipToScreenPoint({ x: display.bounds.x + display.bounds.width / 2, y: display.bounds.y + display.bounds.height / 2 });
+  const child = spawn(reader, ['--x', String(Math.round(center.x)), '--y', String(Math.round(center.y))], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const state = backdrop = { child, display, latest: null, busy: false };
+  state.pump = () => {
+    if (backdrop !== state || state.busy || !state.latest || !islandWindow || islandWindow.isDestroyed()) return;
+    islandWindow.webContents.send('island:backdrop-frame', state.latest); state.latest = null; state.busy = true;
+  };
+  let errors = '';
+  const lost = detail => {
+    if (backdrop !== state) return;
+    backdrop = null; if (child.exitCode === null) child.kill();
+    if (islandWindow && !islandWindow.isDestroyed()) islandWindow.webContents.send('island:backdrop-lost', { detail: String(detail || errors).trim().slice(0, 300) });
+  };
+  const parse = frameParser(frame => { state.latest = frame; state.pump(); });
+  child.stdout.on('data', chunk => { try { parse(chunk); } catch (error) { lost(error.message); } });
+  child.stderr.on('data', data => { errors = (errors + data).slice(-600); });
+  child.stdin.on('error', () => {});
+  child.on('error', error => lost(error.message));
+  child.on('exit', code => lost(errors || 'reader exited with ' + code));
+  return { display: { id: display.id, bounds: display.bounds, scaleFactor: display.scaleFactor } };
+}
+const fromIsland = event => Boolean(islandWindow && !islandWindow.isDestroyed() && event.sender === islandWindow.webContents);
+ipcMain.handle('island:backdrop-start', event => fromIsland(event) && appearance().material === 'glass' ? startBackdrop() : null);
+ipcMain.on('island:backdrop-stop', event => { if (fromIsland(event)) stopBackdrop(); });
+// The region the island needs, in DIP on its display; the reader wants pixels.
+ipcMain.on('island:backdrop-region', (event, region) => {
+  if (!fromIsland(event) || !backdrop) return;
+  const scale = backdrop.display.scaleFactor, [x, y, width, height] = [region?.x, region?.y, region?.width, region?.height].map(Number);
+  if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0 || width > 20000 || height > 20000) return;
+  backdrop.child.stdin.write(`region ${Math.floor(x * scale)} ${Math.floor(y * scale)} ${Math.ceil(width * scale)} ${Math.ceil(height * scale)}\n`);
+});
+ipcMain.on('island:backdrop-rate', (event, fps) => {
+  if (fromIsland(event) && backdrop && Number.isFinite(fps)) backdrop.child.stdin.write(`rate ${Math.max(1, Math.min(120, Math.round(fps)))}\n`);
+});
+ipcMain.on('island:backdrop-ack', event => { if (fromIsland(event) && backdrop) { backdrop.busy = false; backdrop.pump(); } });
+
 // ——— Island settings ———
 // Snapping, springiness and the Liquid Glass material, edited in their own
 // window and applied to the island live. The rules come from the Plexus
@@ -271,6 +326,7 @@ let settingsWindow = null, glassStatus = null;
 // left out of every capture while it is on (screenshots included).
 function applyAppearance() {
   const value = appearance();
+  if (value.material !== 'glass') stopBackdrop();
   if (islandWindow && !islandWindow.isDestroyed()) { islandWindow.setContentProtection(value.material === 'glass'); islandWindow.webContents.send('island:appearance', value); }
   if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('island-settings:changed', value);
 }
@@ -326,7 +382,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => showMain());
   app.on('window-all-closed', () => {});
-  app.on('before-quit', () => { quitting = true; });
+  app.on('before-quit', () => { quitting = true; stopBackdrop(); });
   app.whenReady().then(async () => {
     app.setAppUserModelId('dev.plexus.desktop');
     await loadSettings();

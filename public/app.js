@@ -5,6 +5,7 @@ import { setupSessionHook } from './session-hook.mjs';
 import { setupMotion, revealPanel, syncTabIndicator } from './ui-state.mjs';
 import { createContextRing, updateContextRing, fillContextRing, countTo, retarget } from './context-ring.mjs';
 import { attachSliderMotion } from './slider-motion.mjs';
+import { attachGlassSegmented } from './glass-segmented.mjs';
 let { maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = await import('./maintenance-view.mjs');
 import { addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking, claudeAttachHint } from './ui-state.mjs';
 const $ = id => document.getElementById(id);
@@ -412,7 +413,7 @@ $('remove-directory').addEventListener('click',async()=>{const d=state.directory
 $('group-form').addEventListener('submit',async e=>{e.preventDefault();const draft=state.groupDraft;if(!draft)return;$('save-group').disabled=true;setError('group-error');try{const result=await post('/api/groups',{id:draft.id,name:$('group-name').value.trim(),members:[...draft.members.keys()],expectedRevision:draft.revision});state.groups=result.groups;$('group-dialog').close();state.mode='custom';state.picks.custom=result.group.id;state.selectedAddress=null;adoptProjects();remember();renderNavigation();renderWorkspace();updateScope();toast('自定义项目已保存');}catch(error){setError('group-error',error.message);}finally{$('save-group').disabled=false;}});
 $('delete-group').addEventListener('click',async()=>{const draft=state.groupDraft;if(!draft?.id||!await confirmRemoval('删除这个分组？','仅移除分组，会话、设置和通信历史会保留。'))return;try{const result=await post('/api/groups/remove',{id:draft.id,expectedRevision:draft.revision});state.groups=result.groups;$('group-dialog').close();ensureSelection();remember();renderNavigation();renderWorkspace();updateScope();}catch(error){setError('group-error',error.message);}});
 $('member-search').addEventListener('input',renderMemberPicker);
-$('mode-directories').addEventListener('click',()=>setMode('directories'));$('mode-custom').addEventListener('click',()=>setMode('custom'));
+attachGlassSegmented(document.querySelector('.mode-switch'));$('mode-directories').addEventListener('click',()=>setMode('directories'));$('mode-custom').addEventListener('click',()=>setMode('custom'));
 $('add-project').addEventListener('click',()=>state.mode==='custom'?openGroup():openDirectory());$('project-crumb').addEventListener('click',()=>{const p=currentProject();if(p)selectProject(p);});
 for(const tab of ['overview','messages'])$('tab-'+tab).addEventListener('click',()=>setTab(tab));
 document.querySelector('.workspace-tabs').addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const tab=e.key==='Home'?'overview':e.key==='End'?'messages':state.tab==='overview'?'messages':'overview';setTab(tab);$('tab-'+tab).focus();}});

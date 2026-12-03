@@ -1,8 +1,9 @@
 // Liquid Glass for the island, drawn with WebGL 2 over a picture of the
 // screen behind it. A transparent window cannot blur or bend what is behind
-// it on Windows, so the desktop app gives the island a live capture of its
-// display (the island itself is excluded from capture) and this renderer
-// draws the glass from it:
+// it on Windows, so the desktop app gives the island the screen behind it
+// (the island itself is excluded from capture): the region under it from the
+// native reader, or Chromium's capture of the display. This renderer draws the
+// glass from that:
 //  - lensing: a circular bevel of `thickness` px bends the backdrop at the
 //    rim, gathering what lies just outside the shape;
 //  - frost: a golden-angle blur over a mipmapped backdrop;
@@ -20,6 +21,8 @@ precision highp float;
 uniform sampler2D u_src;
 uniform vec2 u_srcSize;
 uniform float u_srcScale;      // texels per DIP
+uniform vec2 u_srcOrigin;      // where the backdrop texture starts on the display, DIP
+uniform float u_bgra;          // 1 when the pixels arrived as BGRA
 uniform vec2 u_origin;         // shape's top-left on the captured display, DIP
 uniform vec2 u_size;           // shape size, DIP
 uniform float u_radius, u_dpr, u_bufferH, u_hasSource;
@@ -30,8 +33,9 @@ out vec4 outColor;
 
 float box(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
 vec3 backdrop(vec2 dip, float lod) {
-  vec2 uv = (u_origin + dip) * u_srcScale / u_srcSize;
-  return textureLod(u_src, clamp(uv, vec2(0.0), vec2(1.0)), lod).rgb;
+  vec2 uv = (u_origin + dip - u_srcOrigin) * u_srcScale / u_srcSize;
+  vec4 texel = textureLod(u_src, clamp(uv, vec2(0.0), vec2(1.0)), lod);
+  return u_bgra > 0.5 ? texel.bgr : texel.rgb;
 }
 vec3 frosted(vec2 dip, float radius) {
   if (radius < 0.5) return backdrop(dip, 0.0);
@@ -80,15 +84,16 @@ const AVERAGE = `#version 300 es
 precision highp float;
 uniform sampler2D u_src;
 uniform vec2 u_srcSize, u_origin, u_size;
-uniform float u_srcScale;
+uniform float u_srcScale, u_bgra;
+uniform vec2 u_srcOrigin;
 out vec4 outColor;
 void main() {
   vec3 sum = vec3(0.0);
   for (int y = 0; y < 3; y++) for (int x = 0; x < 6; x++) {
     vec2 dip = u_size * vec2((float(x) + 0.5) / 6.0, (float(y) + 0.5) / 3.0);
-    sum += textureLod(u_src, clamp((u_origin + dip) * u_srcScale / u_srcSize, vec2(0.0), vec2(1.0)), 4.0).rgb;
+    sum += textureLod(u_src, clamp((u_origin + dip - u_srcOrigin) * u_srcScale / u_srcSize, vec2(0.0), vec2(1.0)), 3.0).rgb;
   }
-  outColor = vec4(sum / 18.0, 1.0);
+  outColor = vec4(u_bgra > 0.5 ? (sum / 18.0).bgr : sum / 18.0, 1.0);
 }`;
 
 function compile(gl, vertex, fragment) {
@@ -127,13 +132,23 @@ export function createLiquidGlass(canvas) {
     get lost() { return lost; },
     // A new frame of the backdrop: a video, image or canvas the size of the
     // captured display, at `scale` texels per DIP.
+    // Raw pixels of a region of the display (the native backdrop reader):
+    // `origin` is where the region starts on the display, in DIP.
+    uploadPixels(pixels, width, height, { scale, origin, bgra = true }) {
+      if (lost || !width || !height) return;
+      gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      if (width !== source.width || height !== source.height) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      source = { width, height, scale, origin, bgra, ready: true };
+    },
     upload(image, width, height, scale) {
       if (lost || !width || !height) return;
       gl.bindTexture(gl.TEXTURE_2D, texture);
       if (width !== source.width || height !== source.height) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
       else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
       gl.generateMipmap(gl.TEXTURE_2D);
-      source = { width, height, scale, ready: true };
+      source = { width, height, scale, origin: [0, 0], bgra: false, ready: true };
     },
     clearSource() { source = { width: 0, height: 0, ready: false }; },
     // state: { width, height, radius (DIP), origin [x, y] DIP on the captured
@@ -149,6 +164,7 @@ export function createLiquidGlass(canvas) {
       gl.useProgram(glass.program);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture); gl.uniform1i(u.u_src, 0);
       gl.uniform2f(u.u_srcSize, Math.max(1, source.width), Math.max(1, source.height)); gl.uniform1f(u.u_srcScale, source.scale || 1);
+      gl.uniform2f(u.u_srcOrigin, ...(source.origin || [0, 0])); gl.uniform1f(u.u_bgra, source.bgra ? 1 : 0);
       gl.uniform2f(u.u_origin, state.origin[0], state.origin[1]); gl.uniform2f(u.u_size, state.width, state.height);
       gl.uniform1f(u.u_radius, state.radius); gl.uniform1f(u.u_dpr, dpr); gl.uniform1f(u.u_bufferH, bufferH);
       gl.uniform1f(u.u_hasSource, source.ready ? 1 : 0);
@@ -165,6 +181,7 @@ export function createLiquidGlass(canvas) {
       const u = average.uniforms; gl.useProgram(average.program);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture); gl.uniform1i(u.u_src, 0);
       gl.uniform2f(u.u_srcSize, source.width, source.height); gl.uniform1f(u.u_srcScale, source.scale || 1);
+      gl.uniform2f(u.u_srcOrigin, ...(source.origin || [0, 0])); gl.uniform1f(u.u_bgra, source.bgra ? 1 : 0);
       gl.uniform2f(u.u_origin, state.origin[0], state.origin[1]); gl.uniform2f(u.u_size, state.width, state.height);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       const pixel = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
