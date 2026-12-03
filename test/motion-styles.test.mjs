@@ -4,7 +4,6 @@ import { readFile } from 'node:fs/promises';
 
 const styles = await readFile(new URL('../public/styles.css', import.meta.url), 'utf8');
 const island = await readFile(new URL('../public/island.css', import.meta.url), 'utf8');
-const settings = await readFile(new URL('../public/island-settings.css', import.meta.url), 'utf8');
 
 // A damped spring's step response, the curve the linear() lists sample.
 function spring(zeta, response, t) {
@@ -28,7 +27,7 @@ test('the ring fill uses the spring its comment names', () => {
 });
 
 test('slider knobs stay round and opaque, scaled evenly by the spring', () => {
-  for (const [css, name] of [[styles, 'threshold-range'], [settings, 'range']]) {
+  for (const [css, name] of [[styles, 'threshold-range']]) {
     assert.match(css, new RegExp(`\\.${name}::-webkit-slider-thumb\\s*\\{[^}]*border-radius:\\s*50%[^}]*background:\\s*#fff;[^}]*transform:\\s*scale\\(var\\(--knob-scale, 1\\)\\)`));
     assert.doesNotMatch(css, /pressing::-webkit-slider-thumb|--knob-x|--knob-y/);
     assert.match(css, new RegExp(`\\.${name}::-webkit-slider-runnable-track\\s*\\{[^}]*var\\(--filled\\)`));
@@ -36,7 +35,7 @@ test('slider knobs stay round and opaque, scaled evenly by the spring', () => {
 });
 
 test('no selector list mixes engine-specific pseudo-elements, which would drop the whole rule', () => {
-  for (const css of [styles, island, settings]) {
+  for (const css of [styles, island]) {
     for (const [, selector] of css.matchAll(/([^{}]+)\{/g)) {
       assert.ok(!(/::-webkit-/.test(selector) && /::-moz-/.test(selector)), `mixed selector: ${selector.trim()}`);
     }

@@ -1,4 +1,5 @@
 import { setupPromptEditor } from './prompt-editor.mjs';
+import { mountIslandSettings } from './island-settings-pane.mjs';
 import { setupRestartConfirmation } from './restart-confirmation.mjs';
 import { setupPeerSettings } from './peer-settings.mjs';
 import { setupSessionHook } from './session-hook.mjs';
@@ -6,6 +7,7 @@ import { setupMotion, revealPanel, syncTabIndicator } from './ui-state.mjs';
 import { createContextRing, updateContextRing, fillContextRing, countTo, retarget } from './context-ring.mjs';
 import { attachSliderMotion } from './slider-motion.mjs';
 import { attachGlassSegmented } from './glass-segmented.mjs';
+import { enableReorder } from './reorder.mjs';
 let { maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = await import('./maintenance-view.mjs');
 import { addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking, claudeAttachHint } from './ui-state.mjs';
 const $ = id => document.getElementById(id);
@@ -122,6 +124,7 @@ function focusAddressFromHash(){const match=/^#session=(.+)$/.exec(location.hash
 window.addEventListener('hashchange',focusAddressFromHash);
 function matchesSearch(s, query) { return !query || [name(s),s.id,s.cwd,clientName(s.client)].some(v => String(v||'').toLocaleLowerCase().includes(query)); }
 function renderNavigation() {
+  if (state.reordering) return; // a lifted row is being dragged; redraw when it lands
   const target = $('directory-tree'), scroll = target.scrollTop, tree = el('div'), query = $('session-search').value.trim().toLocaleLowerCase();
   $('mode-directories').setAttribute('aria-pressed',String(state.mode==='directories')); $('mode-custom').setAttribute('aria-pressed',String(state.mode==='custom'));
   $('navigation-label').textContent = state.mode==='custom' ? '我的分组' : '项目目录';
@@ -149,7 +152,12 @@ function renderNavigation() {
       row.setAttribute('aria-current',String(active&&state.selectedAddress===addressOf(session)));row.setAttribute('aria-label',name(session)+' · '+clientName(session.client));
       row.title=name(session)+'\n'+session.cwd+'\n'+(activities[activity(session)]||'待确认');
       row.append(el('span','dot '+(connected(session)?activity(session):'disconnected')),el('span','session-title',name(session)),el('span','session-client',clientName(session.client)));
-      list.append(row);
+      if(state.mode!=='custom'){list.append(row);continue;}
+      // In a custom group a member can be removed here, and moved by a long press.
+      row.title+='\n长按拖动可调整顺序';
+      const item=el('div','session-item');item.dataset.address=addressOf(session);
+      const remove=button('','remove-member',()=>removeMember(project,session));remove.setAttribute('aria-label','把 '+name(session)+' 移出 '+title);remove.title='移出分组';remove.append(el('span','','−'));
+      item.append(row,remove);list.append(item);
     }
     if(!shown.length){
       const text=project.error?'目录暂不可访问':state.discoveryError?'会话发现失败，请刷新':!state.discoveryReady?'正在发现会话…':all.length?'已发现 '+all.length+' 个会话，当前筛选无匹配':state.mode==='custom'?'尚未选择成员':'尚未发现原生会话';
@@ -325,7 +333,7 @@ function refreshCards(){
   }
 }
 function adoptProjects(){for(const mode of ['directories','custom'])for(const p of mode==='custom'?state.groups:state.directories){const key=mode+':'+p.id;if(!state.known.has(key)){state.known.add(key);state.expanded.add(key);}}ensureSelection();}
-async function loadGroups(){try{const result=await request('/api/groups');if(JSON.stringify(result.groups)!==JSON.stringify(state.groups)){state.groups=result.groups;adoptProjects();renderNavigation();if(state.mode==='custom'){renderWorkspace();updateScope();}}}catch(error){toast(error.message);}}
+async function loadGroups(){try{const result=await request('/api/groups');if(JSON.stringify(result.groups)!==JSON.stringify(state.groups))applyGroups(result.groups);}catch(error){toast(error.message);}}
 async function loadSessions(force=false){
   if(state.discoveryBusy||state.closed)return;state.discoveryBusy=true;
   try{
@@ -413,7 +421,36 @@ $('remove-directory').addEventListener('click',async()=>{const d=state.directory
 $('group-form').addEventListener('submit',async e=>{e.preventDefault();const draft=state.groupDraft;if(!draft)return;$('save-group').disabled=true;setError('group-error');try{const result=await post('/api/groups',{id:draft.id,name:$('group-name').value.trim(),members:[...draft.members.keys()],expectedRevision:draft.revision});state.groups=result.groups;$('group-dialog').close();state.mode='custom';state.picks.custom=result.group.id;state.selectedAddress=null;adoptProjects();remember();renderNavigation();renderWorkspace();updateScope();toast('自定义项目已保存');}catch(error){setError('group-error',error.message);}finally{$('save-group').disabled=false;}});
 $('delete-group').addEventListener('click',async()=>{const draft=state.groupDraft;if(!draft?.id||!await confirmRemoval('删除这个分组？','仅移除分组，会话、设置和通信历史会保留。'))return;try{const result=await post('/api/groups/remove',{id:draft.id,expectedRevision:draft.revision});state.groups=result.groups;$('group-dialog').close();ensureSelection();remember();renderNavigation();renderWorkspace();updateScope();}catch(error){setError('group-error',error.message);}});
 $('member-search').addEventListener('input',renderMemberPicker);
-attachGlassSegmented(document.querySelector('.mode-switch'));$('mode-directories').addEventListener('click',()=>setMode('directories'));$('mode-custom').addEventListener('click',()=>setMode('custom'));
+attachGlassSegmented(document.querySelector('.mode-switch'));// ——— Custom groups: remove a member, long-press to reorder ———
+function applyGroups(groups){state.groups=groups;adoptProjects();renderNavigation();if(state.mode==='custom'){renderWorkspace();updateScope();}}
+async function removeMember(group,session){
+  const address=addressOf(session),members=(group.members||[]).map(addressOf).filter(a=>a!==address);
+  try{const result=await post('/api/groups',{id:group.id,name:group.name,members,expectedRevision:group.revision});applyGroups(result.groups);toast('已把“'+name(session)+'”移出“'+group.name+'”');}
+  catch(error){toast(error.message);void loadGroups();}
+}
+// Only the full, unfiltered list can be reordered; a filtered one has gaps.
+enableReorder($('directory-tree'),{
+  pick(target){
+    if(state.mode!=='custom'||$('session-search').value.trim()||state.connectedOnly||target.closest('.remove-member,.project-toggle'))return null;
+    const member=target.closest('.session-item');
+    if(member){const list=[...member.parentElement.querySelectorAll(':scope > .session-item')];return list.length>1?{item:member,list,kind:'member'}:null;}
+    const heading=target.closest('.project-heading');
+    if(heading){const list=[...$('directory-tree').querySelectorAll(':scope > .project-node')];return list.length>1?{item:heading.closest('.project-node'),list,kind:'group'}:null;}
+    return null;
+  },
+  keyOf:(node,kind)=>kind==='member'?node.dataset.address:node.dataset.renderKey.slice('custom:'.length),
+  async onDrop(keys,kind,item){
+    try{
+      if(kind==='group'){applyGroups((await post('/api/groups/order',{ids:keys})).groups);return;}
+      const group=state.groups.find(g=>'custom:'+g.id===item.closest('.project-node')?.dataset.renderKey);if(!group)return;
+      const rest=(group.members||[]).map(addressOf).filter(a=>!keys.includes(a));
+      applyGroups((await post('/api/groups',{id:group.id,name:group.name,members:[...keys,...rest],expectedRevision:group.revision})).groups);
+    }catch(error){toast(error.message);void loadGroups();}
+  },
+  onStart:()=>{state.reordering=true;},
+  onEnd:()=>{state.reordering=false;renderNavigation();},
+});
+$('mode-directories').addEventListener('click',()=>setMode('directories'));$('mode-custom').addEventListener('click',()=>setMode('custom'));
 $('add-project').addEventListener('click',()=>state.mode==='custom'?openGroup():openDirectory());$('project-crumb').addEventListener('click',()=>{const p=currentProject();if(p)selectProject(p);});
 for(const tab of ['overview','messages'])$('tab-'+tab).addEventListener('click',()=>setTab(tab));
 document.querySelector('.workspace-tabs').addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const tab=e.key==='Home'?'overview':e.key==='End'?'messages':state.tab==='overview'?'messages':'overview';setTab(tab);$('tab-'+tab).focus();}});
@@ -453,4 +490,41 @@ try{
   discoverTimer=setInterval(loadSessions,15000);monitorTimer=setInterval(loadMonitoring,5000);messageTimer=setInterval(loadMessages,10000);
 }catch(error){setError('global-error','无法连接本地管理服务：'+error.message);$('connection-label').textContent='服务未连接';}
 
-setupPromptEditor({ request, post, toast });
+const promptEditor = setupPromptEditor({ request, post, toast });
+
+// ——— Settings: one sheet, a tree of pages on the left, like System Settings ———
+// The island page exists only in the desktop app, which provides its bridge.
+const PANE_TITLES = { island: '灵动岛', prompts: '提示词', peer: '通信', connection: '连接', about: '关于' };
+const islandBridge = window.plexusIslandSettings || null;
+let islandPane = null, settingsPane = null;
+for (const node of document.querySelectorAll('#settings-tree [data-desktop-only]')) node.hidden = !islandBridge;
+function renderAbout() { $('about-root').textContent = state.config?.installationDirectory ? 'Plexus 目录：' + state.config.installationDirectory : ''; }
+function showSettings(pane = islandBridge ? 'island' : 'prompts', section = null) {
+  if (pane === 'island' && !islandBridge) pane = 'prompts';
+  const dialog = $('settings-dialog'); if (!dialog.open) dialog.showModal();
+  if (pane !== settingsPane) {
+    settingsPane = pane;
+    for (const node of document.querySelectorAll('.settings-pane')) node.hidden = node.dataset.pane !== pane;
+    for (const node of document.querySelectorAll('#settings-tree .settings-item')) node.setAttribute('aria-current', String(node.dataset.pane === pane));
+    for (const item of document.querySelectorAll('#settings-tree > li')) item.classList.toggle('open', item.dataset.pane === pane);
+    $('settings-pane-title').textContent = PANE_TITLES[pane];
+    if (pane === 'island') islandPane ||= mountIslandSettings($('pane-island'), islandBridge);
+    if (pane === 'prompts') void promptEditor.load();
+    if (pane === 'peer') void peerSettings.load();
+    if (pane === 'about') renderAbout();
+    $('pane-' + pane).closest('.settings-content').scrollTop = 0;
+  }
+  void islandPane?.visible(pane === 'island');
+  for (const node of document.querySelectorAll('#settings-tree .settings-child[data-section]')) node.setAttribute('aria-current', String(Boolean(section) && node.dataset.section === section));
+  if (section) document.getElementById(section)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
+$('open-settings').addEventListener('click', () => showSettings());
+$('settings-tree').addEventListener('click', event => {
+  const item = event.target.closest('.settings-item, .settings-child[data-pane]');
+  if (item) showSettings(item.dataset.pane, item.dataset.section || null);
+});
+// A prompt category in the tree shows the prompts page; the editor picks the category.
+$('prompt-navigation').addEventListener('click', () => showSettings('prompts'));
+$('settings-dialog').addEventListener('close', () => { settingsPane = null; void islandPane?.visible(false); });
+$('opencode-help').addEventListener('click', () => showConnectionHelp('opencode'));
+islandBridge?.onOpen(pane => showSettings(pane));

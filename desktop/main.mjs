@@ -4,6 +4,9 @@
 // running on exit, because the MCP tools of every session depend on it.
 import { app, BrowserWindow, Tray, Menu, nativeTheme, screen, ipcMain, shell, systemPreferences, desktopCapturer } from 'electron';
 import { spawn } from 'node:child_process';
+import { createConnection, createServer } from 'node:net';
+import { createHash } from 'node:crypto';
+import { userInfo } from 'node:os';
 import { cp, mkdir, open, readFile, writeFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -128,6 +131,7 @@ function createMain() {
   });
   guard(mainWindow.webContents);
   mainWindow.on('close', event => { if (!quitting) { event.preventDefault(); mainWindow.hide(); } });
+  mainWindow.on('hide', () => sendPreview()); mainWindow.on('show', () => sendPreview());
   mainWindow.once('ready-to-show', () => { if (!hidden) mainWindow.show(); });
   void mainWindow.loadURL(base);
 }
@@ -216,15 +220,15 @@ function buildTray() {
   const menu = Menu.buildFromTemplate([
     { label: '打开 Plexus', click: () => showMain() },
     { label: '显示灵动岛', type: 'checkbox', checked: settings.island, click: item => setIsland(item.checked) },
-    { label: '灵动岛设置…', click: () => showSettings() },
+    { label: '设置…', click: () => showSettings('island') },
     { label: '灵动岛回到顶部中央', enabled: Boolean(settings.islandDock), click: () => { settings.islandDock = null; void saveSettings(); placeIsland({ glide: true }); buildTray(); } },
     { type: 'separator' },
     { label: '开机时启动', type: 'checkbox', enabled: app.isPackaged, checked: app.isPackaged && app.getLoginItemSettings(LOGIN).openAtLogin,
       click: item => app.setLoginItemSettings({ ...LOGIN, openAtLogin: item.checked }) },
     { label: '在资源管理器中打开数据目录', click: () => void shell.openPath(join(root, '.plexus')) },
     { type: 'separator' },
-    { label: '退出 Plexus（服务继续运行）', click: quit },
-    { label: '退出并停止服务', click: async () => { await stopService(root); quit(); } },
+    // Quitting stops the service too: the app and its service come and go together.
+    { label: '退出 Plexus', click: async () => { await stopService(root); quit(); } },
   ]);
   tray.setContextMenu(menu);
 }
@@ -321,48 +325,44 @@ async function loadAppearanceRules() {
   catch { /* keep the plain filter */ }
 }
 const appearance = () => sanitize(settings.islandAppearance || {});
-let settingsWindow = null, glassStatus = null;
+let glassStatus = null, previewRequested = false;
+const mainAlive = () => Boolean(mainWindow && !mainWindow.isDestroyed());
 // Liquid Glass reads the screen behind the island, so the island itself is
 // left out of every capture while it is on (screenshots included).
 function applyAppearance() {
   const value = appearance();
   if (value.material !== 'glass') stopBackdrop();
   if (islandWindow && !islandWindow.isDestroyed()) { islandWindow.setContentProtection(value.material === 'glass'); islandWindow.webContents.send('island:appearance', value); }
-  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('island-settings:changed', value);
+  if (mainAlive()) mainWindow.webContents.send('island-settings:changed', value);
 }
-// While the settings window is open the island can stay expanded as a preview.
+// While the island page of Settings is on screen, the island stays expanded
+// as a preview (if that is wanted).
 function sendPreview() {
-  const on = Boolean(settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible() && appearance().previewWhileEditing);
+  const on = Boolean(previewRequested && mainAlive() && mainWindow.isVisible() && appearance().previewWhileEditing);
   if (islandWindow && !islandWindow.isDestroyed()) islandWindow.webContents.send('island:preview', on);
 }
-function showSettings() {
-  if (settingsWindow && !settingsWindow.isDestroyed()) { settingsWindow.show(); settingsWindow.focus(); return; }
-  const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  settingsWindow = new BrowserWindow({
-    width: 440, height: Math.min(720, workArea.height - 32), minWidth: 380, minHeight: 420, show: false, title: '灵动岛设置', icon, maximizable: false, fullscreenable: false,
-    titleBarStyle: 'hidden', titleBarOverlay: overlay(44), backgroundMaterial: 'mica', backgroundColor: '#00000000',
-    webPreferences: { preload: join(here, 'settings-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
-  });
-  guard(settingsWindow.webContents);
-  settingsWindow.once('ready-to-show', () => { settingsWindow.show(); sendPreview(); });
-  settingsWindow.on('closed', () => { settingsWindow = null; sendPreview(); });
-  void settingsWindow.loadURL(new URL('/island-settings.html', base).href);
+// All settings live in one place: the Settings sheet of the main window.
+function showSettings(pane = 'island') {
+  showMain();
+  const send = () => mainWindow.webContents.send('plexus:open-settings', pane);
+  if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send); else send();
 }
-const fromSettings = event => Boolean(settingsWindow && !settingsWindow.isDestroyed() && event.sender === settingsWindow.webContents);
-ipcMain.handle('island-settings:get', event => fromSettings(event) ? { settings: appearance(), glass: glassStatus } : null);
+const fromMain = event => Boolean(mainAlive() && event.sender === mainWindow.webContents);
+ipcMain.handle('island-settings:get', event => fromMain(event) ? { settings: appearance(), glass: glassStatus } : null);
 ipcMain.handle('island-settings:set', (event, changes) => {
-  if (!fromSettings(event)) return null;
+  if (!fromMain(event)) return null;
   if (changes && typeof changes === 'object' && JSON.stringify(changes).length <= 4096) {
     settings.islandAppearance = sanitize({ ...appearance(), ...changes }); void saveSettings(); applyAppearance(); sendPreview();
   }
   return appearance();
 });
 ipcMain.handle('island-settings:reset', event => {
-  if (!fromSettings(event)) return null;
+  if (!fromMain(event)) return null;
   settings.islandAppearance = sanitize({}); void saveSettings(); applyAppearance(); sendPreview();
   return appearance();
 });
-ipcMain.on('island:open-settings', event => { if (event.sender === islandWindow?.webContents) showSettings(); });
+ipcMain.on('island-settings:preview', (event, on) => { if (fromMain(event)) { previewRequested = on === true; sendPreview(); } });
+ipcMain.on('island:open-settings', event => { if (event.sender === islandWindow?.webContents) showSettings('island'); });
 // The screen under the island, for the glass to read. Only the island asks,
 // and only while the glass is on.
 ipcMain.handle('island:capture-source', async event => {
@@ -375,12 +375,34 @@ ipcMain.handle('island:capture-source', async event => {
 ipcMain.on('island:glass-status', (event, status) => {
   if (event.sender !== islandWindow?.webContents) return;
   glassStatus = status;
-  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('island-settings:glass-status', status);
+  if (mainAlive()) mainWindow.webContents.send('island-settings:glass-status', status);
 });
 
-if (!app.requestSingleInstanceLock()) app.quit();
+// ——— One Plexus app per Windows user ———
+// Electron's own lock is kept per data folder, so the installed app and a copy
+// run from source would not see each other. A named pipe, per user, does; it
+// disappears with the process, so nothing is ever left locked. A second start
+// asks the first to show its window, then quits.
+const INSTANCE_PIPE = '\\\\.\\pipe\\plexus-desktop-' + createHash('sha256').update(userInfo().username).digest('hex').slice(0, 12);
+let pendingShow = false;
+function claimInstance() {
+  return new Promise(resolve => {
+    const server = createServer(socket => {
+      socket.on('error', () => {});
+      socket.once('data', () => { if (base) showMain(); else pendingShow = true; });
+    });
+    server.once('error', error => {
+      if (error.code !== 'EADDRINUSE') { resolve(true); return; }
+      const client = createConnection(INSTANCE_PIPE, () => client.end('show\n', () => resolve(false)));
+      client.once('error', () => resolve(true));
+    });
+    server.listen(INSTANCE_PIPE, () => resolve(true));
+  });
+}
+
+if (!app.requestSingleInstanceLock() || !(await claimInstance())) app.quit();
 else {
-  app.on('second-instance', () => showMain());
+  app.on('second-instance', () => { if (base) showMain(); else pendingShow = true; });
   app.on('window-all-closed', () => {});
   app.on('before-quit', () => { quitting = true; stopBackdrop(); });
   app.whenReady().then(async () => {
@@ -394,9 +416,9 @@ else {
     buildTray();
     createMain();
     if (settings.island) createIsland();
+    if (pendingShow) showMain();
     nativeTheme.on('updated', () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitleBarOverlay(overlay());
-      if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.setTitleBarOverlay(overlay(44));
     });
     screen.on('display-metrics-changed', placeIsland); screen.on('display-added', placeIsland); screen.on('display-removed', placeIsland);
   });

@@ -10,7 +10,8 @@ const $ = id => document.getElementById(id);
 function node(tag, className, text) { const n = document.createElement(tag); n.className = className || ''; if (text !== undefined) n.textContent = text; return n; }
 
 export function setupPromptEditor({ request, post, toast }) {
-  const dialog = $('prompt-dialog'), form = $('prompt-form'), open = $('open-prompts');
+  // The editor is a page of the Settings sheet; load() runs when that page is shown.
+  const dialog = $('settings-dialog'), form = $('prompt-form');
   let data, draft, selected = 'codex', generation = 0, saving = false, undoSnapshot = null, saveIssue = '', lastField = null;
   const changed = () => Boolean(draft && data && JSON.stringify(draft) !== JSON.stringify(data.values));
   const error = text => { if ($('prompt-error').textContent !== text) $('prompt-error').textContent = text; $('prompt-error').hidden = !text; };
@@ -98,23 +99,23 @@ export function setupPromptEditor({ request, post, toast }) {
     });
     $('prompt-navigation').append(button);
   }
-  open.addEventListener('click', async () => {
+  async function load() {
     const current = ++generation;
     const focusEditor = () => { const position = lastField, input = position?.panel === selected ? $(position.id) : $('prompt-fields').querySelector('textarea,input');
       if (input && !saving) { input.focus({ preventScroll: true }); if (position?.panel === selected && input.id === position.id) input.setSelectionRange(position.start, position.end); } };
     if (draft && (changed() || undoSnapshot || saving)) {
-      $('prompt-editor-body').disabled = saving; dialog.showModal(); render(); focusEditor(); return;
+      $('prompt-editor-body').disabled = saving; render(); focusEditor(); return;
     }
     draft = null; data = null; saveIssue = '';
     error(''); status('正在读取…'); $('prompt-editor-body').disabled = true; $('save-prompts').disabled = true;
     $('prompt-discard').hidden = true; $('prompt-undo').hidden = true;
-    $('prompt-fields').replaceChildren(); $('prompt-preview').textContent = ''; dialog.showModal();
+    $('prompt-fields').replaceChildren(); $('prompt-preview').textContent = '';
     try {
       const result = await request('/api/prompt-settings');
       if (current !== generation || !dialog.open) return;
       data = result; draft = structuredClone(result.values); $('prompt-editor-body').disabled = false; render(); focusEditor();
     } catch (e) { if (current === generation && dialog.open) { error(e.message); status('读取失败'); } }
-  });
+  }
   dialog.addEventListener('close', () => { generation++; });
   window.addEventListener('beforeunload', event => { if (changed()) { event.preventDefault(); event.returnValue = ''; } });
   const rememberUndo = label => { undoSnapshot = { values: structuredClone(draft), selected, label }; saveIssue = ''; toast(''); };
@@ -134,4 +135,5 @@ export function setupPromptEditor({ request, post, toast }) {
     } catch (e) { saveIssue = e.message + ' 草稿已保留。'; toast('保存未完成，草稿已保留'); }
     finally { saving = false; if (dialog.open) { $('prompt-editor-body').disabled = false; preview(); } }
   });
+  return { load };
 }
