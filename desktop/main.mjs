@@ -1,18 +1,19 @@
 // Plexus desktop app: a management window with the system backdrop, a tray
 // icon, and the Dynamic Island. Both windows load pages from the local Plexus
-// service; the app starts that service when it is not running and leaves it
-// running on exit, because the MCP tools of every session depend on it.
+// service; the app starts that service when it is not running, and quitting
+// from the tray stops it again. Updates come from GitHub releases (updates.mjs).
 import { app, BrowserWindow, Tray, Menu, nativeTheme, screen, ipcMain, shell, systemPreferences, desktopCapturer } from 'electron';
 import { spawn } from 'node:child_process';
 import { createConnection, createServer } from 'node:net';
 import { createHash } from 'node:crypto';
 import { userInfo } from 'node:os';
-import { cp, mkdir, open, readFile, writeFile, stat } from 'node:fs/promises';
+import { appendFile, cp, mkdir, open, readFile, rename, writeFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defaultDock, dockTarget, normalizeDock, springAt } from './island-dock.mjs';
 import { frameParser } from './backdrop-stream.mjs';
+import { createUpdates } from './updates.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ADDRESS = /^(claude|codex|opencode|desktop):[A-Za-z0-9_-]{1,128}$/;
@@ -34,13 +35,14 @@ const sourceRoot = resolve(here, '..');
 if (process.env.PLEXUS_DESKTOP_DATA) app.setPath('userData', resolve(process.env.PLEXUS_DESKTOP_DATA));
 else if (!app.isPackaged) app.setPath('userData', join(sourceRoot, '.plexus', 'desktop'));
 const settingsFile = () => join(app.getPath('userData'), 'desktop-settings.json');
-let settings = { island: true, root: null };
+let settings = { island: true, root: null, autoUpdate: true };
 async function loadSettings() { try { settings = { ...settings, ...JSON.parse(await readFile(settingsFile(), 'utf8')) }; } catch {} }
 async function saveSettings() { await mkdir(dirname(settingsFile()), { recursive: true }); await writeFile(settingsFile(), JSON.stringify(settings, null, 2)); }
 
+const bundledTarget = () => join(process.env.LOCALAPPDATA || join(app.getPath('home'), 'AppData', 'Local'), 'Plexus', 'plexus');
+const samePath = (a, b) => typeof a === 'string' && typeof b === 'string' && resolve(a).toLowerCase() === resolve(b).toLowerCase();
 async function bundledRoot() {
-  const local = process.env.LOCALAPPDATA || join(app.getPath('home'), 'AppData', 'Local');
-  const target = join(local, 'Plexus', 'plexus'), source = join(process.resourcesPath, 'plexus');
+  const target = bundledTarget(), source = join(process.resourcesPath, 'plexus');
   const marker = join(target, '.plexus-desktop-version');
   let current = null; try { current = (await readFile(marker, 'utf8')).trim(); } catch {}
   if (current !== app.getVersion()) {
@@ -63,6 +65,8 @@ async function pickRoot() {
   if (isRoot(process.env.PLEXUS_ROOT)) return resolve(process.env.PLEXUS_ROOT);
   const running = await runningRoot();
   if (running) { if (running !== settings.root && app.isPackaged) { settings.root = running; await saveSettings(); } return running; }
+  // The app's own copy, once remembered, is still refreshed after an update.
+  if (app.isPackaged && samePath(settings.root, bundledTarget())) return bundledRoot();
   if (isRoot(settings.root)) return settings.root;
   return app.isPackaged ? bundledRoot() : sourceRoot;
 }
@@ -207,28 +211,44 @@ function createIsland() {
   placeIsland();
   islandWindow.webContents.on('did-finish-load', () => { sendLayout(); applyAppearance(); sendPreview(); });
   islandWindow.setContentProtection(appearance().material === 'glass');
+  const created = islandWindow;
+  islandWindow.on('closed', () => { if (islandWindow === created) islandWindow = null; });
   islandWindow.once('ready-to-show', () => { if (settings.island) islandWindow.showInactive(); });
   void islandWindow.loadURL(new URL('/island.html', base).href);
 }
+// Turning the island off closes its window, so it costs nothing while off:
+// no renderer, no screen reading for the glass.
 function setIsland(visible) {
-  settings.island = visible; void saveSettings();
-  if (visible) { if (!islandWindow || islandWindow.isDestroyed()) createIsland(); else islandWindow.showInactive(); }
-  else { islandWindow?.hide(); stopBackdrop(); }
-  buildTray();
+  settings.island = visible === true; void saveSettings();
+  if (settings.island) { if (!islandWindow || islandWindow.isDestroyed()) createIsland(); else islandWindow.showInactive(); }
+  else {
+    stopBackdrop(); stopSnap();
+    if (islandWindow && !islandWindow.isDestroyed()) islandWindow.destroy();
+    islandWindow = null; glassStatus = null;
+  }
+  if (tray) buildTray();
+  if (mainAlive()) mainWindow.webContents.send('island-settings:visible', settings.island);
 }
 function buildTray() {
+  const update = updates?.state(), ready = update?.phase === 'ready';
   const menu = Menu.buildFromTemplate([
+    ...(ready ? [{ label: `重启以更新到 ${update.version}`, click: () => void updates.install({ relaunch: true }) }, { type: 'separator' }] : []),
     { label: '打开 Plexus', click: () => showMain() },
     { label: '显示灵动岛', type: 'checkbox', checked: settings.island, click: item => setIsland(item.checked) },
     { label: '设置…', click: () => showSettings('island') },
+    ...(update?.supported ? [{ label: '检查更新…', click: () => { showSettings('updates'); void updates.check(); } }] : []),
     { label: '灵动岛回到顶部中央', enabled: Boolean(settings.islandDock), click: () => { settings.islandDock = null; void saveSettings(); placeIsland({ glide: true }); buildTray(); } },
     { type: 'separator' },
     { label: '开机时启动', type: 'checkbox', enabled: app.isPackaged, checked: app.isPackaged && app.getLoginItemSettings(LOGIN).openAtLogin,
       click: item => app.setLoginItemSettings({ ...LOGIN, openAtLogin: item.checked }) },
     { label: '在资源管理器中打开数据目录', click: () => void shell.openPath(join(root, '.plexus')) },
     { type: 'separator' },
-    // Quitting stops the service too: the app and its service come and go together.
-    { label: '退出 Plexus', click: async () => { await stopService(root); quit(); } },
+    // Quitting stops the service too: the app and its service come and go
+    // together. A downloaded update installs on the way out.
+    { label: ready ? '退出并安装更新' : '退出 Plexus', click: async () => {
+      if (updates?.ready && await updates.install({ relaunch: false })) return;
+      await stopService(root); quit();
+    } },
   ]);
   tray.setContextMenu(menu);
 }
@@ -348,7 +368,8 @@ function showSettings(pane = 'island') {
   if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send); else send();
 }
 const fromMain = event => Boolean(mainAlive() && event.sender === mainWindow.webContents);
-ipcMain.handle('island-settings:get', event => fromMain(event) ? { settings: appearance(), glass: glassStatus } : null);
+ipcMain.handle('island-settings:get', event => fromMain(event) ? { settings: appearance(), glass: glassStatus, visible: settings.island } : null);
+ipcMain.handle('island-settings:visible', (event, on) => { if (!fromMain(event)) return null; setIsland(on === true); return settings.island; });
 ipcMain.handle('island-settings:set', (event, changes) => {
   if (!fromMain(event)) return null;
   if (changes && typeof changes === 'object' && JSON.stringify(changes).length <= 4096) {
@@ -376,6 +397,49 @@ ipcMain.on('island:glass-status', (event, status) => {
   if (event.sender !== islandWindow?.webContents) return;
   glassStatus = status;
   if (mainAlive()) mainWindow.webContents.send('island-settings:glass-status', status);
+});
+
+// ——— Software updates ———
+// Only the installed app updates itself; from source, git does. A test can
+// point the updater at a local feed with PLEXUS_UPDATE_FEED.
+let updates = null;
+const updateLog = () => join(app.getPath('userData'), 'updates.log');
+const logLine = level => (...parts) => void appendFile(updateLog(), `${new Date().toISOString()} ${level} ${parts.map(part => part instanceof Error ? part.stack || part.message : String(part)).join(' ')}\n`).catch(() => {});
+const updateLogger = { info: logLine('info'), warn: logLine('warn'), error: logLine('error') };
+function updateFeed() {
+  const value = process.env.PLEXUS_UPDATE_FEED;
+  return typeof value === 'string' && /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/)/.test(value) ? value : null;
+}
+async function serviceGone(timeout = 15000) {
+  for (const started = Date.now(); Date.now() - started < timeout; await sleep(300)) if (!await alive(base)) return true;
+  return false;
+}
+async function setupUpdates() {
+  try { if ((await stat(updateLog())).size > 512 * 1024) await rename(updateLog(), updateLog() + '.old'); } catch { /* no log yet */ }
+  let installing = false, trayReady = false;
+  updates = createUpdates({
+    current: app.getVersion(), supported: app.isPackaged, auto: settings.autoUpdate !== false, feed: updateFeed(), logger: updateLogger,
+    load: async () => (await import('electron-updater')).default.autoUpdater,
+    // The installer replaces Plexus.exe, which also runs the service, so the
+    // service stops first, the way quitting does.
+    beforeInstall: async () => { installing = true; await stopService(root); await serviceGone(); quitting = true; stopBackdrop(); },
+    onState: state => {
+      if (mainAlive()) mainWindow.webContents.send('updates:state', state);
+      if (tray && trayReady !== (state.phase === 'ready')) { trayReady = state.phase === 'ready'; buildTray(); }
+      // The installer did not start: bring the service back.
+      if (installing && state.phase !== 'installing') { installing = false; quitting = false; void ensureService(root).catch(error => updateLogger.error(error)); }
+    },
+  });
+  updates.start();
+}
+ipcMain.handle('updates:get', event => fromMain(event) ? updates?.state() ?? null : null);
+ipcMain.handle('updates:check', event => fromMain(event) && updates ? updates.check() : null);
+ipcMain.handle('updates:download', event => fromMain(event) && updates ? updates.download() : null);
+ipcMain.handle('updates:install', event => fromMain(event) && updates ? updates.install({ relaunch: true }) : false);
+ipcMain.handle('updates:auto', (event, on) => {
+  if (!fromMain(event) || !updates) return null;
+  settings.autoUpdate = on === true; void saveSettings();
+  return updates.setAuto(settings.autoUpdate);
 });
 
 // ——— One Plexus app per Windows user ———
@@ -412,9 +476,12 @@ else {
     await loadAppearanceRules();
     try { base = await ensureService(root); }
     catch (error) { const { dialog } = await import('electron'); dialog.showErrorBox('Plexus', error.message); app.exit(1); return; }
+    await setupUpdates();
     tray = new Tray(join(here, 'build', 'tray.png')); tray.setToolTip('Plexus'); tray.on('click', () => showMain());
     buildTray();
     createMain();
+    // The installer starts the new version with --updated.
+    if (process.argv.includes('--updated')) mainWindow.webContents.once('did-finish-load', () => mainWindow.webContents.send('plexus:notice', `Plexus 已更新到 ${app.getVersion()}`));
     if (settings.island) createIsland();
     if (pendingShow) showMain();
     nativeTheme.on('updated', () => {
