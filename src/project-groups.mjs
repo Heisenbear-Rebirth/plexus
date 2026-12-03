@@ -35,6 +35,18 @@ export class ProjectGroups {
       return group;
     });
   }
+  // A new order for the groups, as dragged in the sidebar. It must name every
+  // group exactly once, so an order made from a stale list is refused.
+  reorder({ ids } = {}) {
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) throw new Error('分组顺序无效。');
+    return this.store.transaction(() => {
+      const groups = this.list(), byId = new Map(groups.map(g => [g.id, g]));
+      if (ids.length !== groups.length || new Set(ids).size !== ids.length || ids.some(id => !byId.has(id))) throw conflict();
+      this.store.setSetting(key, ids.map(id => byId.get(id)));
+      this.store.event('project_groups_reordered', { count: ids.length });
+      return this.list();
+    });
+  }
   remove({ id, expectedRevision }) {
     return this.store.transaction(() => {
       const groups = this.list(), old = groups.find(g => g.id === id);

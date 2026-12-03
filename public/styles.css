@@ -9,6 +9,7 @@
   --canvas: #f5f5f7;
   --sidebar: #ececee;
   --seg-track-solid: #dedee1; /* the segmented track flattened onto the sidebar */
+  --seg-track-surface: #efeff0; /* … and onto a settings card */
   --sidebar-edge: rgba(0, 0, 0, .08);
   --surface: #ffffff;
   --surface-raised: #ffffff;
@@ -83,6 +84,7 @@
     --canvas: #1c1c1e;
     --sidebar: #232325;
     --seg-track-solid: #37373b;
+    --seg-track-surface: #3c3c40;
     --sidebar-edge: rgba(255, 255, 255, .07);
     --surface: #2a2a2c;
     --surface-raised: #323234;
@@ -125,7 +127,7 @@
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] {
   color-scheme: dark;
-  --canvas: #1c1c1e; --sidebar: #232325; --seg-track-solid: #37373b; --sidebar-edge: rgba(255, 255, 255, .07); --surface: #2a2a2c; --surface-raised: #323234; --surface-sunken: #1f1f21;
+  --canvas: #1c1c1e; --sidebar: #232325; --seg-track-solid: #37373b; --seg-track-surface: #3c3c40; --sidebar-edge: rgba(255, 255, 255, .07); --surface: #2a2a2c; --surface-raised: #323234; --surface-sunken: #1f1f21;
   --material: rgba(36, 36, 38, .78); --material-strong: rgba(44, 44, 46, .94); --ink: #f5f5f7; --ink-2: rgba(245, 245, 247, .78); --muted: rgba(235, 235, 245, .6);
   --faint: rgba(235, 235, 245, .34); --fill: rgba(118, 118, 128, .24); --fill-2: rgba(118, 118, 128, .16); --fill-hover: rgba(118, 118, 128, .3); --line: rgba(84, 84, 88, .55);
   --line-strong: rgba(110, 110, 115, .7); --hairline: rgba(255, 255, 255, .07); --accent: #2ec4b0; --accent-ink: #4fd8c4; --accent-hover: #3cd2be; --on-accent: #062b26;
@@ -197,7 +199,8 @@ code { font-family: var(--font-mono); font-size: .92em; }
   transform: translateX(0); transition: transform var(--motion-panel) var(--spring);
 }
 .mode-switch:has(#mode-custom[aria-pressed=true])::before { transform: translateX(calc(100% + 2px)); }
-.mode-switch { --seg-thumb: var(--surface-raised); --seg-label: var(--ink); }
+.glass-seg { --seg-thumb: var(--surface-raised); --seg-label: var(--ink); }
+.settings-group .glass-seg { --seg-track-solid: var(--seg-track-surface); }
 /* ——— Liquid Glass segmented control (glass-segmented.mjs) ———
    The thumb is the raised pill at rest. Lifted (--lift 0–1), it turns into a
    glass lens: the pill fades, a base the colour of the track hides the real
@@ -267,6 +270,23 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .session-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8125rem; flex: 1; }
 .session-client { font-size: .6875rem; color: var(--muted); flex-shrink: 0; white-space: nowrap; font-weight: 500; }
 .session-link[aria-current=true] .session-title { color: var(--accent-ink); font-weight: 600; }
+/* A member of a custom group: the red minus to remove it shows on hover or
+   focus, in place of the client name, as in an iOS list in edit mode. */
+.session-item { position: relative; }
+.remove-member {
+  position: absolute; right: 8px; top: 50%; translate: 0 -50%; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--red); color: #fff; font: 700 14px/1 var(--font); opacity: 0; scale: .6; pointer-events: none;
+  transition: opacity var(--motion-fade) ease, scale 260ms var(--spring-bounce);
+}
+.session-item:hover .remove-member, .session-item:focus-within .remove-member { opacity: 1; scale: 1; pointer-events: auto; }
+.session-item:hover .session-client, .session-item:focus-within .session-client { visibility: hidden; }
+.remove-member:active { scale: .88; }
+/* Long-press reordering (reorder.mjs): the lifted row floats over the list. */
+#directory-tree.reordering { user-select: none; cursor: grabbing; }
+.reorder-lifted { position: relative; z-index: 5; scale: 1.03; border-radius: var(--radius-sm); background: var(--surface-raised);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .18), 0 2px 6px rgba(0, 0, 0, .1); transition: scale 240ms var(--spring-bounce), box-shadow 200ms ease; }
+.reorder-shifting { transition: transform 300ms var(--spring); }
+@media (prefers-reduced-motion: reduce) { .reorder-lifted, .reorder-shifting, .remove-member { transition: none; } .reorder-lifted { scale: 1; } }
 .nav-empty { padding: 12px 16px; color: var(--muted); font-size: .75rem; }
 .reset-filter { margin: 0 0 9px 16px; font-size: .6875rem; }
 .sidebar-footer { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px 10px 20px; color: var(--muted); font-size: .6875rem; flex-shrink: 0; box-shadow: inset 0 1px var(--sidebar-edge); }
@@ -615,20 +635,70 @@ dialog[open]::backdrop { opacity: 1; }
 .hook-block { margin: 0; padding: 10px 12px; background: var(--surface-sunken); border-radius: var(--radius-sm); font: .75rem/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 
 /* ——— Prompt settings ——— */
-.prompt-dialog { width: min(1040px, calc(100vw - 32px)); padding: 24px; }
-.prompt-dialog h2 { margin: 0; }
-.prompt-description { margin-bottom: 16px; }
+/* ——— Settings: one sheet with a tree of pages, like System Settings ——— */
+.settings-dialog { width: min(980px, calc(100vw - 32px)); height: min(680px, calc(100dvh - 48px)); padding: 0; overflow: hidden; }
+.settings-shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); height: 100%; }
+.settings-sidebar { padding: 18px 10px; overflow: auto; background: color-mix(in srgb, var(--sidebar) 72%, transparent); box-shadow: inset -1px 0 var(--line); }
+.settings-sidebar-title { font: 650 1.0625rem/1.3 var(--font-display); margin: 2px 10px 14px; }
+.settings-tree, .settings-children { list-style: none; margin: 0; padding: 0; }
+.settings-tree > li { margin-bottom: 2px; }
+.settings-tree [hidden] { display: none !important; }
+.settings-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; font-size: .8125rem; font-weight: 500; text-align: left; color: var(--ink); transition: background-color var(--motion-fade) ease; }
+.settings-item:hover { background: var(--fill-2); }
+.settings-item[aria-current=true] { background: var(--accent); color: #fff; }
+.settings-icon { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex-shrink: 0; box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .18); }
+.settings-icon svg { width: 15px; height: 15px; fill: #fff; stroke: #fff; }
+.icon-island { background: linear-gradient(180deg, #3a3a3c, #1c1c1e); }
+.icon-prompts { background: linear-gradient(180deg, #3d9bff, #0a6fe0); }
+.icon-peer { background: linear-gradient(180deg, #3fd36b, #24a14a); }
+.icon-connection { background: linear-gradient(180deg, #ffb340, #f08a00); }
+.icon-about { background: linear-gradient(180deg, #a1a1a6, #7c7c80); }
+.settings-children { display: none; padding: 2px 0 8px 32px; }
+.settings-tree > li.open > .settings-children { display: flex; flex-direction: column; gap: 1px; }
+.settings-child, .settings-children .prompt-tab { width: 100%; text-align: left; padding: 5px 10px; border-radius: 7px; font-size: .78rem; color: var(--ink-2); }
+.settings-child:hover, .settings-children .prompt-tab:hover { background: var(--fill-2); }
+.settings-child[aria-current=true], .settings-children .prompt-tab[aria-selected=true] { color: var(--accent-ink); font-weight: 600; background: var(--tint); }
+.settings-children .prompt-tab:nth-child(4) { margin-top: 8px; }
+.settings-content { overflow: auto; padding: 0 28px 24px; position: relative; }
+.settings-content-heading { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 0 12px; margin: 0 -28px; padding-inline: 28px;
+  background: color-mix(in srgb, var(--material-strong) 88%, transparent); backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); }
+.settings-content-heading h3 { font: 650 1.25rem/1.3 var(--font-display); margin: 0; }
+.settings-pane[hidden] { display: none; }
+.settings-pane-description { font-size: .8125rem; color: var(--muted); margin: 0 0 16px; line-height: 1.6; }
+.settings-section { margin-bottom: 22px; scroll-margin-top: 64px; }
+.settings-section.dimmed { opacity: .45; }
+.settings-section-title { font-size: .75rem; font-weight: 600; color: var(--muted); margin: 0 0 6px 4px; }
+.settings-group { background: var(--surface); border-radius: var(--radius); padding: 0 14px; box-shadow: 0 0 0 .5px var(--line); }
+.settings-group + .settings-group { margin-top: 10px; }
+.settings-group .setting-row { padding: 11px 0; }
+.settings-group > :last-child { box-shadow: none; }
+.settings-segmented { min-width: 190px; }
+.segmented button[aria-checked=true] { color: var(--ink); }
+.settings-slider { padding: 10px 0 12px; box-shadow: inset 0 -1px var(--line); }
+.settings-slider.dimmed { opacity: .45; }
+.settings-slider-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: .875rem; }
+.settings-slider-label { font-weight: 600; display: grid; }
+.settings-slider-label small { font-weight: 400; font-size: .75rem; color: var(--muted); }
+.settings-slider-value { font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.settings-note { font-size: .75rem; color: var(--muted); margin: 8px 4px 0; line-height: 1.6; }
+.settings-note.warn { color: var(--orange); }
+.settings-actions { display: flex; justify-content: center; padding: 4px 0; }
+.swatches { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.swatch { width: 24px; height: 24px; border-radius: 50%; padding: 0; position: relative; background: var(--swatch); box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .14); transition: scale 260ms var(--spring); }
+.swatch.none { background: conic-gradient(from 45deg, #fff 0 25%, #d1d1d6 0 50%, #fff 0 75%, #d1d1d6 0) 0 0 / 9px 9px; }
+.swatch:active { scale: .9; }
+.swatch[aria-checked=true]::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); }
+.settings-button svg { width: 17px; height: 17px; fill: currentColor; }
+a.button { text-decoration: none; }
+@media (max-width: 700px) {
+  .settings-shell { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .settings-sidebar { max-height: 38vh; box-shadow: inset 0 -1px var(--line); }
+}
 .prompt-editor-body { border: 0; padding: 0; margin: 0; min-width: 0; }
 .prompt-editor-body:disabled { opacity: .65; }
-.prompt-layout { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 24px; }
-.prompt-navigation { display: flex; flex-direction: column; gap: 3px; padding-right: 16px; box-shadow: inset -1px 0 var(--line); }
-.prompt-tab { text-align: left; padding: 9px 12px; border-radius: var(--radius-sm); font-size: .8125rem; }
-.prompt-tab:hover { background: var(--fill-2); }
-.prompt-tab[aria-selected=true] { background: var(--tint); color: var(--accent-ink); font-weight: 600; }
-.prompt-tab:nth-child(4) { margin-top: 18px; }
 .prompt-panel { min-width: 0; }
 .prompt-panel-heading, .prompt-preview-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.prompt-panel-heading h3 { font: 650 1.0625rem/1.4 var(--font-display); margin: 0; }
+.prompt-panel-heading h4 { font: 650 1.0625rem/1.4 var(--font-display); margin: 0; }
 .prompt-panel .field-label { margin-top: 14px; }
 .prompt-input { resize: vertical; line-height: 1.75; min-height: 42px; white-space: pre-wrap; }
 .prompt-variables { margin-top: 12px; }
@@ -640,13 +710,13 @@ dialog[open]::backdrop { opacity: 1; }
 .prompt-preview { font: .75rem/1.75 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; background: var(--surface-sunken); border-radius: var(--radius); padding: 14px; margin: 12px 0 8px; }
 .prompt-upgrade-note { margin: 18px 0 10px; }
 .prompt-reset-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 22px; }
-.prompt-dialog .dialog-footer { position: sticky; bottom: -24px; background: var(--material-strong); padding-bottom: 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; }
-.prompt-dialog .dialog-footer .spacer { display: none; }
-.prompt-dialog .notice { margin-top: 12px; }
-.prompt-dialog [hidden] { display: none !important; }
+#pane-prompts .dialog-footer { position: sticky; bottom: -24px; z-index: 2; margin-inline: -28px; padding-inline: 28px; background: color-mix(in srgb, var(--material-strong) 88%, transparent); backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); padding-bottom: 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; }
+#pane-prompts .dialog-footer .spacer { display: none; }
+#pane-prompts .notice { margin-top: 12px; }
+#pane-prompts [hidden] { display: none !important; }
 #prompt-save-status { grid-column: 1 / -1; max-width: none; min-height: 1.5em; font-size: .8125rem; }
 #prompt-discard { grid-column: 1; justify-self: start; }
-.prompt-dialog .dialog-footer > [data-close] { grid-column: 2; }
+#pane-prompts .dialog-footer > [data-close] { grid-column: 2; }
 #save-prompts { grid-column: 3; }
 
 /* ——— Toast: a dark capsule that rises from the bottom ——— */
@@ -761,13 +831,13 @@ dialog[open]::backdrop { opacity: 1; }
   .threshold-range { height: 44px; }
   .text-input, .search input { font-size: 1rem; }
   .session-client { font-size: .75rem; }
-  .prompt-dialog { padding: 18px; width: calc(100vw - 20px); max-height: calc(100dvh - 20px); }
+  .settings-dialog { width: calc(100vw - 20px); height: calc(100dvh - 20px); }
   .prompt-layout { grid-template-columns: 1fr; gap: 18px; }
   .prompt-navigation { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); box-shadow: inset 0 -1px var(--line); padding: 0 0 12px; gap: 4px; }
   .prompt-tab { text-align: center; font-size: .75rem; padding: 9px 4px; }
   .prompt-tab:nth-child(4) { margin-top: 0; }
-  .prompt-dialog .dialog-footer { bottom: -18px; gap: 8px; }
-  .prompt-dialog .dialog-footer .button { min-width: 64px; padding: 8px 10px; }
+  #pane-prompts .dialog-footer { bottom: -18px; gap: 8px; }
+  #pane-prompts .dialog-footer .button { min-width: 64px; padding: 8px 10px; }
   .prompt-preview { max-height: 190px; }
   .toolbar-actions #open-prompts { font-size: .6875rem; padding: 6px 8px; }
 }

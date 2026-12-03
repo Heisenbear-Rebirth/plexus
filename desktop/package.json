@@ -1,7 +1,7 @@
 {
   "name": "plexus-desktop",
   "productName": "Plexus",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Plexus desktop app: management window, tray and a Dynamic Island for local AI coding sessions.",
   "author": "Heisenbear-Rebirth",
@@ -21,7 +21,7 @@
     "productName": "Plexus",
     "executableName": "Plexus",
     "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.mjs", "island-dock.mjs", "backdrop-stream.mjs", "preload.cjs", "island-preload.cjs", "settings-preload.cjs", "build/icon.ico", "build/tray.png", "build/tray@2x.png", "package.json"],
+    "files": ["main.mjs", "island-dock.mjs", "backdrop-stream.mjs", "preload.cjs", "island-preload.cjs", "build/icon.ico", "build/tray.png", "build/tray@2x.png", "package.json"],
     "extraResources": [
       { "from": "../bin", "to": "plexus/bin", "filter": ["*.mjs"] },
       { "from": "../src", "to": "plexus/src" },

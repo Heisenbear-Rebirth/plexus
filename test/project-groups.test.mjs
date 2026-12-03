@@ -78,3 +78,20 @@ test('group HTTP endpoints enforce CSRF, server-resolved members, revisions and 
     assert.equal((await(await fetch(manager.url+'/api/groups')).json()).groups.length,0);assert.equal(sends,0);assert.equal(manager.store.policies().length,0);
   }finally{await manager.close();}
 });
+
+test('groups can be reordered as a whole, and members reordered or removed by saving the group',async t=>{
+  const root=await scratch(t),store=await new ManagementStore(join(root,'.plexus')).init();try{
+    const groups=new ProjectGroups(store);
+    const one=groups.save({name:'一',members:[addressOf(a),addressOf(b),addressOf(c)],expectedRevision:0},[a,b,c]);
+    const two=groups.save({name:'二',members:[],expectedRevision:0}),three=groups.save({name:'三',members:[],expectedRevision:0});
+    assert.deepEqual(groups.reorder({ids:[three.id,one.id,two.id]}).map(g=>g.name),['三','一','二']);
+    // An order that leaves a group out, repeats one or names an unknown one was made from a stale list.
+    for(const ids of [[one.id,two.id],[one.id,one.id,two.id],[one.id,two.id,'missing']])assert.throws(()=>groups.reorder({ids}),e=>e.statusCode===409);
+    assert.throws(()=>groups.reorder({ids:'x'}),/顺序无效/);
+    // Members keep the order they are saved in; leaving one out removes it.
+    const moved=groups.save({id:one.id,name:one.name,members:[addressOf(c),addressOf(a),addressOf(b)],expectedRevision:one.revision},[]);
+    assert.deepEqual(moved.members.map(m=>m.id),[c.id,a.id,b.id]);
+    const removed=groups.save({id:one.id,name:one.name,members:[addressOf(c),addressOf(b)],expectedRevision:moved.revision},[]);
+    assert.deepEqual(removed.members.map(m=>m.id),[c.id,b.id]);assert.equal(groups.list()[1].members.length,2,'the group stays where it was ordered');
+  }finally{store.close();}
+});

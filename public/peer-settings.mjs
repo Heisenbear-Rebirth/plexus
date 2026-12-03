@@ -23,18 +23,19 @@ export function peerInboundSummary(sessions, accept) {
 }
 
 export function setupPeerSettings({ request, post, toast, getConfig, getSessions }) {
-  const dialog = $('peer-settings-dialog'), toggle = $('peer-cross-mode');
+  // A page of the Settings sheet; load() runs when that page is shown.
+  const dialog = $('settings-dialog'), toggle = $('peer-cross-mode');
   const error = text => { $('peer-settings-error').textContent = text; $('peer-settings-error').hidden = !text; };
   const render = () => {
     const accept = getConfig()?.claudePeerCrossModeAccept === true;
     toggle.setAttribute('aria-checked', String(accept));
     $('peer-cross-mode-status').textContent = peerInboundSummary(getSessions(), accept);
   };
-  $('open-peer-settings').addEventListener('click', async () => {
-    error(''); render(); dialog.showModal();
+  async function load() {
+    error(''); render();
     // Another window may have changed the switch since this page loaded.
     try { getConfig().claudePeerCrossModeAccept = (await request('/api/config')).claudePeerCrossModeAccept === true; render(); } catch { /* keep the loaded value */ }
-  });
+  }
   toggle.addEventListener('click', async () => {
     const enabled = toggle.getAttribute('aria-checked') !== 'true';
     toggle.disabled = true; error('');
@@ -43,5 +44,5 @@ export function setupPeerSettings({ request, post, toast, getConfig, getSessions
       render(); toast(enabled ? '已允许不同权限模式互发消息' : '已恢复 Claude 原生接收规则');
     } catch (e) { error(e.message); } finally { toggle.disabled = false; }
   });
-  return { refresh() { if (dialog.open) render(); } };
+  return { load, refresh() { if (dialog.open) render(); } };
 }

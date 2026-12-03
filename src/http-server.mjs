@@ -105,7 +105,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         return json(response, 405, { error: 'Method not allowed' });
       }
       if (request.method === 'GET' && url.pathname === '/api/config') {
-        return json(response, 200, { version: '0.5.0', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
+        return json(response, 200, { version: '0.6.0', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
           claudePeerCrossModeAccept: (await readWrapperDirectories(root)).peerCrossModeAccept === true,
           codex: await codexStatus(), warnings: store.warnings });
       }
@@ -134,11 +134,12 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
       }
       if (request.method === 'GET' && url.pathname === '/api/directories') return json(response, 200, { directories: await directoryRecords() });
       if (request.method === 'GET' && url.pathname === '/api/groups') return json(response, 200, { groups: groups.list() });
-      if (request.method === 'POST' && ['/api/groups', '/api/groups/remove'].includes(url.pathname)) {
+      if (request.method === 'POST' && ['/api/groups', '/api/groups/remove', '/api/groups/order'].includes(url.pathname)) {
         if (!equal(request.headers['x-plexus-ui'], csrfToken)) return json(response, 403, { error: '请从本地管理页面编辑分组。' });
         const input = await body(request);
         let group;
         if (url.pathname.endsWith('/remove')) groups.remove(input);
+        else if (url.pathname.endsWith('/order')) groups.reorder(input);
         else {
           const discovered = await service.sessions({ directories: store.directories() });
           group = groups.save(input, discovered.sessions);
@@ -312,7 +313,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
           kind: 'opencode-tool-context', instanceId: input.instanceId, nativeMessageId: input.nativeMessageId, nativeUserMessageId: input.nativeUserMessageId,
         }));
       }
-      const assets = { '/restart-confirmation.mjs': ['restart-confirmation.mjs', 'text/javascript'], '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui-state.mjs': ['ui-state.mjs', 'text/javascript'], '/context-ring.mjs': ['context-ring.mjs', 'text/javascript'], '/island.html': ['island.html', 'text/html'], '/island.css': ['island.css', 'text/css'], '/island.mjs': ['island.mjs', 'text/javascript'], '/island-state.mjs': ['island-state.mjs', 'text/javascript'], '/island-layout.mjs': ['island-layout.mjs', 'text/javascript'], '/island-appearance.mjs': ['island-appearance.mjs', 'text/javascript'], '/spring.mjs': ['spring.mjs', 'text/javascript'], '/liquid-glass.mjs': ['liquid-glass.mjs', 'text/javascript'], '/slider-motion.mjs': ['slider-motion.mjs', 'text/javascript'], '/glass-segmented.mjs': ['glass-segmented.mjs', 'text/javascript'], '/island-settings.html': ['island-settings.html', 'text/html'], '/island-settings.css': ['island-settings.css', 'text/css'], '/island-settings.mjs': ['island-settings.mjs', 'text/javascript'], '/connection-guidance.mjs': ['connection-guidance.mjs', 'text/javascript'], '/maintenance-view.mjs': ['maintenance-view.mjs', 'text/javascript'], '/prompt-editor.mjs': ['prompt-editor.mjs', 'text/javascript'], '/peer-settings.mjs': ['peer-settings.mjs', 'text/javascript'], '/session-hook.mjs': ['session-hook.mjs', 'text/javascript'], '/prompt-templates.mjs': ['prompt-templates.mjs', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'] };
+      const assets = { '/restart-confirmation.mjs': ['restart-confirmation.mjs', 'text/javascript'], '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui-state.mjs': ['ui-state.mjs', 'text/javascript'], '/context-ring.mjs': ['context-ring.mjs', 'text/javascript'], '/island.html': ['island.html', 'text/html'], '/island.css': ['island.css', 'text/css'], '/island.mjs': ['island.mjs', 'text/javascript'], '/island-state.mjs': ['island-state.mjs', 'text/javascript'], '/island-layout.mjs': ['island-layout.mjs', 'text/javascript'], '/island-appearance.mjs': ['island-appearance.mjs', 'text/javascript'], '/spring.mjs': ['spring.mjs', 'text/javascript'], '/liquid-glass.mjs': ['liquid-glass.mjs', 'text/javascript'], '/slider-motion.mjs': ['slider-motion.mjs', 'text/javascript'], '/glass-segmented.mjs': ['glass-segmented.mjs', 'text/javascript'], '/reorder.mjs': ['reorder.mjs', 'text/javascript'], '/island-settings-pane.mjs': ['island-settings-pane.mjs', 'text/javascript'], '/connection-guidance.mjs': ['connection-guidance.mjs', 'text/javascript'], '/maintenance-view.mjs': ['maintenance-view.mjs', 'text/javascript'], '/prompt-editor.mjs': ['prompt-editor.mjs', 'text/javascript'], '/peer-settings.mjs': ['peer-settings.mjs', 'text/javascript'], '/session-hook.mjs': ['session-hook.mjs', 'text/javascript'], '/prompt-templates.mjs': ['prompt-templates.mjs', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'] };
       if (request.method === 'GET' && assets[url.pathname]) {
         const [filename, type] = assets[url.pathname];
         response.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });
