@@ -56,7 +56,19 @@ export function mountIslandSettings(container, bridge) {
   const show = (spec, node, number) => { node.textContent = (spec.format ? spec.format(number) : String(Math.round(number))) + spec.unit; };
 
   // ——— The page ———
-  const look = group(section('island-look', '外观'));
+  // The island as a whole, on or off. An older desktop app has no switch here
+  // (only the tray's).
+  let visible = true;
+  const showSection = section('island-show', ''), showRow = row(group(showSection), '显示灵动岛', '关闭后灵动岛不再显示，也不再读取屏幕；托盘菜单里也可以打开或关闭');
+  const showSwitch = make('button', 'switch'); showSwitch.type = 'button'; showSwitch.setAttribute('role', 'switch'); showSwitch.setAttribute('aria-label', '显示灵动岛');
+  showRow.append(showSwitch); showSection.querySelector('.settings-section-title').remove();
+  showSection.hidden = typeof bridge.setVisible !== 'function';
+  showSwitch.addEventListener('click', async () => {
+    visible = !visible; reflect({ keepFocused: true });
+    const saved = await bridge.setVisible(visible).catch(() => null);
+    if (typeof saved === 'boolean') { visible = saved; reflect({ keepFocused: true }); }
+  });
+  const lookSection = section('island-look', '外观'), look = group(lookSection);
   segmented(row(look, '材质'), 'material', '材质', [['classic', '经典'], ['glass', '液态玻璃']]);
   toggle(row(look, '设置时保持灵动岛展开', '方便边调边看'), 'previewWhileEditing', '设置时保持灵动岛展开');
 
@@ -108,8 +120,10 @@ export function mountIslandSettings(container, bridge) {
       if (!keepFocused || doc.activeElement !== range) { range.value = current[key]; paint(range); }
       show(spec, value, current[key]);
     }
+    showSwitch.setAttribute('aria-checked', String(visible));
     const isGlass = current.material === 'glass';
-    glassSection.classList.toggle('dimmed', !isGlass); glassSection.inert = !isGlass;
+    for (const node of [lookSection, snapSection, motionSection]) { node.classList.toggle('dimmed', !visible); node.inert = !visible; }
+    glassSection.classList.toggle('dimmed', !visible || !isGlass); glassSection.inert = !visible || !isGlass;
     const hold = controls.sliders.get('holdMs'); hold.range.disabled = !current.autoSnap; hold.wrap.classList.toggle('dimmed', !current.autoSnap);
   }
   function glassStatus(value) {
@@ -120,12 +134,13 @@ export function mountIslandSettings(container, bridge) {
   }
   bridge.onChange(value => { current = sanitizeAppearance(value); reflect({ keepFocused: true }); });
   bridge.onGlassStatus(glassStatus);
+  bridge.onVisible?.(on => { visible = on; reflect({ keepFocused: true }); });
   reflect();
   return {
     // Called when the page is shown or hidden.
     async visible(on) {
       shown = on;
-      if (on) { const initial = await bridge.get().catch(() => null); if (initial) { current = sanitizeAppearance(initial.settings); glassStatus(initial.glass); reflect(); } }
+      if (on) { const initial = await bridge.get().catch(() => null); if (initial) { current = sanitizeAppearance(initial.settings); if (typeof initial.visible === 'boolean') visible = initial.visible; glassStatus(initial.glass); reflect(); } }
       bridge.preview(on && current.previewWhileEditing);
     },
   };

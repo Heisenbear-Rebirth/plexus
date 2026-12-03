@@ -1,5 +1,6 @@
 import { setupPromptEditor } from './prompt-editor.mjs';
 import { mountIslandSettings } from './island-settings-pane.mjs';
+import { mountUpdates } from './updates-pane.mjs';
 import { setupRestartConfirmation } from './restart-confirmation.mjs';
 import { setupPeerSettings } from './peer-settings.mjs';
 import { setupSessionHook } from './session-hook.mjs';
@@ -494,13 +495,14 @@ const promptEditor = setupPromptEditor({ request, post, toast });
 
 // ——— Settings: one sheet, a tree of pages on the left, like System Settings ———
 // The island page exists only in the desktop app, which provides its bridge.
-const PANE_TITLES = { island: '灵动岛', prompts: '提示词', peer: '通信', connection: '连接', about: '关于' };
-const islandBridge = window.plexusIslandSettings || null;
-let islandPane = null, settingsPane = null;
+const PANE_TITLES = { island: '灵动岛', prompts: '提示词', peer: '通信', connection: '连接', updates: '软件更新', about: '关于' };
+const islandBridge = window.plexusIslandSettings || null, updatesBridge = window.plexusUpdates || null;
+let islandPane = null, updatesPane = null, settingsPane = null;
 for (const node of document.querySelectorAll('#settings-tree [data-desktop-only]')) node.hidden = !islandBridge;
+for (const node of document.querySelectorAll('#settings-tree [data-updates-only]')) node.hidden = !updatesBridge;
 function renderAbout() { $('about-root').textContent = state.config?.installationDirectory ? 'Plexus 目录：' + state.config.installationDirectory : ''; }
 function showSettings(pane = islandBridge ? 'island' : 'prompts', section = null) {
-  if (pane === 'island' && !islandBridge) pane = 'prompts';
+  if ((pane === 'island' && !islandBridge) || (pane === 'updates' && !updatesBridge) || !PANE_TITLES[pane]) pane = 'prompts';
   const dialog = $('settings-dialog'); if (!dialog.open) dialog.showModal();
   if (pane !== settingsPane) {
     settingsPane = pane;
@@ -509,6 +511,7 @@ function showSettings(pane = islandBridge ? 'island' : 'prompts', section = null
     for (const item of document.querySelectorAll('#settings-tree > li')) item.classList.toggle('open', item.dataset.pane === pane);
     $('settings-pane-title').textContent = PANE_TITLES[pane];
     if (pane === 'island') islandPane ||= mountIslandSettings($('pane-island'), islandBridge);
+    if (pane === 'updates') { updatesPane ||= mountUpdates($('pane-updates'), updatesBridge); void updatesPane.visible(true); }
     if (pane === 'prompts') void promptEditor.load();
     if (pane === 'peer') void peerSettings.load();
     if (pane === 'about') renderAbout();
@@ -528,3 +531,13 @@ $('prompt-navigation').addEventListener('click', () => showSettings('prompts'));
 $('settings-dialog').addEventListener('close', () => { settingsPane = null; void islandPane?.visible(false); });
 $('opencode-help').addEventListener('click', () => showConnectionHelp('opencode'));
 islandBridge?.onOpen(pane => showSettings(pane));
+// A downloaded update shows as a badge on the gear and on Software Update,
+// like System Settings; the desktop app says when it has just been updated.
+function markUpdate(update) { const ready = update?.phase === 'ready'; $('updates-badge').hidden = !ready; $('open-settings').classList.toggle('has-badge', ready); }
+if (updatesBridge) {
+  updatesBridge.onState(markUpdate); void updatesBridge.get().then(markUpdate).catch(() => {});
+  updatesBridge.onNotice(text => toast(text));
+  $('about-update-text').textContent = 'Plexus 会从 GitHub Releases 获取新版本。';
+  const link = $('about-update-link'); link.textContent = '软件更新'; link.removeAttribute('target');
+  link.addEventListener('click', event => { event.preventDefault(); showSettings('updates'); });
+}

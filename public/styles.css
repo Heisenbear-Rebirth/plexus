@@ -653,6 +653,23 @@ dialog[open]::backdrop { opacity: 1; }
 .icon-peer { background: linear-gradient(180deg, #3fd36b, #24a14a); }
 .icon-connection { background: linear-gradient(180deg, #ffb340, #f08a00); }
 .icon-about { background: linear-gradient(180deg, #a1a1a6, #7c7c80); }
+.icon-updates { background: linear-gradient(180deg, #7d7aff, #5856d6); }
+.settings-icon svg .icon-stroke { fill: none; }
+/* A downloaded update: a count on Software Update and a dot on the gear. */
+.settings-badge { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--red); color: #fff; font-size: .6875rem; font-weight: 600; line-height: 18px; text-align: center; }
+.settings-badge[hidden] { display: none; }
+.settings-button { position: relative; }
+.settings-button.has-badge::after { content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 2px var(--material-strong, #fff); }
+.update-status { align-items: flex-start; }
+.update-copy { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.update-copy p.warn { color: var(--orange); }
+.update-status.busy strong::after { content: ""; display: inline-block; width: 11px; height: 11px; margin-left: 8px; vertical-align: -1px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: update-spin 800ms linear infinite; }
+@keyframes update-spin { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: reduce) { .update-status.busy strong::after { animation-duration: 2.4s; } }
+.update-progress { width: 100%; max-width: 360px; height: 6px; margin: 8px 0 2px; border-radius: 3px; background: var(--fill-2); overflow: hidden; }
+.update-progress[hidden], .update-notes[hidden] { display: none; }
+.update-progress span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transform: scaleX(var(--progress, 0)); transition: transform 300ms ease-out; }
+.update-notes { justify-self: start; margin-top: 4px; text-decoration: none; }
 .settings-children { display: none; padding: 2px 0 8px 32px; }
 .settings-tree > li.open > .settings-children { display: flex; flex-direction: column; gap: 1px; }
 .settings-child, .settings-children .prompt-tab { width: 100%; text-align: left; padding: 5px 10px; border-radius: 7px; font-size: .78rem; color: var(--ink-2); }

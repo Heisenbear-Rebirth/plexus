@@ -41,6 +41,7 @@
           <nav id="prompt-navigation" class="settings-children prompt-navigation" role="tablist" aria-label="提示词分类" aria-orientation="vertical"></nav></li>
         <li data-pane="peer"><button type="button" class="settings-item" data-pane="peer"><span class="settings-icon icon-peer" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3.5 7h11l-3-3M16.5 13h-11l3 3" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>通信</button></li>
         <li data-pane="connection"><button type="button" class="settings-item" data-pane="connection"><span class="settings-icon icon-connection" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M8 12l4-4M7 9.5 5.5 11a2.5 2.5 0 0 0 3.5 3.5L10.5 13M13 10.5 14.5 9A2.5 2.5 0 0 0 11 5.5L9.5 7" fill="none" stroke-width="1.8" stroke-linecap="round"/></svg></span>连接</button></li>
+        <li data-pane="updates" data-updates-only hidden><button type="button" class="settings-item" data-pane="updates"><span class="settings-icon icon-updates" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.8v8.4m0 0-3.4-3.4m3.4 3.4 3.4-3.4M4.8 15.8h10.4" class="icon-stroke" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span>软件更新<span id="updates-badge" class="settings-badge" aria-label="有可安装的更新" hidden>1</span></button></li>
         <li data-pane="about"><button type="button" class="settings-item" data-pane="about"><span class="settings-icon icon-about" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="6" r="1.4"/><rect x="8.9" y="8.6" width="2.2" height="6.4" rx="1.1"/></svg></span>关于</button></li>
       </ul>
     </nav>
@@ -67,10 +68,11 @@
           <div class="setting-row"><div><strong>OpenCode</strong><p>需要在 OpenCode 里启用 Plexus 插件。</p></div><button id="opencode-help" class="button" type="button">接入说明</button></div>
         </div>
       </div>
+      <div id="pane-updates" class="settings-pane" data-pane="updates" hidden></div>
       <div id="pane-about" class="settings-pane" data-pane="about" hidden>
         <div class="settings-group">
           <div class="setting-row"><div><strong>Plexus</strong><p id="about-root" class="small muted"></p></div><span id="version" class="version"></span></div>
-          <div class="setting-row"><div><strong>更新</strong><p>新版本发布在 GitHub Releases。</p></div><a class="button" href="https://github.com/Heisenbear-Rebirth/plexus/releases" target="_blank" rel="noreferrer">查看版本</a></div>
+          <div class="setting-row"><div><strong>更新</strong><p id="about-update-text">新版本发布在 GitHub Releases。</p></div><a id="about-update-link" class="button" href="https://github.com/Heisenbear-Rebirth/plexus/releases" target="_blank" rel="noreferrer">查看版本</a></div>
         </div>
       </div>
     </section>

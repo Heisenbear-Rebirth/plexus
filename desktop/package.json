@@ -1,7 +1,7 @@
 {
   "name": "plexus-desktop",
   "productName": "Plexus",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Plexus desktop app: management window, tray and a Dynamic Island for local AI coding sessions.",
   "author": "Heisenbear-Rebirth",
@@ -12,6 +12,9 @@
     "icons": "electron scripts/make-icons.mjs",
     "dist": "electron-builder --win nsis --x64"
   },
+  "dependencies": {
+    "electron-updater": "6.8.12"
+  },
   "devDependencies": {
     "electron": "45.6.0",
     "electron-builder": "26.18.0"
@@ -21,7 +24,7 @@
     "productName": "Plexus",
     "executableName": "Plexus",
     "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.mjs", "island-dock.mjs", "backdrop-stream.mjs", "preload.cjs", "island-preload.cjs", "build/icon.ico", "build/tray.png", "build/tray@2x.png", "package.json"],
+    "files": ["main.mjs", "island-dock.mjs", "backdrop-stream.mjs", "updates.mjs", "preload.cjs", "island-preload.cjs", "build/icon.ico", "build/tray.png", "build/tray@2x.png", "package.json"],
     "extraResources": [
       { "from": "../bin", "to": "plexus/bin", "filter": ["*.mjs"] },
       { "from": "../src", "to": "plexus/src" },
@@ -32,6 +35,7 @@
       { "from": "../package.json", "to": "plexus/package.json" },
       { "from": "../README.md", "to": "plexus/README.md" }
     ],
+    "publish": [{ "provider": "github", "owner": "Heisenbear-Rebirth", "repo": "plexus", "releaseType": "release" }],
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }],
       "icon": "build/icon.ico",
