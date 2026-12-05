@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { islandState, visibleSessions, islandAlerts, percentOf } from '../public/island-state.mjs';
+import { islandState, visibleSessions, islandAlerts, percentOf, keepOrder, messageAlert } from '../public/island-state.mjs';
+import { usageView } from '../public/ui-state.mjs';
 import { ringLevel } from '../public/context-ring.mjs';
 
 const now = Date.parse('2026-12-02T14:00:00Z');
@@ -55,4 +56,57 @@ test('ring levels follow the two thresholds', () => {
   assert.equal(ringLevel(50, { soft: 50, hard: 80 }), 'warm');
   assert.equal(ringLevel(85, { soft: 50, hard: 80 }), 'high');
   assert.equal(ringLevel(null), 'unknown');
+});
+
+test('rows keep their places whatever their state does; newcomers join at the end; a short absence keeps the place', () => {
+  const order = new Map(), e = (address, state) => ({ address, state });
+  assert.deepEqual(keepOrder([e('a', 'attention'), e('b', 'running'), e('c', 'idle')], order, now).map(x => x.address), ['a', 'b', 'c'], 'the first reading keeps the given order');
+  // States change and the priority sort would reshuffle them; the rows stay put.
+  assert.deepEqual(keepOrder([e('c', 'attention'), e('a', 'idle'), e('b', 'running')], order, now + 1000).map(x => x.address), ['a', 'b', 'c']);
+  assert.deepEqual(keepOrder([e('d', 'attention'), e('b', 'running'), e('a', 'idle')], order, now + 2000).map(x => x.address), ['a', 'b', 'd'], 'a newcomer joins at the end');
+  assert.deepEqual(keepOrder([e('c', 'running'), e('d', 'idle'), e('a', 'idle')], order, now + 3000).map(x => x.address), ['a', 'c', 'd'], 'c gets its old place back');
+  keepOrder([e('a', 'idle')], order, now + 3000 + 600001);
+  assert.deepEqual([...order.keys()], ['a'], 'places of sessions gone longer than ten minutes are forgotten');
+  assert.deepEqual(keepOrder([e('c', 'idle'), e('a', 'idle')], order, now + 3000 + 600002).map(x => x.address), ['a', 'c']);
+});
+
+test('a session without a current reading shows the last one kept, on the island and on the page', () => {
+  const [entry] = visibleSessions([{ ...sample('antigravity', 'kept', { runtime: { connected: true, activity: 'idle' } }), lastUsage: { usedTokens: 30, contextWindowTokens: 120 } }], now);
+  assert.equal(entry.percent, 25);
+  assert.deepEqual(usageView({ usage: null, lastUsage: { usedTokens: 30, contextWindowTokens: 120 } }), { usage: { usedTokens: 30, contextWindowTokens: 120 }, percent: 25, stale: true });
+  assert.equal(usageView({ usage: { usedPercent: 40 }, lastUsage: { usedTokens: 1, contextWindowTokens: 2 } }).stale, false, 'a current reading wins');
+  assert.deepEqual(usageView(null), { usage: null, percent: null, stale: false });
+});
+
+test('a message shows once, only while fresh, only between two named ends, and not when it failed', () => {
+  const seen = new Set(), message = (id, extra = {}) => ({ id, status: 'pending', createdAt: at(0), from: { client: 'claude', name: 'A', address: 'claude:a' }, to: { client: 'codex', name: 'B', address: 'codex:b' }, ...extra });
+  assert.deepEqual(messageAlert(message('m1'), seen, now), { from: message('m1').from, to: message('m1').to, external: false });
+  assert.equal(messageAlert(message('m1', { status: 'submitted' }), seen, now), null, 'the update of a message already shown');
+  assert.equal(messageAlert(message('m2', { createdAt: at(5) }), seen, now), null, 'an old message whose status changed');
+  assert.equal(messageAlert(message('m3', { status: 'failed' }), seen, now), null);
+  assert.equal(messageAlert({ id: 'm4' }, seen, now), null, 'an older service sends the id only');
+  assert.equal(messageAlert(message('m5', { external: true }), seen, now).external, true);
+  for (let i = 0; i < 300; i++) messageAlert(message('x' + i), seen, now);
+  assert.ok(seen.size <= 200, 'remembers a bounded number of ids');
+});
+
+test('a message event names who wrote to whom, never what', async t => {
+  const { mkdtemp, rm } = await import('node:fs/promises'), { join } = await import('node:path'), { tmpdir } = await import('node:os');
+  const { startServer } = await import('../src/http-server.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'plexus-message-event-'));
+  const server = await startServer({ root, port: 0, startMonitoring: false });
+  const controller = new AbortController();
+  t.after(async () => { controller.abort(); await server.close(); await rm(root, { recursive: true, force: true }); });
+  const response = await fetch(server.url + '/api/events', { signal: controller.signal }), reader = response.body.getReader();
+  await reader.read(); // ": connected"
+  const party = (client, id, name) => ({ client, id, name, cwd: root, address: `${client}:${id}` });
+  const record = { id: 'msg-1', createdAt: new Date().toISOString(), status: 'pending', from: party('claude', 'aaaaaaaa', '评审'), to: party('codex', 'bbbbbbbb', '实现'), text: 'secret body' };
+  server.store.create(record); server.service.onMessage(record.id);
+  let text = '';
+  while (!text.includes('\n\n')) text += new TextDecoder().decode((await reader.read()).value);
+  assert.match(text, /^event: message\n/);
+  const data = JSON.parse(text.split('\n').find(line => line.startsWith('data: ')).slice(6));
+  assert.deepEqual(data, { id: 'msg-1', status: 'pending', createdAt: record.createdAt,
+    from: { client: 'claude', name: '评审', address: 'claude:aaaaaaaa' }, to: { client: 'codex', name: '实现', address: 'codex:bbbbbbbb' } });
+  assert.doesNotMatch(text, /secret body/);
 });

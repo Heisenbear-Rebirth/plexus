@@ -26,3 +26,28 @@ for (const pausedState of ['needs_attention', 'user_intervened']) test(`monitor 
   assert.deepEqual(store.cycle(cycle.id), cycle);
   assert.equal(store.mailbox(sessionKey(session)).locked_cycle, cycle.id);
 });
+
+test('a session that loses its reading keeps the last one apart, saved, and decisions never use it', async t => {
+  const root = await mkdtemp(join(resolve('.plexus'), 'monitor-last-usage-'));
+  const dataDirectory = join(root, '.plexus'), session = { client: 'antigravity', id: randomUUID(), cwd: root, live: true };
+  let store = await new ManagementStore(dataDirectory).init(), connected = true;
+  const reading = { usedTokens: 60000, contextWindowTokens: 200000, measuredAt: '2026-12-05T01:00:00.000Z' };
+  const factory = () => ({ status: async () => connected ? { connected: true, activity: 'idle', usage: reading } : { connected: false, activity: 'offline' }, close() {} });
+  let monitor = new ContextMonitor({ store, service: { sessions: async () => ({ sessions: [] }) }, runtimeFactory: factory });
+  t.after(async () => { monitor.close(); store.close(); assert.ok(root.startsWith(resolve('.plexus') + sep)); await rm(root, { recursive: true, force: true }); });
+  await monitor.sample(session);
+  assert.deepEqual(store.getSnapshot(session).usage, reading); assert.equal(store.getSnapshot(session).lastUsage, undefined);
+  connected = false; await monitor.sample(session);
+  let saved = store.getSnapshot(session);
+  assert.equal(saved.usage, null, 'no current reading is invented');
+  assert.deepEqual(saved.lastUsage, reading, 'the last reading is kept with its own time');
+  assert.notEqual(saved.decision.action, 'trigger');
+  // Still there after the service restarts, and after more readings that find nothing.
+  monitor.close(); store.close();
+  store = await new ManagementStore(dataDirectory).init(); monitor = new ContextMonitor({ store, service: { sessions: async () => ({ sessions: [] }) }, runtimeFactory: factory });
+  await monitor.sample(session); await monitor.sample(session);
+  assert.deepEqual(store.getSnapshot(session).lastUsage, reading);
+  // A new reading replaces it.
+  connected = true; await monitor.sample(session);
+  saved = store.getSnapshot(session); assert.deepEqual(saved.usage, reading); assert.equal(saved.lastUsage, undefined);
+});

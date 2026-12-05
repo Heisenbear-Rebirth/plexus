@@ -10,7 +10,7 @@ import { attachSliderMotion } from './slider-motion.mjs';
 import { attachGlassSegmented } from './glass-segmented.mjs';
 import { enableReorder } from './reorder.mjs';
 let { maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = await import('./maintenance-view.mjs');
-import { addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking, claudeAttachHint } from './ui-state.mjs';
+import { usageView, addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking, claudeAttachHint } from './ui-state.mjs';
 const $ = id => document.getElementById(id);
 setupMotion();
 const state = { config: null, codex: null, online: true, mode: 'directories', directories: [], groups: [], sessions: [],
@@ -124,6 +124,18 @@ function focusAddressFromHash(){const match=/^#session=(.+)$/.exec(location.hash
   if(state.mode!=='directories')setMode('directories');const project=state.directories.find(d=>session.directoryIds?.includes(d.id));if(project)selectProject(project,address);}
 window.addEventListener('hashchange',focusAddressFromHash);
 function matchesSearch(s, query) { return !query || [name(s),s.id,s.cwd,clientName(s.client)].some(v => String(v||'').toLocaleLowerCase().includes(query)); }
+// Beside each session's name: a small ring of how full its context is (the
+// last reading before it closed, dimmed, if there is no current one), with
+// the session's state as the dot in the middle.
+function sessionMark(session){
+  const state=connected(session)?activity(session):'disconnected',view=usageView(session.monitoring),mark=el('span','session-mark '+state);
+  const policy=session.policy,fallback={softPercent:50,hardPercent:80,...state.config?.policyDefaults?.[session.client]};
+  const ring=createContextRing(document,'上下文占用',{core:true});
+  updateContextRing(ring,view.percent,{soft:policy?.softPercent??fallback.softPercent,hard:policy?.hardPercent??fallback.hardPercent});
+  if(view.stale)ring.classList.add('stale');
+  ring.setAttribute('aria-label',(view.percent===null?'上下文占用未知':'上下文占用 '+view.percent.toFixed(0)+'%'+(view.stale?'（断开前）':''))+' · '+(activities[state]||'未连接'));
+  mark.append(ring);return mark;
+}
 function renderNavigation() {
   if (state.reordering) return; // a lifted row is being dragged; redraw when it lands
   const target = $('directory-tree'), scroll = target.scrollTop, tree = el('div'), query = $('session-search').value.trim().toLocaleLowerCase();
@@ -152,7 +164,7 @@ function renderNavigation() {
       const row=button('','session-link',()=>selectProject(project,addressOf(session)));row.dataset.address=addressOf(session);
       row.setAttribute('aria-current',String(active&&state.selectedAddress===addressOf(session)));row.setAttribute('aria-label',name(session)+' · '+clientName(session.client));
       row.title=name(session)+'\n'+session.cwd+'\n'+(activities[activity(session)]||'待确认');
-      row.append(el('span','dot '+(connected(session)?activity(session):'disconnected')),el('span','session-title',name(session)),el('span','session-client',clientName(session.client)));
+      row.append(sessionMark(session),el('span','session-title',name(session)),el('span','session-client',clientName(session.client)));
       if(state.mode!=='custom'){list.append(row);continue;}
       // In a custom group a member can be removed here, and moved by a long press.
       row.title+='\n长按拖动可调整顺序';
@@ -216,8 +228,8 @@ function renderProjectOverview() {
   const cards=el('div','member-grid');
   for(const session of shown){
     const card=button('','member-card',()=>selectProject(project,addressOf(session))),top=el('span','member-card-title');card.dataset.address=addressOf(session);
-    top.append(el('span','dot '+(connected(session)?activity(session):'disconnected')),el('strong','',name(session)),el('span','session-client',clientName(session.client)));
-    const foot=el('span','member-card-footer'),u=session.monitoring?.usage,p=u?.contextWindowTokens>0&&Number.isFinite(u.usedTokens)?(u.usedTokens*100/u.contextWindowTokens).toFixed(1)+'% 上下文':openCodeContextState(session)?.label||'上下文待确认';
+    top.append(sessionMark(session),el('strong','',name(session)),el('span','session-client',clientName(session.client)));
+    const foot=el('span','member-card-footer'),view=usageView(session.monitoring),p=view.percent!==null?view.percent.toFixed(1)+'% 上下文'+(view.stale?'（断开前）':''):openCodeContextState(session)?.label||'上下文待确认';
     foot.append(el('span','',session.missing?'暂未发现':activities[activity(session)]||'待确认'),el('span','',p));card.append(top,el('span','member-path',session.cwd),foot);cards.append(card);
   }
   if(!shown.length)cards.append(el('p','section-note',state.connectedOnly?'没有已连接的成员。可以关闭左侧“已连接”筛选。':'这里还没有成员。编辑分组来选择会话，或添加包含会话的目录。'));
@@ -281,18 +293,18 @@ function buildCard(session){
   extra.append(cycle,actions);card.append(extra,summary,controls);state.cards.set(key,{badge,amount,tokens,model,meter,ring,freshness,toggle,fields,saveStatus,validation,retry,cycle,thresholdSettings,thresholdSummary,contextTitle,contextHint,start,signature:null});return card;
 }
 function refreshCards(){
-  for(const [key,card]of state.cards){const session=members().find(s=>addressOf(s)===key);if(!session)continue;const value=editor(session),u=session.monitoring?.usage,r=session.monitoring?.runtime,a=activity(session),p=Number.isFinite(u?.usedTokens)&&u.contextWindowTokens>0?u.usedTokens*100/u.contextWindowTokens:null;
-    setText(card.badge,activities[a]||'待确认');card.badge.className='activity-badge '+a;if(p===null){cancelAnimationFrame(card.amount.countFrame);card.amount.countFrame=0;setText(card.amount,'—');}else if(!retarget(card.amount,p))setText(card.amount,p.toFixed(1)+'%');card.amount.className='usage-number '+(p>=value.draft.hardPercent?'high':p>=value.draft.softPercent?'warm':'');
+  for(const [key,card]of state.cards){const session=members().find(s=>addressOf(s)===key);if(!session)continue;const value=editor(session),view=usageView(session.monitoring),u=view.usage,r=session.monitoring?.runtime,a=activity(session),p=view.percent;
+    setText(card.badge,activities[a]||'待确认');card.badge.className='activity-badge '+a;if(p===null){cancelAnimationFrame(card.amount.countFrame);card.amount.countFrame=0;setText(card.amount,'—');}else if(!retarget(card.amount,p))setText(card.amount,p.toFixed(1)+'%');card.amount.className='usage-number '+(view.stale?'stale':p>=value.draft.hardPercent?'high':p>=value.draft.softPercent?'warm':'');
     const contextState=openCodeContextState(session);if(contextState){setText(card.contextTitle,contextState.label);setText(card.contextHint,contextState.detail);}
     if(session.client==='opencode'){
       card.toggle.disabled=Boolean(session.missing)||r?.capabilities?.automaticMaintenance!==true&&!value.draft.autoCompress;
       card.toggle.title=card.toggle.disabled?'等待已接入维护能力的原生插件':'';
     }
     setText(card.tokens,Number.isFinite(u?.usedTokens)?u.usedTokens.toLocaleString()+' / '+(u.contextWindowTokens>0?u.contextWindowTokens.toLocaleString():'容量未知')+' tokens':contextState?.label||'等待有效上下文统计');setText(card.model,r?.model||u?.model||'模型待确认');
-    updateContextRing(card.ring,p,{soft:Number(value.draft.softPercent),hard:Number(value.draft.hardPercent)});
+    updateContextRing(card.ring,p,{soft:Number(value.draft.softPercent),hard:Number(value.draft.hardPercent)});card.ring.classList.toggle('stale',view.stale);
     // The first reading fills the ring from empty and counts the figure up.
     if(p!==null&&!card.filled){card.filled=true;requestAnimationFrame(()=>{fillContextRing(card.ring,{delay:60});countTo(card.amount,p,{delay:60,duration:560,format:n=>n.toFixed(1)+'%'});});}card.meter.hidden=p===null;card.meter.value=p===null?0:Math.min(100,p);card.meter.low=value.draft.softPercent;card.meter.high=value.draft.hardPercent;card.meter.optimum=0;
-    setText(card.freshness,(r?.connected?(u?'最近统计 · ':'状态检查 · '):'离线快照 · ')+timestamp(u?.measuredAt||u?.queriedAt||u?.observedAt||session.monitoring?.observedAt)+(u?.historyChangedAfterMeasurement?' · 上下文已有后续变化':''));card.toggle.setAttribute('aria-checked',String(value.draft.autoCompress));
+    setText(card.freshness,(view.stale?'断开前的统计 · ':r?.connected?(u?'最近统计 · ':'状态检查 · '):'离线快照 · ')+timestamp(u?.measuredAt||u?.queriedAt||u?.observedAt||session.monitoring?.observedAt)+(u?.historyChangedAfterMeasurement?' · 上下文已有后续变化':''));card.toggle.setAttribute('aria-checked',String(value.draft.autoCompress));
     for(const[field,control]of Object.entries(card.fields))if(!value.editing&&document.activeElement!==control.input&&document.activeElement!==control.range){control.input.value=Number.isFinite(Number(value.draft[field]))?value.draft[field]:'';control.range.value=value.draft[field];paintRange(control.range);}
     setText(card.saveStatus,({saved:'已保存',saving:'保存中…',editing:'编辑中',error:'保存失败'})[value.status]||'');card.saveStatus.className='save-status '+value.status;card.validation.hidden=!value.error;setText(card.validation,value.error||'');card.retry.hidden=value.status!=='error';
     setText(card.thresholdSummary,'空闲 '+value.draft.softPercent+'% · 优先 '+value.draft.hardPercent+'%');

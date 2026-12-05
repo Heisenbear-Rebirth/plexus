@@ -6,7 +6,7 @@
 // Elements are kept per session and updated in place, so rings glide to new
 // values and nothing restarts on a refresh.
 import { createContextRing, updateContextRing, fillContextRing, countTo, retarget } from './context-ring.mjs';
-import { visibleSessions, islandAlerts, clientApp } from './island-state.mjs';
+import { visibleSessions, islandAlerts, clientApp, keepOrder, messageAlert } from './island-state.mjs';
 import { islandRect, growthOf, orientationOf, previewLayout, dragTracker, PILL } from './island-layout.mjs';
 import { Spring, springEasing } from './spring.mjs';
 import { DEFAULTS, REFRESH, sanitizeAppearance, glassUniforms } from './island-appearance.mjs';
@@ -68,7 +68,8 @@ function renderCompact() {
   const attention = list.filter(e => e.state === 'attention'), working = list.filter(e => ['running', 'maintaining'].includes(e.state));
   const idle = list.filter(e => e.state === 'idle'), lead = $('compact-leading'), label = $('compact-label');
   label.classList.toggle('attention', online && attention.length > 0);
-  const pool = online ? (attention.length ? [...attention, ...working] : working) : [], shown = pool.slice(0, 3), arrived = [];
+  const pool = online ? [...attention, ...working] : [], picked = new Set(pool.slice(0, 3).map(e => e.address)), arrived = [];
+  const shown = list.filter(e => picked.has(e.address));
   const nodes = shown.map(entry => {
     let wrap = compactRings.get(entry.address);
     if (!wrap) { wrap = makeRing({ core: true }); wrap.querySelector('svg').classList.add('mini-ring'); compactRings.set(entry.address, wrap); arrived.push(wrap); }
@@ -77,7 +78,8 @@ function renderCompact() {
   // A session that joins the pill fills its ring as it arrives.
   if (arrived.length) requestAnimationFrame(() => playFill(arrived, 60));
   for (const key of compactRings.keys()) if (!shown.some(e => e.address === key)) compactRings.delete(key);
-  if (!nodes.length) { nodes.push(make('span', 'brand-mark')); if (online && idle.length) nodes.push(make('span', 'idle-dot')); }
+  // Nothing working: the Plexus mark, and the label says how many are idle.
+  if (!nodes.length) nodes.push(make('span', 'brand-mark'));
   if (nodes.length !== lead.children.length || nodes.some((node, i) => lead.children[i] !== node)) lead.replaceChildren(...nodes);
   setText(label, !online ? 'Plexus 未连接' : attention.length ? `${attention.length} 个等你确认` : working.length ? `${working.length} 个工作中` : idle.length ? `${idle.length} 个空闲` : 'Plexus');
   setText($('compact-more'), pool.length > shown.length ? `+${pool.length - shown.length}` : '');
@@ -121,19 +123,24 @@ function renderExpanded() {
 let alertRing = null;
 function renderAlert() {
   if (!alert) return;
-  const entry = { ...(list.find(e => e.address === alert.address) || alert.entry) };
+  const entry = { ...(list.find(e => e.address === alert.entry.address) || alert.entry) };
   if (alert.kind === 'attention') entry.state = 'attention';
   if (!alertRing) { alertRing = makeRing({ percent: true }); $('alert-ring').replaceChildren(alertRing); }
+  $('alert-ring').classList.toggle('as-brand', alert.kind === 'message' && !list.some(e => e.address === alert.entry.address));
   updateRing(alertRing, entry);
   setText($('alert-title'), entry.name);
-  setText($('alert-detail'), alert.kind === 'done' ? `${CLIENT[entry.client] || ''} · 这一轮已完成` : `${CLIENT[entry.client] || ''} · ${detailOf({ ...entry, state: alert.kind })}`);
-  const badge = $('alert-badge'); badge.className = 'alert-badge ' + alert.kind; setText(badge, { done: '完成', attention: '需要你', maintaining: '整理中' }[alert.kind]);
+  setText($('alert-detail'), alert.kind === 'message' ? `发给 ${alert.to.name}${CLIENT[alert.to.client] ? ' · ' + CLIENT[alert.to.client] : ''}`
+    : alert.kind === 'done' ? `${CLIENT[entry.client] || ''} · 这一轮已完成` : `${CLIENT[entry.client] || ''} · ${detailOf({ ...entry, state: alert.kind })}`);
+  const badge = $('alert-badge'); badge.className = 'alert-badge ' + alert.kind; setText(badge, { done: '完成', attention: '需要你', maintaining: '整理中', message: '发信' }[alert.kind]);
 }
 
 // ——— Settings ———
 // The desktop app sends the island settings; without it the defaults apply.
 let appearance = sanitizeAppearance(DEFAULTS), uniforms = glassUniforms(appearance);
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)'), reducedTransparency = matchMedia('(prefers-reduced-transparency: reduce)');
+// The glass follows the material chosen here, not Windows' "transparency
+// effects" switch: energy saver turns that off by itself, which made the
+// island go dark without anyone choosing it. Classic is the opaque choice.
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 // ——— Springs ———
 // Every motion of the shape is an Apple spring (duration and bounce, see
@@ -216,16 +223,18 @@ function settle() {
 }
 function render() { renderCompact(); renderExpanded(); renderAlert(); settle(); }
 function applyLayout(next) {
-  const first = !layout, display = layout?.display?.id;
+  const first = !layout, display = displayKey(layout?.display);
   layout = next; floating = false;
   // The window may glide to its new dock now; keep following it.
   motionUntil = Math.max(motionUntil, performance.now() + 1200);
   island.classList.remove('waiting');
   settle(); placed = true;
   if (first) island.classList.add('ready');
-  // Docked on another display: the glass reads that display instead.
-  if (glass && next.display?.id !== display) void startCapture();
+  // Docked on another display, or this one changed size or scale: the glass
+  // reads it afresh, or the backdrop would sit in the wrong place.
+  if (glass && appearance.material === 'glass' && displayKey(next.display) !== display) void startCapture();
 }
+const displayKey = d => d ? [d.id, d.bounds?.x, d.bounds?.y, d.bounds?.width, d.bounds?.height, d.scaleFactor].join(',') : '';
 
 // ——— The frame loop: springs, the window's own motion, the glass ———
 // Runs only while something moves or the glass has a new backdrop frame.
@@ -307,27 +316,52 @@ function ensureGlass() {
   try { glass = createLiquidGlass(canvas); glass.resize(440, 560, devicePixelRatio); return true; }
   catch (error) { glass = null; desktop?.reportGlass?.({ ok: false, reason: 'webgl', detail: String(error.message || error) }); return false; }
 }
-function stopCapture() {
+// `keep` leaves the last backdrop on the glass until the next start sends a
+// new one, so restarting never flashes the flat grey of a glass with nothing
+// behind it.
+function stopCapture({ keep = false } = {}) {
   if (!capture) return;
   if (capture.native) desktop.backdropStop();
   else { capture.stream.getTracks().forEach(track => track.stop()); capture.video.srcObject = null; }
-  capture = null; glass?.clearSource();
+  capture = null; if (!keep) glass?.clearSource();
 }
 if (desktop?.onBackdropFrame) {
   desktop.onBackdropFrame(frame => {
     if (!capture?.native || !glass) return;
     const scale = capture.display.scaleFactor;
     glass.uploadPixels(frame.pixels, frame.columns, frame.rows, { scale: scale / frame.step, origin: [frame.x / scale, frame.y / scale], bgra: true });
-    glassFrame = true; wake();
+    glassFrame = true; retryDelay = 0; wake();
   });
-  // The reader stopped (no duplication on this machine, a driver reset…):
-  // carry on with Chromium's capture.
+  // The reader stopped: the display changed, the GPU reset, the screen was
+  // locked, or this machine cannot duplicate the screen. It is started again
+  // first; one that keeps stopping gives way to Chromium's capture. The last
+  // backdrop stays on the glass meanwhile.
   desktop.onBackdropLost(status => {
     if (!capture?.native) return;
-    capture = null; glass?.clearSource();
-    if (glass && appearance.material === 'glass') void startCapture({ native: false, reason: status?.detail });
+    capture = null;
+    const now = performance.now(); nativeLosses = nativeLosses.filter(at => now - at < 60000); nativeLosses.push(now);
+    const native = nativeLosses.length <= 2;
+    setTimeout(() => { if (glass && appearance.material === 'glass' && !capture) void startCapture({ native, reason: status?.detail }); }, native ? 1200 : 0);
   });
 }
+// The desktop app asks for a fresh start after sleep, unlocking the screen
+// and display changes, when a reader that did not stop may have gone quiet.
+desktop?.onBackdropRestart?.(() => { if (glass && appearance.material === 'glass') void startCapture(); });
+// A start that found nothing to read is tried again, waiting longer each time
+// (2 s up to a minute); a check every few seconds also revives a glass whose
+// drawing context was lost and restarts a start that never sent a backdrop.
+let retryTimer = null, retryDelay = 0, nativeLosses = [];
+function retryCapture() {
+  if (retryTimer || appearance.material !== 'glass' || !desktop) return;
+  retryDelay = Math.min(60000, retryDelay ? retryDelay * 2 : 2000);
+  retryTimer = setTimeout(() => { retryTimer = null; if (appearance.material === 'glass' && !capture && !startCapture.running) void startCapture(); }, retryDelay);
+}
+setInterval(() => {
+  if (appearance.material !== 'glass' || !desktop || startCapture.running) return;
+  if (glass?.lost) { stopCapture(); if (ensureGlass()) { void startCapture(); wake(); } return; }
+  if (!capture) retryCapture();
+  else if (!glass?.hasSource && performance.now() - capture.startedAt > 6000) void startCapture();
+}, 3000);
 // One start at a time; a newer start replaces the reader in the desktop app,
 // so an older one that finds itself superseded just steps aside.
 async function startCapture(options) {
@@ -337,17 +371,17 @@ async function startCapture(options) {
   if (startCapture.again) { const next = startCapture.again; startCapture.again = null; void startCapture(next); }
 }
 async function beginCapture({ native = true, reason = '' } = {}) {
-  stopCapture();
+  stopCapture({ keep: true });
   const token = Symbol('capture'); startCapture.token = token;
   if (native && desktop?.backdropStart) {
     const started = await desktop.backdropStart().catch(() => null);
     if (startCapture.token !== token) return;
     if (started?.display && glass) {
-      capture = { native: true, display: started.display, region: null, rate: 0 };
+      capture = { native: true, display: started.display, region: null, rate: 0, startedAt: performance.now() };
       tuneCapture(); requestRegion(); desktop.reportGlass?.({ ok: true, reason: 'native' }); return;
     }
   }
-  if (!desktop?.captureSource) return;
+  if (!desktop?.captureSource) { if (startCapture.token === token) retryCapture(); return; }
   try {
     const source = await desktop.captureSource();
     if (!source?.id) throw new Error('no screen source');
@@ -358,19 +392,19 @@ async function beginCapture({ native = true, reason = '' } = {}) {
       chromeMediaSource: 'desktop', chromeMediaSourceId: source.id, maxWidth: size.width, maxHeight: size.height, maxFrameRate: CAPTURE_RATE.display.busy } } });
     if (startCapture.token !== token || !glass) { stream.getTracks().forEach(track => track.stop()); return; }
     const video = document.createElement('video'); video.muted = true; video.playsInline = true; video.srcObject = stream; await video.play();
-    capture = { stream, video, display: source.display, rate: CAPTURE_RATE.display.busy };
+    capture = { stream, video, display: source.display, rate: CAPTURE_RATE.display.busy, startedAt: performance.now() };
     tuneCapture();
     const onFrame = () => {
       if (capture?.video !== video) return;
       // If the capture rate cannot be lowered, resting frames are skipped here.
       const now = performance.now();
-      if (captureBusy() || now - lastUpload > 1000 / CAPTURE_RATE.display.rest) { glass?.upload(video, video.videoWidth, video.videoHeight, video.videoWidth / source.display.bounds.width); lastUpload = now; glassFrame = true; wake(); }
+      if (captureBusy() || now - lastUpload > 1000 / CAPTURE_RATE.display.rest) { glass?.upload(video, video.videoWidth, video.videoHeight, video.videoWidth / source.display.bounds.width); lastUpload = now; glassFrame = true; retryDelay = 0; wake(); }
       video.requestVideoFrameCallback(onFrame);
     };
     video.requestVideoFrameCallback(onFrame);
     desktop.reportGlass?.({ ok: true, reason: 'display', detail: reason });
   } catch (error) {
-    if (startCapture.token === token) { capture = null; desktop.reportGlass?.({ ok: false, reason: 'capture', detail: String(error.message || error) }); wake(); }
+    if (startCapture.token === token) { capture = null; desktop.reportGlass?.({ ok: false, reason: 'capture', detail: String(error.message || error) }); retryCapture(); wake(); }
   }
 }
 function setMaterial() {
@@ -387,8 +421,7 @@ function drawGlass(now, moving) {
   glassFrame = false; if (pointer) pointer.fresh = false;
   const display = capture?.display || layout?.display, width = motion.w.value, height = motion.h.value;
   const origin = display ? [screenX + motion.x.value - display.bounds.x, screenY + motion.y.value - display.bounds.y] : [0, 0];
-  let u = uniforms;
-  if (reducedTransparency.matches) u = { ...u, blur: Math.max(u.blur, 18), dim: Math.max(u.dim, 0.75) };
+  const u = uniforms;
   // Light from the top left; with interaction on it leans towards the pointer.
   let light = [-0.55, -0.83];
   if (u.interactive && pointer?.inside) {
@@ -411,10 +444,20 @@ function applyAppearance(next) {
 }
 
 // ——— Alerts: a finished turn, a session that needs you, a maintenance start ———
-function raise(kind, entry, sticky) {
+function raise(kind, entry, sticky, extra = {}, ms = 4200) {
   clearTimeout(alertTimer);
-  alert = { kind, address: entry.address, entry };
-  if (!sticky) alertTimer = setTimeout(() => { alert = null; render(); }, 4200);
+  alert = { kind, address: entry.address, entry, sticky, ...extra };
+  if (!sticky) alertTimer = setTimeout(() => { alert = null; render(); }, ms);
+}
+// A session wrote to another: the sender's ring, who it wrote to. It never
+// covers a request that waits for you.
+const seenMessages = new Set();
+function showMessage(event) {
+  const found = messageAlert(event, seenMessages);
+  if (!found || !online || alert?.sticky) return;
+  const sender = list.find(e => e.address === found.from.address)
+    || { address: found.from.address, name: found.from.name, client: found.from.client, state: 'paused', percent: null, sample: { session: {} } };
+  raise('message', sender, false, { address: found.to.address, to: found.to }, 3200); render();
 }
 function detectAlerts(next) {
   const raised = islandAlerts(previous, next);
@@ -426,6 +469,8 @@ function detectAlerts(next) {
 
 // ——— Data: refresh on change events, at most every 2 s, and every 10 s anyway ———
 let loading = null, queued = false, lastLoad = 0, refreshTimer = null;
+// Where each session's row sits; kept between readings so rows never trade places.
+const order = new Map();
 async function load() {
   if (loading) { queued = true; return loading; }
   lastLoad = Date.now();
@@ -433,7 +478,7 @@ async function load() {
     try {
       config ||= await (await fetch('/api/config', { cache: 'no-store' })).json();
       const data = await (await fetch('/api/monitoring', { cache: 'no-store' })).json();
-      online = true; const next = visibleSessions(data.sessions || []); detectAlerts(next); list = next;
+      online = true; const next = keepOrder(visibleSessions(data.sessions || []), order); detectAlerts(next); list = next;
     } catch { online = false; }
     render();
   })().finally(() => { loading = null; if (queued) { queued = false; scheduleRefresh(); } });
@@ -446,6 +491,7 @@ function scheduleRefresh() {
 function connectEvents() {
   const events = new EventSource('/api/events');
   events.addEventListener('management', scheduleRefresh); events.addEventListener('sessions', scheduleRefresh);
+  events.addEventListener('message', event => { try { showMessage(JSON.parse(event.data)); } catch { /* an older service sends the id only */ } });
   events.addEventListener('error', () => { online = false; render(); });
   events.addEventListener('open', scheduleRefresh);
 }
@@ -461,7 +507,8 @@ function openEntry(address) {
   const entry = list.find(e => e.address === address) || (alert?.address === address ? alert.entry : null);
   if (address && openableIn(entry)) desktop.openClient(address); else openSession(address);
 }
-$('layer-alert').addEventListener('click', () => { if (alert) openEntry(alert.address); });
+// A message opens the receiving session in Plexus, where the message is.
+$('layer-alert').addEventListener('click', () => { if (alert?.kind === 'message') openSession(alert.address); else if (alert) openEntry(alert.address); });
 $('layer-compact').addEventListener('click', () => { hover = true; settle(); });
 $('open-app').addEventListener('click', () => desktop?.openMain ? desktop.openMain() : window.open('/', 'plexus-main'));
 if (desktop?.openSettings) { $('open-settings').hidden = false; $('open-settings').addEventListener('click', () => desktop.openSettings()); }
