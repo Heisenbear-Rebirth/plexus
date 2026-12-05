@@ -51,3 +51,21 @@ test('a session that loses its reading keeps the last one apart, saved, and deci
   connected = true; await monitor.sample(session);
   saved = store.getSnapshot(session); assert.deepEqual(saved.usage, reading); assert.equal(saved.lastUsage, undefined);
 });
+
+test('a closed session idle for long is read once a minute, but at once when discovery sees it change', async t => {
+  const root = await mkdtemp(join(resolve('.plexus'), 'monitor-dormant-'));
+  const store = await new ManagementStore(join(root, '.plexus')).init();
+  const session = { client: 'opencode', id: randomUUID(), cwd: root, live: false, status: 'offline', updatedAt: '2026-01-01T00:00:00.000Z' };
+  let reads = 0;
+  const monitor = new ContextMonitor({ store, service: { sessions: async () => ({ sessions: [{ ...session }] }) },
+    runtimeFactory: () => ({ status: async () => { reads++; return { connected: false, activity: 'offline' }; }, close() {} }) });
+  t.after(async () => { monitor.close(); store.close(); assert.ok(root.startsWith(resolve('.plexus') + sep)); await rm(root, { recursive: true, force: true }); });
+  await monitor.observeAll(); assert.equal(reads, 1);
+  const next = monitor.nextSampleAt.get(sessionKey(session)) - Date.now();
+  assert.ok(next > 50000 && next <= 60000, 'next reading in about a minute');
+  monitor.discoveryAt = 0; await monitor.observeAll(); assert.equal(reads, 1, 'nothing changed: not read again');
+  session.updatedAt = new Date().toISOString(); monitor.discoveryAt = 0; await monitor.observeAll();
+  assert.equal(reads, 2, 'discovery saw it write: read at once');
+  const soon = monitor.nextSampleAt.get(sessionKey(session)) - Date.now();
+  assert.ok(soon > 5000 && soon <= 10000, 'recently active: every 10 s again');
+});

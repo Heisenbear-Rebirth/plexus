@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ManagementStore, sessionKey } from './management-store.mjs';
+import { ManagementStore, sessionKey, partyKey } from './management-store.mjs';
 import { PlexusService } from './service.mjs';
 import { validateDirectory } from './directory-service.mjs';
 import { parseAddress, publicSession } from './address.mjs';
@@ -25,6 +25,16 @@ import { migrateLegacyData, LEGACY_DATA } from './data-directory.mjs';
 import { grokSetupStatus, installGrok, uninstallGrok } from './grok-setup.mjs';
 import { antigravitySetupStatus, installAntigravity, uninstallAntigravity } from './antigravity-setup.mjs';
 import { openPlan } from './client-opener.mjs';
+
+// What the message list needs of a message: who, when, how it went, and the
+// start of the text. The full record is fetched when one is opened.
+const PREVIEW_CHARS = 240;
+const briefParty = s => ({ client: s.client, id: s.id, name: s.name, address: s.address, displayAddress: s.displayAddress });
+export function briefMessage(message) {
+  const text = String(message.text || '');
+  return { id: message.id, createdAt: message.createdAt, status: message.status, from: briefParty(message.from), to: briefParty(message.to),
+    preview: text.slice(0, PREVIEW_CHARS), textLength: text.length, ...(message.error ? { error: message.error } : {}), ...(message.detail ? { detail: message.detail } : {}) };
+}
 
 export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1', defaultDirectory = root, adapters, runtimeFactory, startMonitoring = true, portFallback = false, onShutdown = () => {} } = {}) {
   if (host !== '127.0.0.1') throw new Error('管理台仅允许监听 127.0.0.1。');
@@ -163,7 +173,12 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
       if (request.method === 'GET' && url.pathname === '/api/monitoring') {
         const policies = new Map(store.policies().map(p => [sessionKey(p.session), p])), active = new Map(store.activeCycles().map(c => [sessionKey(c.session), c]));
         const last = store.lastCycles(), queues = store.queueStates(), consents = store.restartConfirmation.statuses();
-        return json(response, 200, { bootId: store.restartConfirmation.bootId, restartConfirmations: store.restartConfirmation.list(), sessions: store.snapshotList().map(snapshot => {
+        // The island shows only sessions that are open somewhere (or a Codex CLI
+        // turn on record); `scope=island` leaves out the closed rest.
+        const island = url.searchParams.get('scope') === 'island';
+        const snapshots = island ? store.snapshotList().filter(s => s.runtime?.connected || s.session?.live || s.runtime?.quota
+          || (s.session?.client === 'codex' && s.usage?.recordedTurnState === 'task_started')) : store.snapshotList();
+        return json(response, 200, { bootId: store.restartConfirmation.bootId, restartConfirmations: store.restartConfirmation.list(), sessions: snapshots.map(snapshot => {
           const key = sessionKey(snapshot.session), queueState = queues.get(key) || {};
           return { ...snapshot, policy: policies.get(key) || null, restartConsent: consents.get(key) || null,
             cycle: service.publicCycle(active.get(key)), lastCycle: service.publicCycle(last.get(key)),
@@ -281,14 +296,24 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         if (url.searchParams.has('addresses')) {
           const input = JSON.parse(url.searchParams.get('addresses'));
           if (!Array.isArray(input) || input.length > 2000 || input.some(a => typeof a !== 'string')) throw new Error('会话筛选格式不正确。');
-          addresses = new Set(input.map(a => { const s = parseAddress(a); return s.client + ':' + (s.client === 'opencode' ? s.id : s.id.toLowerCase()); }));
+          addresses = new Set(input.map(a => partyKey(parseAddress(a))));
         }
         // The page repeats an unchanged query; answer it without reading every message again.
         const revision = `${store.restartConfirmation.bootId}:${store.messageRevision}`;
         if (url.searchParams.get('revision') === revision) return json(response, 200, { unchanged: true, revision });
-        const messages = (query.directories?.length === 0 ? [] : store.list(query)).filter(message => addresses === null ||
-          [message.from, message.to].some(s => addresses.has(s.client + ':' + (s.client === 'opencode' ? s.id : s.id.toLowerCase()))));
-        return json(response, 200, { messages, total: messages.length, revision });
+        // `limit` keeps to the newest matches (with `more` if older ones exist);
+        // `brief` sends each with a preview instead of the full text, which
+        // /api/messages/one returns when a message is opened.
+        const limit = url.searchParams.has('limit') ? Math.max(1, Math.min(2000, Math.floor(Number(url.searchParams.get('limit'))) || 200)) : Infinity;
+        // With sessions named, only their messages' text is read.
+        const { messages, more } = query.directories?.length === 0 || addresses?.size === 0 ? { messages: [], more: false }
+          : store.page({ ...query, status: query.status || 'all', limit, parties: addresses });
+        const shown = url.searchParams.get('brief') === '1' ? messages.map(briefMessage) : messages;
+        return json(response, 200, { messages: shown, total: shown.length, more, revision });
+      }
+      if (request.method === 'GET' && url.pathname === '/api/messages/one') {
+        const message = store.getMessage(String(url.searchParams.get('id') || ''));
+        return message ? json(response, 200, { message }) : json(response, 404, { error: '找不到这条消息。' });
       }
       if (request.method === 'GET' && url.pathname === '/api/events') {
         response.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });

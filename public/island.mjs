@@ -467,7 +467,8 @@ function detectAlerts(next) {
   previous = new Map(next.map(e => [e.address, e.state]));
 }
 
-// ——— Data: refresh on change events, at most every 2 s, and every 10 s anyway ———
+// ——— Data: refresh on change events (gathered for 0.3 s, at most every 0.6 s; only
+// sessions open somewhere are fetched), and every 10 s anyway ———
 let loading = null, queued = false, lastLoad = 0, refreshTimer = null;
 // Where each session's row sits; kept between readings so rows never trade places.
 const order = new Map();
@@ -477,7 +478,7 @@ async function load() {
   loading = (async () => {
     try {
       config ||= await (await fetch('/api/config', { cache: 'no-store' })).json();
-      const data = await (await fetch('/api/monitoring', { cache: 'no-store' })).json();
+      const data = await (await fetch('/api/monitoring?scope=island', { cache: 'no-store' })).json();
       online = true; const next = keepOrder(visibleSessions(data.sessions || []), order); detectAlerts(next); list = next;
     } catch { online = false; }
     render();
@@ -486,7 +487,7 @@ async function load() {
 }
 function scheduleRefresh() {
   if (refreshTimer) return;
-  refreshTimer = setTimeout(() => { refreshTimer = null; void load(); }, Math.max(300, 2000 - (Date.now() - lastLoad)));
+  refreshTimer = setTimeout(() => { refreshTimer = null; void load(); }, Math.max(300, 600 - (Date.now() - lastLoad)));
 }
 function connectEvents() {
   const events = new EventSource('/api/events');

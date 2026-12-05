@@ -5,13 +5,24 @@ import { evaluatePolicy } from './context-policy.mjs';
 import { sessionKey } from './management-store.mjs';
 import { readAccessPolicy } from './access-policy.mjs';
 
+// How soon a session is read again. Connected ones closely; closed ones that
+// are open somewhere or were active in the last half hour every 10 s; the rest
+// (most of them: old sessions nobody has touched) once a minute, since nothing
+// about them changes until discovery reports them active, which is read at once.
+export const RECENT_MS = 30 * 60000;
+export function sampleInterval(sample, session, now = Date.now()) {
+  if (sample.runtime?.connected) return 1800;
+  const age = now - Date.parse(session.updatedAt);
+  return session.live || !(age >= RECENT_MS) ? 10000 : 60000;
+}
+
 export class ContextMonitor {
   constructor({ store, service, runtimeFactory, onUpdate = () => {}, onSessions = () => {} }) {
     this.store = store; this.service = service; this.onUpdate = onUpdate; this.onSessions = onSessions; this.clients = new Map(); this.readers = new Map();
     this.injectedRuntime = Boolean(runtimeFactory);
     this.runtimeFactory = runtimeFactory || service.runtimeFactory || (session => createRuntime(session, { opencode: service.adapters?.opencode, grok: service.grok, antigravity: service.antigravity }));
     this.inFlight = new Map(); this.discovered = []; this.discoveryAt = 0; this.discoverySignature = ''; this.closed = false;
-    this.nextSampleAt = new Map(); this.nativeQueryAt = new Map(); this.missing = new Map();
+    this.nextSampleAt = new Map(); this.nativeQueryAt = new Map(); this.missing = new Map(); this.sampledMark = new Map();
   }
   runtime(session) { const key = sessionKey(session); if (!this.clients.has(key)) this.clients.set(key, this.runtimeFactory(session)); return this.clients.get(key); }
   async observeAll() {
@@ -27,7 +38,7 @@ export class ContextMonitor {
       const retained = new Set([...this.discovered, ...this.store.policies().filter(p => p.enabled).map(p => p.session),
         ...this.store.activeCycles().map(c => c.session)].map(sessionKey));
       for (const [key, client] of this.clients) if (!retained.has(key)) {
-        client.close(); this.clients.delete(key); this.readers.delete(key); this.nextSampleAt.delete(key); this.nativeQueryAt.delete(key);
+        client.close(); this.clients.delete(key); this.readers.delete(key); this.nextSampleAt.delete(key); this.nativeQueryAt.delete(key); this.sampledMark.delete(key);
       }
     }
     const result = new Map();
@@ -44,9 +55,12 @@ export class ContextMonitor {
         const session = sessions[index++], key = sessionKey(session);
         const cycle = this.store.activeCycle(session);
         if (cycle && !['needs_attention', 'user_intervened'].includes(cycle.state)) continue;
-        if (Date.now() < (this.nextSampleAt.get(key) || 0)) { const cached = this.store.getSnapshot(session); if (cached) result.set(key, cached); continue; }
-        const sample = await this.sample(session); result.set(key, sample);
-        this.nextSampleAt.set(key, Date.now() + (sample.runtime.connected ? 1800 : 10000));
+        // Discovery (every 15 s) says when a session opened, wrote or changed
+        // state; any such change is read at once, whatever the schedule.
+        const mark = JSON.stringify([session.status, session.live, session.updatedAt, session.nativeActivity]);
+        if (Date.now() < (this.nextSampleAt.get(key) || 0) && this.sampledMark.get(key) === mark) { const cached = this.store.getSnapshot(session); if (cached) result.set(key, cached); continue; }
+        const sample = await this.sample(session); result.set(key, sample); this.sampledMark.set(key, mark);
+        this.nextSampleAt.set(key, Date.now() + sampleInterval(sample, session));
       }
     };
     await Promise.allSettled(Array.from({ length: Math.min(4, sessions.length) }, worker)); return result;
