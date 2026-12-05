@@ -1,6 +1,6 @@
 {
   "name": "plexus",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "type": "module",
   "description": "Client-agnostic, free-topology collaboration between local AI coding sessions (Codex, Claude Code, OpenCode and external programs), with context maintenance and a management page.",

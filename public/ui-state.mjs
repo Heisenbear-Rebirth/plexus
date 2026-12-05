@@ -93,6 +93,15 @@ export function reconcileChildren(parent, incoming) {
     && selected.anchor.isConnected && selected.focus.isConnected && selected.anchor.textContent === selected.anchorText && selected.focus.textContent === selected.focusText)
     selection.setBaseAndExtent(selected.anchor, selected.start, selected.focus, selected.end);
 }
+// The context reading to show: the current one, or, while there is none
+// (the session closed, its app is not running), the last one the service
+// kept, marked stale.
+export function usageView(monitoring) {
+  const current = monitoring?.usage || null, usage = current || monitoring?.lastUsage || null;
+  const percent = Number.isFinite(usage?.usedTokens) && usage.contextWindowTokens > 0 ? usage.usedTokens * 100 / usage.contextWindowTokens
+    : Number.isFinite(usage?.usedPercent) ? usage.usedPercent : null;
+  return { usage, percent, stale: !current && Boolean(usage) };
+}
 export function openCodeContextState(session) {
   if (session.client !== 'opencode') return null;
   const sample = session.monitoring, runtime = sample?.runtime, usage = sample?.usage;

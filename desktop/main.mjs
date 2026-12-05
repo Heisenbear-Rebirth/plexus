@@ -2,7 +2,7 @@
 // icon, and the Dynamic Island. Both windows load pages from the local Plexus
 // service; the app starts that service when it is not running, and quitting
 // from the tray stops it again. Updates come from GitHub releases (updates.mjs).
-import { app, BrowserWindow, Tray, Menu, nativeTheme, screen, ipcMain, shell, systemPreferences, desktopCapturer } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeTheme, screen, ipcMain, shell, systemPreferences, desktopCapturer, powerMonitor } from 'electron';
 import { spawn } from 'node:child_process';
 import { createConnection, createServer } from 'node:net';
 import { createHash } from 'node:crypto';
@@ -370,6 +370,7 @@ function startBackdrop() {
   const lost = detail => {
     if (backdrop !== state) return;
     backdrop = null; if (child.exitCode === null) child.kill();
+    islandLog('backdrop reader stopped:', String(detail || errors).trim().slice(0, 300));
     if (islandWindow && !islandWindow.isDestroyed()) islandWindow.webContents.send('island:backdrop-lost', { detail: String(detail || errors).trim().slice(0, 300) });
   };
   const parse = frameParser(frame => { state.latest = frame; state.pump(); });
@@ -381,6 +382,22 @@ function startBackdrop() {
   return { display: { id: display.id, bounds: display.bounds, scaleFactor: display.scaleFactor } };
 }
 const fromIsland = event => Boolean(islandWindow && !islandWindow.isDestroyed() && event.sender === islandWindow.webContents);
+// What happened to the glass's backdrop, for when the island turns opaque:
+// island.log in the app's data folder, started afresh once past 256 KB.
+const islandLogFile = () => join(app.getPath('userData'), 'island.log');
+let islandLogChecked = false;
+function islandLog(...parts) {
+  void (async () => {
+    if (!islandLogChecked) { islandLogChecked = true; if ((await stat(islandLogFile()).catch(() => null))?.size > 262144) await writeFile(islandLogFile(), ''); }
+    await appendFile(islandLogFile(), `${new Date().toISOString()} ${parts.join(' ')}\n`);
+  })().catch(() => {});
+}
+// After sleep or unlocking the screen the reader may be alive but blind; the
+// island starts it afresh.
+function restartBackdrop(reason) {
+  if (!islandWindow || islandWindow.isDestroyed() || appearance().material !== 'glass') return;
+  islandLog('backdrop restart:', reason); islandWindow.webContents.send('island:backdrop-restart');
+}
 ipcMain.handle('island:backdrop-start', event => fromIsland(event) && appearance().material === 'glass' ? startBackdrop() : null);
 ipcMain.on('island:backdrop-stop', event => { if (fromIsland(event)) stopBackdrop(); });
 // The region the island needs, in DIP on its display; the reader wants pixels.
@@ -457,6 +474,7 @@ ipcMain.handle('island:capture-source', async event => {
 });
 ipcMain.on('island:glass-status', (event, status) => {
   if (event.sender !== islandWindow?.webContents) return;
+  if (JSON.stringify(status) !== JSON.stringify(glassStatus)) islandLog('glass:', JSON.stringify(status));
   glassStatus = status;
   if (mainAlive()) mainWindow.webContents.send('island-settings:glass-status', status);
 });
@@ -550,5 +568,6 @@ else {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitleBarOverlay(overlay());
     });
     screen.on('display-metrics-changed', placeIsland); screen.on('display-added', placeIsland); screen.on('display-removed', placeIsland);
+    for (const event of ['resume', 'unlock-screen']) powerMonitor.on(event, () => setTimeout(() => restartBackdrop(event), 1500));
   });
 }

@@ -130,6 +130,8 @@ export function createLiquidGlass(canvas) {
 
   return {
     get lost() { return lost; },
+    // Whether a backdrop has arrived; without one the glass is a flat grey.
+    get hasSource() { return source.ready; },
     // A new frame of the backdrop: a video, image or canvas the size of the
     // captured display, at `scale` texels per DIP.
     // Raw pixels of a region of the display (the native backdrop reader):

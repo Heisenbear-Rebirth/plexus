@@ -64,8 +64,15 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   // Codex messages go through `codex queue`, so the local Codex CLI is all a
   // Codex connection needs; sessions report their own state separately.
   const codexStatus = async (refresh = false) => (await resolveCodexExecutable({ refresh })) ? { connected: true, state: 'ready' } : { connected: false, state: 'cli_missing' };
+  // A message event names who wrote to whom, never what, so the island can
+  // show it; pages reload the record itself.
+  const party = s => s ? { client: s.client, name: s.name || '未命名会话', address: s.address || null } : null;
   const service = new PlexusService({ store, root, adapters, runtimeFactory, onMessage: (id) => {
-    for (const response of streams) response.write(`event: message\ndata: ${JSON.stringify({ id })}\n\n`);
+    if (!streams.size) return;
+    let message = null; try { message = store.getMessage(id); } catch { /* the id alone still tells pages to reload */ }
+    const data = message ? { id, status: message.status, createdAt: message.createdAt, from: party(message.from), to: party(message.to),
+      ...(message.source?.kind === 'session-hook' ? { external: true } : {}) } : { id };
+    for (const response of streams) response.write(`event: message\ndata: ${JSON.stringify(data)}\n\n`);
   } });
   const monitor = new ContextMonitor({ store, service, runtimeFactory, onUpdate: session => publish('management', { client: session.client, id: session.id }),
     onSessions: () => publish('sessions', {}) });
@@ -111,7 +118,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         return json(response, 405, { error: 'Method not allowed' });
       }
       if (request.method === 'GET' && url.pathname === '/api/config') {
-        return json(response, 200, { version: '0.8.0', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
+        return json(response, 200, { version: '0.8.1', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
           claudePeerCrossModeAccept: (await readWrapperDirectories(root)).peerCrossModeAccept === true,
           codex: await codexStatus(), warnings: store.warnings });
       }

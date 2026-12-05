@@ -43,14 +43,40 @@ export function percentOf(usage) {
   if (Number.isFinite(usage?.usedPercent)) return usage.usedPercent;
   return usage?.usedTokens > 0 && usage?.contextWindowTokens > 0 ? usage.usedTokens / usage.contextWindowTokens * 100 : null;
 }
-// Needs-you first, then maintenance, work, quota waits, and recently idle ones.
+// Which sessions get a place: needs-you first, then maintenance, work, quota
+// waits, and recently idle ones. The order they are shown in is keepOrder's.
+// A session without a current reading shows its last one.
 export function visibleSessions(samples, now = Date.now(), limit = 8) {
   const updated = entry => entry.sample.session?.updatedAt || entry.sample.observedAt;
-  return samples.map(sample => ({ sample, state: islandState(sample, now), percent: percentOf(sample.usage), address: sample.session?.address,
+  return samples.map(sample => ({ sample, state: islandState(sample, now), percent: percentOf(sample.usage || sample.lastUsage), address: sample.session?.address,
     name: sample.session?.name || '会话', client: sample.session?.client }))
     .filter(entry => entry.address && entry.state && (entry.state !== 'idle' || now - Date.parse(updated(entry)) < IDLE_VISIBLE_MS))
     .sort((a, b) => PRIORITY[a.state] - PRIORITY[b.state] || String(updated(b)).localeCompare(String(updated(a))))
     .slice(0, limit);
+}
+// Rows keep their places: a session keeps the place it got when it first
+// appeared, whatever its state or activity since, and a newcomer joins at the
+// end. A session that drops out for a while gets its old place back if it
+// returns within `forgetMs`. `order` (address → { rank, seen }) is kept by the
+// caller between readings.
+export function keepOrder(entries, order, now = Date.now(), forgetMs = 600000) {
+  let next = 0;
+  for (const slot of order.values()) next = Math.max(next, slot.rank + 1);
+  for (const entry of entries) {
+    const slot = order.get(entry.address);
+    if (slot) slot.seen = now; else order.set(entry.address, { rank: next++, seen: now });
+  }
+  for (const [address, slot] of order) if (now - slot.seen > forgetMs) order.delete(address);
+  return [...entries].sort((a, b) => order.get(a.address).rank - order.get(b.address).rank);
+}
+// A message between sessions worth showing on the island: one first seen
+// now, sent in the last minute, between two named sessions.
+export function messageAlert(event, seen, now = Date.now()) {
+  if (!event?.id || !event.from?.address || !event.to?.address || seen.has(event.id)) return null;
+  seen.add(event.id);
+  if (seen.size > 200) seen.delete(seen.values().next().value);
+  if (!(now - Date.parse(event.createdAt) < 60000) || ['failed', 'undelivered'].includes(event.status)) return null;
+  return { from: event.from, to: event.to, external: event.external === true };
 }
 // What changed since the last reading: a turn that finished, a session that
 // now needs you, a maintenance that started. The first reading raises nothing.

@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('plexusDesktop', {
     ipcRenderer.on('island:backdrop-frame', (_event, frame) => { try { callback(frame); } finally { ipcRenderer.send('island:backdrop-ack'); } });
   },
   onBackdropLost: callback => { if (typeof callback === 'function') { ipcRenderer.removeAllListeners('island:backdrop-lost'); ipcRenderer.on('island:backdrop-lost', (_event, value) => callback(value)); } },
+  // After sleep, unlocking the screen or a display change: read the backdrop afresh.
+  onBackdropRestart: callback => { if (typeof callback === 'function') { ipcRenderer.removeAllListeners('island:backdrop-restart'); ipcRenderer.on('island:backdrop-restart', () => callback()); } },
   captureSource: () => ipcRenderer.invoke('island:capture-source'),
   reportGlass: status => ipcRenderer.send('island:glass-status', { ok: status?.ok === true, reason: String(status?.reason || ''), detail: String(status?.detail || '').slice(0, 300) }),
 });

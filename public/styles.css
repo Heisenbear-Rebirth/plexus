@@ -180,6 +180,28 @@ code { font-family: var(--font-mono); font-size: .92em; }
 }
 .dot.waiting_permission::after, .dot.waiting_input::after { animation-duration: 1.4s; }
 @keyframes breathe { 0% { opacity: .45; transform: scale(.6); } 70%, 100% { opacity: 0; transform: scale(1.5); } }
+/* A session's mark: the ring is how full its context is, the dot in the
+   middle its state (the colours of the dots above). A reading kept from
+   before the session closed is dimmed; a closed session's dot is hollow. */
+.session-mark { --state: var(--faint); position: relative; display: inline-grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0; }
+.session-mark .context-ring { width: 16px; height: 16px; }
+.session-mark :is(.ring-track, .ring-value) { stroke-width: 6.5; }
+.session-mark .ring-tick { display: none; }
+.session-mark .ring-core { fill: var(--state); transition: fill var(--motion-panel) ease, stroke var(--motion-panel) ease; }
+.session-mark .context-ring.stale .ring-value { stroke: var(--faint); }
+.session-mark:is(.connected, .idle) { --state: var(--green); }
+.session-mark.running { --state: var(--blue); }
+.session-mark:is(.waiting_permission, .waiting_input, .peer_pending) { --state: var(--orange); }
+.session-mark:is(.quota_limited, .recovery_pending) { --state: var(--yellow); }
+.session-mark:is(.initializing, .unknown) { --state: var(--gray); }
+.session-mark:is(.disconnected, .offline, .unloaded) .ring-core { fill: transparent; stroke: var(--faint); stroke-width: 3.5; }
+.session-mark:is(.running, .waiting_permission, .waiting_input)::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%;
+  background: var(--state); opacity: 0; animation: breathe 2.4s var(--ease-in-out) infinite; pointer-events: none;
+}
+.session-mark:is(.waiting_permission, .waiting_input)::after { animation-duration: 1.4s; }
+.usage-number.stale { color: var(--muted); }
+.context-ring.stale .ring-value { stroke: var(--faint); }
 
 /* ——— Sidebar ——— */
 .sidebar {

@@ -100,7 +100,11 @@ export class ContextMonitor {
     const policy = this.store.getPolicy(session);
     const cycle = this.store.activeCycle(session), lastCycle = this.store.lastCycle(session);
     const decision = evaluatePolicy({ policy, runtime, usage, cycle, lastCycle });
-    const sample = { session: { ...publicSession(session), hostId: session.hostId || 'local' }, runtime, usage: usage || null, decision,
+    // With no reading now (the session closed, its app is not running), the
+    // last one is kept apart, with its own time, so pages can still show how
+    // full the context was; decisions only ever use a current reading.
+    const previous = usage ? null : this.store.getSnapshot(session), lastUsage = previous?.usage || previous?.lastUsage || null;
+    const sample = { session: { ...publicSession(session), hostId: session.hostId || 'local' }, runtime, usage: usage || null, ...(lastUsage ? { lastUsage } : {}), decision,
       quotaRecovery: this.store.getSetting('quota-recovery:' + key), error: error || null, observedAt: new Date().toISOString() };
     // Pages are told about real changes only.
     if (this.store.saveSnapshot(session, sample) !== false) this.onUpdate(session);
