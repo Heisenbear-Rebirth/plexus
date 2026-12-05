@@ -14,6 +14,16 @@ export async function inboxViaManager(root, payload) {
 export async function sessionHookViaManager(root, payload) {
   return requestManager(root, '/api/session-hook/self', payload);
 }
+// Grok Build: the caller is proved by a one-time value its hook added to the
+// tool's input; the service redeems it.
+export async function grokViaManager(root, endpoint, payload) {
+  return requestManager(root, endpoint === 'send' ? '/api/grok/send' : '/api/grok/session-interface', payload);
+}
+// Antigravity: the caller is the conversation Antigravity named in the MCP
+// call; the service checks it with Antigravity.
+export async function antigravityViaManager(root, endpoint, payload) {
+  return requestManager(root, endpoint === 'send' ? '/api/antigravity/send' : '/api/antigravity/session-interface', payload);
+}
 // External programs authenticate with the session interface key only.
 export async function notifyViaManager(root, { key, text, source }) {
   if (typeof key !== 'string' || !key.trim()) throw new Error('请提供会话接口密钥（--hook 或环境变量 PLEXUS_HOOK_KEY）。');

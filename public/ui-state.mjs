@@ -1,4 +1,4 @@
-export const clientName = client => ({ codex: 'Codex', claude: 'Claude', opencode: 'OpenCode', desktop: 'Claude 桌面' })[client] || client;
+export const clientName = client => ({ codex: 'Codex', claude: 'Claude', opencode: 'OpenCode', grok: 'Grok Build', antigravity: 'Antigravity', desktop: 'Claude 桌面' })[client] || client;
 export const addressOf = session => session.client + ':' + (session.client === 'opencode' ? session.id : session.id.toLowerCase());
 export const autoCompressEnabled = policy => policy?.enabled === true && policy?.mode === 'automatic';
 
@@ -126,7 +126,7 @@ export function visibleAddresses(directories, sessions, expandedDirectories, exp
   const needle = query.trim().toLocaleLowerCase(), visible = new Set();
   for (const directory of directories) {
     if (!expandedDirectories.has(directory.id)) continue;
-    for (const client of ['claude', 'codex', 'opencode']) {
+    for (const client of ['claude', 'codex', 'opencode', 'grok', 'antigravity']) {
       if (!expandedClients.has(directory.id + ':' + client)) continue;
       for (const session of sessions) if (session.client === client && session.directoryIds?.includes(directory.id)
         && (!connectionFilter.onlyConnected || sessionConnected(session, { ...connectionFilter, directory }))

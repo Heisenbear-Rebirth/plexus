@@ -22,6 +22,9 @@ import { persistTranscriptCache } from './adapters/claude.mjs';
 import { resolveCodexExecutable } from './adapters/codex.mjs';
 import { persistArchiveUsage } from './context-usage.mjs';
 import { migrateLegacyData, LEGACY_DATA } from './data-directory.mjs';
+import { grokSetupStatus, installGrok, uninstallGrok } from './grok-setup.mjs';
+import { antigravitySetupStatus, installAntigravity, uninstallAntigravity } from './antigravity-setup.mjs';
+import { openPlan } from './client-opener.mjs';
 
 export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1', defaultDirectory = root, adapters, runtimeFactory, startMonitoring = true, portFallback = false, onShutdown = () => {} } = {}) {
   if (host !== '127.0.0.1') throw new Error('管理台仅允许监听 127.0.0.1。');
@@ -66,6 +69,9 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   } });
   const monitor = new ContextMonitor({ store, service, runtimeFactory, onUpdate: session => publish('management', { client: session.client, id: session.id }),
     onSessions: () => publish('sessions', {}) });
+  // A new Grok Build conversation, or one that started or stopped working, is
+  // shown at once instead of at the next discovery.
+  service.onSessionsChanged = () => { service.discovery = null; monitor.discoveryAt = 0; publish('sessions', {}); };
   const controller = new MaintenanceController({ root, store, service, monitor, onUpdate: session => publish('management', { client: session.client, id: session.id }) });
   const checkpoints = new CheckpointService({ root, store, readRuntime: session => monitor.runtime(session).status(), onReceipt: cycleId => publish('management', { cycleId }) });
   const groups = new ProjectGroups(store);
@@ -105,7 +111,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         return json(response, 405, { error: 'Method not allowed' });
       }
       if (request.method === 'GET' && url.pathname === '/api/config') {
-        return json(response, 200, { version: '0.7.0', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
+        return json(response, 200, { version: '0.8.0', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
           claudePeerCrossModeAccept: (await readWrapperDirectories(root)).peerCrossModeAccept === true,
           codex: await codexStatus(), warnings: store.warnings });
       }
@@ -157,9 +163,26 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
             queueCount: Object.values(queueState).reduce((sum, n) => sum + n, 0), queueState };
         }) });
       }
-      if (request.method === 'POST' && ['/api/restart-confirmation', '/api/directories', '/api/directories/remove', '/api/directories/claude-control', '/api/claude-peer-inbound', '/api/session-hook', '/api/policies', '/api/runtime', '/api/cycles/action', '/api/messages/resolve', '/api/queue/release'].includes(url.pathname)) {
+      if (request.method === 'POST' && ['/api/restart-confirmation', '/api/directories', '/api/directories/remove', '/api/directories/claude-control', '/api/claude-peer-inbound', '/api/session-hook', '/api/policies', '/api/runtime', '/api/cycles/action', '/api/cycles/start', '/api/messages/resolve', '/api/queue/release', '/api/grok/setup', '/api/antigravity/setup'].includes(url.pathname)) {
         if (!equal(request.headers['x-plexus-ui'], csrfToken)) return json(response, 403, { error: '请从本地管理页面操作。' });
         const input = await body(request);
+        // Connecting Grok Build writes ~/.cursor/hooks.json and mcp.json; only
+        // the page asks for it, and taking it back removes exactly those entries.
+        if (url.pathname === '/api/grok/setup') {
+          if (!['status', 'install', 'uninstall'].includes(input.action)) throw new Error('不支持的 Grok Build 接入操作。');
+          const result = input.action === 'install' ? await installGrok({ root }) : input.action === 'uninstall' ? await uninstallGrok({ root }) : await grokSetupStatus({ root });
+          if (input.action !== 'status') store.event('grok_setup', { action: input.action });
+          return json(response, 200, { grok: result });
+        }
+        // Connecting Antigravity adds the plexus server to ~/.gemini/config/mcp_config.json;
+        // Antigravity then restarts its MCP servers to load it.
+        if (url.pathname === '/api/antigravity/setup') {
+          if (!['status', 'install', 'uninstall'].includes(input.action)) throw new Error('不支持的 Antigravity 接入操作。');
+          const refresh = async () => service.antigravity ? service.antigravity.refreshMcpServers() : false;
+          const result = input.action === 'install' ? await installAntigravity({ root, refresh }) : input.action === 'uninstall' ? await uninstallAntigravity({ root, refresh }) : await antigravitySetupStatus({ root });
+          if (input.action !== 'status') store.event('antigravity_setup', { action: input.action });
+          return json(response, 200, { antigravity: result });
+        }
         if (url.pathname === '/api/restart-confirmation') {
           const restartConfirmations = store.restartConfirmation.decide(input);
           publish('management', { restart: true });
@@ -223,6 +246,10 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
           return json(response, 200, { policy });
         }
         if (url.pathname === '/api/runtime') return json(response, 200, await monitor.sample(await resolveSession(input.address), { native: input.native === true }));
+        if (url.pathname === '/api/cycles/start') {
+          const cycle = await controller.startNow(await resolveSession(input.address));
+          return json(response, 200, { cycle: service.publicCycle(cycle) });
+        }
         if (url.pathname === '/api/cycles/action') {
           if (input.action === 'retry') await controller.retry(input.id);
           else if (input.action === 'restart-current') await controller.restartFromCurrent(input.id);
@@ -274,6 +301,8 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         const input = await body(request);
         const from = parseAddress(`${input.from?.client}:${input.from?.id}`);
         if (from.client === 'opencode') throw new Error('OpenCode 会话请在管理页开启会话接口。');
+        if (from.client === 'grok') throw new Error('Grok Build 会话请使用 MCP 工具 plexus_session_interface。');
+        if (from.client === 'antigravity') throw new Error('Antigravity 会话请使用 Plexus MCP 服务器的 session_interface 工具。');
         const session = await resolveSession(`${from.client}:${from.id}`), existing = store.sessionHook(session);
         if (existing && !existing.enabled) return json(response, 403, { error: '该会话接口已被用户停用；请在管理页重新启用。' });
         const hook = existing || store.saveSessionHook(session, { createdBy: 'agent' });
@@ -288,9 +317,50 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
       if (request.method === 'POST' && url.pathname === '/api/send') {
         if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本机通信客户端凭据。' });
         const input = await body(request);
-        if (parseAddress(`${input.from?.client}:${input.from?.id}`).client === 'opencode') throw new Error('OpenCode 发送方必须使用原生插件身份桥接。');
+        const senderClient = parseAddress(`${input.from?.client}:${input.from?.id}`).client;
+        if (senderClient === 'opencode') throw new Error('OpenCode 发送方必须使用原生插件身份桥接。');
+        if (senderClient === 'grok') throw new Error('Grok Build 发送方必须通过 MCP 工具 plexus_send_message（由钩子证明身份）。');
+        if (senderClient === 'antigravity') throw new Error('Antigravity 发送方必须通过 Plexus MCP 服务器的 send_message（由 Antigravity 注明会话）。');
         const result = await service.send(input);
         return json(response, 200, result);
+      }
+      // Grok Build: hook events, and Plexus MCP tools whose caller a hook proved.
+      if (request.method === 'POST' && ['/api/grok/hook', '/api/grok/send', '/api/grok/session-interface'].includes(url.pathname)) {
+        if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本机通信客户端凭据。' });
+        if (!service.grok) return json(response, 503, { error: 'Grok Build 接入在当前管理服务中不可用。' });
+        const input = await body(request);
+        if (url.pathname === '/api/grok/hook') return json(response, 200, { response: await service.grok.handle(input) });
+        const from = await service.grok.redeemProof(input.proof);
+        if (url.pathname === '/api/grok/send') {
+          if (Object.keys(input).some(k => !['proof', 'to', 'message'].includes(k))) throw new Error('只接受 to 和 message。');
+          return json(response, 200, await service.send({ from, to: input.to, message: input.message }, { kind: 'grok-hook-proof', sessionId: from.id }));
+        }
+        const session = publicSession(from), existing = store.sessionHook(session);
+        if (existing && !existing.enabled) return json(response, 403, { error: '该会话接口已被用户停用；请在管理页重新启用。' });
+        return json(response, 200, publicSessionHook(existing || store.saveSessionHook(session, { createdBy: 'agent' }), { root, url: 'http://' + expectedHost }));
+      }
+      // The desktop app asks what to open when a session of the Dynamic Island
+      // is clicked; it opens that app itself (see client-opener.mjs).
+      if (request.method === 'POST' && url.pathname === '/api/sessions/open-client') {
+        if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本项目的管理服务凭据。' });
+        const target = parseAddress((await body(request)).address), found = await service.adapters[target.client]?.find(target.id);
+        if (!found) return json(response, 200, { app: null, reason: '找不到指定的会话。' });
+        return json(response, 200, await openPlan(found, { antigravity: service.antigravity }));
+      }
+      // Antigravity: Plexus MCP tools; Antigravity named the calling conversation
+      // in the call, and the bridge confirms it with the running app.
+      if (request.method === 'POST' && ['/api/antigravity/send', '/api/antigravity/session-interface'].includes(url.pathname)) {
+        if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本机通信客户端凭据。' });
+        if (!service.antigravity) return json(response, 503, { error: 'Antigravity 接入在当前管理服务中不可用。' });
+        const input = await body(request);
+        const from = await service.antigravity.caller(input.conversationId);
+        if (url.pathname === '/api/antigravity/send') {
+          if (Object.keys(input).some(k => !['conversationId', 'to', 'message'].includes(k))) throw new Error('只接受 to 和 message。');
+          return json(response, 200, await service.send({ from, to: input.to, message: input.message }, { kind: 'antigravity-mcp', sessionId: from.id }));
+        }
+        const session = publicSession(from), existing = store.sessionHook(session);
+        if (existing && !existing.enabled) return json(response, 403, { error: '该会话接口已被用户停用；请在管理页重新启用。' });
+        return json(response, 200, publicSessionHook(existing || store.saveSessionHook(session, { createdBy: 'agent' }), { root, url: 'http://' + expectedHost }));
       }
       if (request.method === 'POST' && url.pathname === '/api/opencode/send') {
         if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本机通信客户端凭据。' });

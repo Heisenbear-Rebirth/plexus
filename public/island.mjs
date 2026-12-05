@@ -6,7 +6,7 @@
 // Elements are kept per session and updated in place, so rings glide to new
 // values and nothing restarts on a refresh.
 import { createContextRing, updateContextRing, fillContextRing, countTo, retarget } from './context-ring.mjs';
-import { visibleSessions, islandAlerts } from './island-state.mjs';
+import { visibleSessions, islandAlerts, clientApp } from './island-state.mjs';
 import { islandRect, growthOf, orientationOf, previewLayout, dragTracker, PILL } from './island-layout.mjs';
 import { Spring, springEasing } from './spring.mjs';
 import { DEFAULTS, REFRESH, sanitizeAppearance, glassUniforms } from './island-appearance.mjs';
@@ -15,7 +15,7 @@ import { createLiquidGlass } from './liquid-glass.mjs';
 const desktop = window.plexusDesktop || null;
 const $ = id => document.getElementById(id);
 const island = $('island');
-const CLIENT = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', desktop: 'Claude 桌面' };
+const CLIENT = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', grok: 'Grok Build', antigravity: 'Antigravity', desktop: 'Claude 桌面' };
 const STATE_LABEL = { attention: '等你确认', maintaining: '整理上下文', running: '工作中', quota: '等待额度', paused: '已暂停', idle: '空闲' };
 let config = null, list = [], previous = null, alert = null, alertTimer = null, hover = false, online = true;
 
@@ -84,18 +84,24 @@ function renderCompact() {
 }
 
 // ——— Expanded list ———
+// A row opens the session in its own app where that can be done; the button
+// beside it opens it in Plexus.
 const rows = new Map();
 function makeRow() {
-  const item = make('li'), row = make('button', 'session-row'); row.type = 'button';
+  const item = make('li', 'session-item'), row = make('button', 'session-row'); row.type = 'button';
   const copy = make('span', 'row-copy'); copy.append(make('strong'), make('small'));
   row.append(makeRing({ percent: true }), copy, make('span', 'row-state'));
-  row.addEventListener('click', () => openSession(row.dataset.address));
-  item.append(row); return item;
+  row.addEventListener('click', () => openEntry(row.dataset.address));
+  const plexus = make('button', 'row-plexus'); plexus.type = 'button'; plexus.title = '在 Plexus 中查看'; plexus.setAttribute('aria-label', '在 Plexus 中查看');
+  plexus.append(make('span', 'brand-mark'));
+  plexus.addEventListener('click', () => openSession(row.dataset.address));
+  item.append(row, plexus); return item;
 }
 function renderExpanded() {
   const items = list.map(entry => {
     let item = rows.get(entry.address); if (!item) { item = makeRow(); rows.set(entry.address, item); }
-    const row = item.firstChild; row.dataset.address = entry.address; row.title = entry.sample.session?.cwd || '';
+    const row = item.firstChild, app = openableIn(entry), cwd = entry.sample.session?.cwd;
+    row.dataset.address = entry.address; row.title = (app ? `在 ${app.name} 中打开` : '在 Plexus 中查看') + (cwd ? `\n${cwd}` : '');
     updateRing(row.querySelector('.ring-wrap'), entry);
     setText(row.querySelector('strong'), entry.name);
     setText(row.querySelector('small'), `${CLIENT[entry.client] || entry.client} · ${detailOf(entry)}`);
@@ -449,7 +455,13 @@ function openSession(address) {
   if (desktop?.openSession) desktop.openSession(address);
   else window.open('/#session=' + encodeURIComponent(address), 'plexus-main');
 }
-$('layer-alert').addEventListener('click', () => { if (alert) openSession(alert.address); });
+// The app the session can be opened in: only the desktop app opens one.
+function openableIn(entry) { return desktop?.openClient ? clientApp(entry?.sample?.session) : null; }
+function openEntry(address) {
+  const entry = list.find(e => e.address === address) || (alert?.address === address ? alert.entry : null);
+  if (address && openableIn(entry)) desktop.openClient(address); else openSession(address);
+}
+$('layer-alert').addEventListener('click', () => { if (alert) openEntry(alert.address); });
 $('layer-compact').addEventListener('click', () => { hover = true; settle(); });
 $('open-app').addEventListener('click', () => desktop?.openMain ? desktop.openMain() : window.open('/', 'plexus-main'));
 if (desktop?.openSettings) { $('open-settings').hidden = false; $('open-settings').addEventListener('click', () => desktop.openSettings()); }

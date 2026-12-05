@@ -28,6 +28,17 @@ export function islandState(sample, now = Date.now()) {
   if (activity === 'idle' && (runtime.connected || session.live)) return 'idle';
   return null;
 }
+// The app a session can be brought up in, from what Plexus knows of it:
+// Claude and Codex panels in VS Code, Grok Build, and Antigravity. Sessions in
+// a terminal, OpenCode and the rest have no app to open; Plexus shows them.
+export function clientApp(session) {
+  if (!session || typeof session !== 'object') return null;
+  if (session.client === 'claude' && session.entrypoint === 'claude-vscode') return { id: 'vscode', name: 'VS Code' };
+  if (session.client === 'codex' && session.entrypoint === 'vscode') return { id: 'vscode', name: 'VS Code' };
+  if (session.client === 'grok') return { id: 'grok', name: 'Grok Build' };
+  if (session.client === 'antigravity') return { id: 'antigravity', name: 'Antigravity' };
+  return null;
+}
 export function percentOf(usage) {
   if (Number.isFinite(usage?.usedPercent)) return usage.usedPercent;
   return usage?.usedTokens > 0 && usage?.contextWindowTokens > 0 ? usage.usedTokens / usage.contextWindowTokens * 100 : null;

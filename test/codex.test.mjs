@@ -43,7 +43,9 @@ test('lists directory history completely, without guessing live state or exposin
   assert.ok(result.sessions.every((entry) => entry.status === 'unknown' && entry.live === false));
   assert.deepEqual(result.warnings, [], 'a readable history raises no page-wide warning');
   assert.ok(!JSON.stringify(result).includes('PRIVATE'));
-  assert.deepEqual(Object.keys(result.sessions[0]).sort(), ['client', 'cwd', 'id', 'live', 'name', 'status', 'updatedAt']);
+  // Where the conversation started (cli, vscode…) is kept: the island opens VS Code ones there.
+  assert.deepEqual(Object.keys(result.sessions[0]).sort(), ['client', 'cwd', 'entrypoint', 'id', 'live', 'name', 'status', 'updatedAt']);
+  assert.ok(['cli', 'vscode', 'exec', 'mcp', 'app', 'desktop'].includes(result.sessions[0].entrypoint));
   const nested = await listCodexSessions({ codexHome: root, directory: 'E:/Projects/Cooperation', recursive: true });
   assert.equal(nested.sessions.length, 153);
   assert.ok(nested.sessions.some((entry) => entry.id === 'child'));

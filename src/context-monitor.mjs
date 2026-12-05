@@ -9,7 +9,7 @@ export class ContextMonitor {
   constructor({ store, service, runtimeFactory, onUpdate = () => {}, onSessions = () => {} }) {
     this.store = store; this.service = service; this.onUpdate = onUpdate; this.onSessions = onSessions; this.clients = new Map(); this.readers = new Map();
     this.injectedRuntime = Boolean(runtimeFactory);
-    this.runtimeFactory = runtimeFactory || service.runtimeFactory || (session => createRuntime(session, { opencode: service.adapters?.opencode }));
+    this.runtimeFactory = runtimeFactory || service.runtimeFactory || (session => createRuntime(session, { opencode: service.adapters?.opencode, grok: service.grok, antigravity: service.antigravity }));
     this.inFlight = new Map(); this.discovered = []; this.discoveryAt = 0; this.discoverySignature = ''; this.closed = false;
     this.nextSampleAt = new Map(); this.nativeQueryAt = new Map(); this.missing = new Map();
   }
@@ -80,7 +80,7 @@ export class ContextMonitor {
           try { usage = (await adapter.context()).usage; runtime = await adapter.status(); usage = runtime.usage || usage; }
           catch (e) { error = e.message; }
         }
-      } else if (session.client === 'opencode') {
+      } else if (['opencode', 'grok', 'antigravity'].includes(session.client)) {
         usage = runtime.usage;
       } else if (session.client === 'codex') {
         if (!this.readers.has(key)) this.readers.set(key, new IncrementalContextReader(session.client, session.id));

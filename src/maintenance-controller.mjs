@@ -14,6 +14,7 @@ import { QuotaRecovery } from './quota-recovery.mjs';
 import { selectedModelChanged, missingSelectedSettings as missingSelection } from './model-identity.mjs';
 import { accountQuotaBlocked, freshAvailableQuota } from './quota-state.mjs';
 import { hasPendingSubagents } from './codex-subagents.mjs';
+import { POLICY_DEFAULTS } from './context-policy.mjs';
 
 const terminal = new Set(['completed', 'cancelled', 'needs_attention', 'user_intervened']);
 const active = s => ['running', 'waiting_permission', 'waiting_input'].includes(s.activity);
@@ -77,6 +78,20 @@ export class MaintenanceController {
       }));
       void this.service.mailbox?.flush().catch(error => this.store.event('mailbox_error', { error: error.message }));
     } finally { this.ticking = false; }
+  }
+  // The user starts maintenance now, whatever the thresholds and whether or
+  // not automatic management is on. A working session is paused first, as at
+  // the priority threshold.
+  async startNow(session) {
+    if (this.store.activeCycle(session)) throw new Error('这个会话正在维护。');
+    const sample = await this.monitor.sample(session, { native: true });
+    const runtime = sample.runtime || {};
+    if (!runtime.connected) throw new Error('会话没有连接，无法维护。请先打开原会话。');
+    if (['waiting_permission', 'waiting_input'].includes(runtime.activity)) throw new Error('会话正在等你确认或答复，请先在原会话里处理。');
+    if (!['idle', 'running'].includes(runtime.activity)) throw new Error('会话当前的状态不能开始维护，请稍后再试。');
+    if (!sample.usage) throw new Error('还没有读到这个会话的上下文统计，请稍后再试。');
+    const policy = this.store.getPolicy(session) || { session: publicSession(session), enabled: false, mode: 'automatic', ...(POLICY_DEFAULTS[session.client] || POLICY_DEFAULTS.claude), revision: 0 };
+    return this.trigger(session, policy, { ...sample, decision: { action: 'trigger', trigger: 'manual', wasWorkingAtTrigger: runtime.activity !== 'idle', reason: '用户手动启动维护。' } });
   }
   async trigger(session, policy, sample, { replaceCycle } = {}) {
     this.store.restartConfirmation?.assertAllowed(session);

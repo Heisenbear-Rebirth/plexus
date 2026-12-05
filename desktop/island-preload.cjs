@@ -1,5 +1,5 @@
-// Island window: the page asks for hit-testing changes, opens sessions, the
-// app or the island settings, drags and releases the island, hears where it
+// Island window: the page asks for hit-testing changes, opens sessions (in
+// Plexus or in their own app), the app or the island settings, drags and releases the island, hears where it
 // is docked and how it should look, and, for Liquid Glass, asks which screen
 // to read. Only these messages are exposed.
 const { contextBridge, ipcRenderer } = require('electron');
@@ -15,6 +15,8 @@ const listen = channel => callback => {
 contextBridge.exposeInMainWorld('plexusDesktop', {
   setInteractive: value => ipcRenderer.send('island:interactive', value === true),
   openSession: address => ipcRenderer.send('island:open-session', String(address)),
+  // Brings the session up in its own app (VS Code, Grok Build, Antigravity).
+  openClient: address => ipcRenderer.send('island:open-client', String(address)),
   openMain: () => ipcRenderer.send('island:open-main'),
   openSettings: () => ipcRenderer.send('island:open-settings'),
   moveBy: (dx, dy) => ipcRenderer.send('island:move', { dx: Number(dx), dy: Number(dy) }),
