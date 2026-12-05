@@ -274,10 +274,12 @@ code { font-family: var(--font-mono); font-size: .92em; }
    focus, in place of the client name, as in an iOS list in edit mode. */
 .session-item { position: relative; }
 .remove-member {
-  position: absolute; right: 8px; top: 50%; translate: 0 -50%; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--red); color: #fff; font: 700 14px/1 var(--font); opacity: 0; scale: .6; pointer-events: none;
+  position: absolute; right: 8px; top: 50%; translate: 0 -50%; width: 18px; height: 18px; padding: 0; border-radius: 50%; display: grid; place-items: center;
+  background: var(--red); opacity: 0; scale: .6; pointer-events: none;
   transition: opacity var(--motion-fade) ease, scale 260ms var(--spring-bounce);
 }
+/* Drawn, not a glyph: a minus sign sits at a different height in every font. */
+.remove-member::before { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 2px; translate: -50% -50%; border-radius: 1px; background: #fff; }
 .session-item:hover .remove-member, .session-item:focus-within .remove-member { opacity: 1; scale: 1; pointer-events: auto; }
 .session-item:hover .session-client, .session-item:focus-within .session-client { visibility: hidden; }
 .remove-member:active { scale: .88; }

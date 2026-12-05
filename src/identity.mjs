@@ -12,6 +12,8 @@ export async function detectSender({ client, metadata = {} } = {}) {
   const chosen = client || process.env.PLEXUS_CLIENT || (codexId ? 'codex' : null);
   // Claude Desktop starts one MCP process for all chats; they share one address.
   if (chosen === 'desktop') return { client: 'desktop', id: 'claude-chat' };
+  if (chosen === 'antigravity') throw new Error('Antigravity 请使用 Plexus MCP 服务器的 send_message 工具：Antigravity 会在调用里注明是哪个会话；命令行无法确认。');
+  if (chosen === 'grok') throw new Error('Grok Build 请使用 MCP 工具 plexus_send_message，由 Plexus 钩子证明会话身份；命令行无法确认是哪个 Grok Build 会话。');
   if (chosen === 'opencode') throw new Error('OpenCode 请使用原生插件 plexus_send_message 发送消息、plexus_context_checkpoint 提交维护回执；共享 CLI/MCP 不提供可验证的会话身份。');
   if (chosen === 'codex' || (!chosen && process.env.CODEX_THREAD_ID && !process.env.CLAUDE_CODE_ENTRYPOINT)) {
     const id = codexId || process.env.CODEX_THREAD_ID;

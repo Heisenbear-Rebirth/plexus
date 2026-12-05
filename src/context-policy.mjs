@@ -13,6 +13,7 @@ export function evaluatePolicy({ policy, runtime, usage, cycle, lastCycle } = {}
   if (runtime?.quota || runtime?.activity === 'quota_limited') return decision('wait_quota', '因额度不足中断，等待额度恢复；暂停上下文压缩。');
   if (accountQuotaBlocked(runtime)) return decision('wait_quota', 'Codex 账户额度不足；后台每分钟查询，暂不启动新维护或投递排队消息。');
   if (runtime?.requiresReopen) return decision('disabled', runtime.detail);
+  if (runtime?.maintenanceNote) return decision('disabled', runtime.maintenanceNote);
   if (runtime?.selectionPending) return decision('wait', '正在同步当前模型、思考强度或权限设置。');
   if (runtime?.capabilities?.automaticMaintenance === false || policy?.session?.client === 'opencode' && runtime?.capabilities?.automaticMaintenance !== true)
     return decision('disabled', '原生维护能力尚未就绪，请加载新版插件并刷新状态。');

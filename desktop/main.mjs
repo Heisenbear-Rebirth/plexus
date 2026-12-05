@@ -14,9 +14,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defaultDock, dockTarget, normalizeDock, springAt } from './island-dock.mjs';
 import { frameParser } from './backdrop-stream.mjs';
 import { createUpdates } from './updates.mjs';
+import { checkPlan, runPlan } from './open-client.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const ADDRESS = /^(claude|codex|opencode|desktop):[A-Za-z0-9_-]{1,128}$/;
+const ADDRESS = /^(claude|codex|opencode|grok|antigravity|desktop):[A-Za-z0-9_-]{1,128}$/;
 // The island window is transparent, click-through outside the shape, and
 // centred on the compact pill. It is large enough for the list to open in any
 // direction from there, so docking, re-orienting and opening never move the
@@ -83,13 +84,16 @@ async function alive(url) {
   try { const response = await fetch(new URL('/api/config', url), { signal: AbortSignal.timeout(1500) }); return response.ok ? response.json() : null; }
   catch { return null; }
 }
+// Programs the app starts get the user's environment without what belongs to
+// a session or to an editor the app may have been started from.
+const childEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CLAUDE|CLAUDECODE|MCP_|VSCODE_|ELECTRON_RUN_AS_NODE)/.test(key)));
 async function ensureService(root) {
   const saved = await connection(root);
   if (saved && await alive(saved.url)) return saved.url;
   const data = join(root, '.plexus'); await mkdir(join(data, 'runtime-temp'), { recursive: true });
   const out = await open(join(data, 'service.stdout.log'), 'a'), err = await open(join(data, 'service.stderr.log'), 'a');
   // Electron's own Node runs the service; no separate Node install is needed.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CLAUDE|CLAUDECODE|MCP_|VSCODE_)/.test(key)));
+  const env = childEnv();
   let child;
   try {
     child = spawn(process.execPath, [join(root, 'bin', 'plexus.mjs'), 'serve', '--directory', root], {
@@ -106,11 +110,18 @@ async function ensureService(root) {
   }
   throw new Error('Plexus 服务没有启动，请查看 ' + join(data, 'service.stderr.log'));
 }
+// A call to the service with its own credentials; null when it fails.
+async function serviceCall(record, path, payload, timeout) {
+  if (!record?.token) return null;
+  try {
+    const response = await fetch(new URL(path, record.url), { method: 'POST', headers: { Authorization: `Bearer ${record.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(timeout) });
+    return response.ok ? await response.json() : null;
+  } catch { return null; }
+}
 async function stopService(root) {
   const record = await connection(root);
-  if (!record?.token) return;
-  await fetch(new URL('/api/service/stop', record.url), { method: 'POST', headers: { Authorization: `Bearer ${record.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pid: record.pid, startedAt: record.startedAt }), signal: AbortSignal.timeout(5000) }).catch(() => {});
+  await serviceCall(record, '/api/service/stop', { pid: record?.pid, startedAt: record?.startedAt }, 5000);
 }
 
 // ——— Windows ———
@@ -139,11 +150,15 @@ function createMain() {
   mainWindow.once('ready-to-show', () => { if (!hidden) mainWindow.show(); });
   void mainWindow.loadURL(base);
 }
-function showMain(address = null) {
+function showMain(address = null, notice = null) {
   if (!mainWindow || mainWindow.isDestroyed()) createMain();
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show(); mainWindow.focus();
   if (address && ADDRESS.test(address)) mainWindow.webContents.send('plexus:open-session', address);
+  if (notice) {
+    const send = () => mainWindow.webContents.send('plexus:notice', notice);
+    if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send); else send();
+  }
 }
 // ——— Island docking ———
 // Top centre by default, like the iPhone island. A dock the user chose is kept
@@ -259,7 +274,54 @@ ipcMain.on('island:interactive', (event, value) => {
   if (event.sender === islandWindow?.webContents) islandWindow.setIgnoreMouseEvents(value !== true, { forward: true });
 });
 ipcMain.on('island:open-session', (event, address) => { if (event.sender === islandWindow?.webContents && ADDRESS.test(address)) showMain(address); });
+ipcMain.on('island:open-client', (event, address) => { if (event.sender === islandWindow?.webContents && ADDRESS.test(address)) void openClient(address); });
 ipcMain.on('island:open-main', event => { if (event.sender === islandWindow?.webContents) showMain(); });
+
+// ——— Opening a session in its own app ———
+// The service works out what to open, and open-client.mjs checks it. Windows
+// lets only the app in front, or one it starts, bring another app forward: the
+// island, which the user has just clicked, takes the front for a moment so
+// that the app it starts can take it over. If nothing opens, Plexus shows the
+// session instead.
+function holdFront() {
+  const win = islandWindow;
+  if (!win || win.isDestroyed()) return { held: false, wait: async () => false, release() {} };
+  let left = false, wake = null;
+  const onBlur = () => { left = true; wake?.(true); };
+  win.setFocusable(true); win.focus();
+  const held = win.isFocused();
+  win.on('blur', onBlur);
+  return {
+    held,
+    wait: ms => left ? Promise.resolve(true) : new Promise(resolve => { wake = resolve; setTimeout(() => resolve(left), ms); }),
+    release() { win.removeListener('blur', onBlur); if (!win.isDestroyed()) win.setFocusable(false); },
+  };
+}
+// Starts the app registered for a link scheme; a running app hands the
+// arguments to its open instance and comes to the front.
+async function launchApp(scheme, args) {
+  if (process.platform !== 'win32') return false;
+  const info = await app.getApplicationInfoForProtocol(scheme + '://').catch(() => null);
+  if (!info?.path || !existsSync(info.path)) return false;
+  return new Promise(resolve => {
+    const child = spawn(info.path, args, { detached: true, stdio: 'ignore', env: childEnv() });
+    child.once('error', () => resolve(false)); child.once('spawn', () => { child.unref(); resolve(true); });
+  });
+}
+let opening = false;
+async function openClient(address) {
+  if (opening) return;
+  opening = true;
+  const front = holdFront();
+  let plan = null;
+  try {
+    plan = await serviceCall(await connection(root), '/api/sessions/open-client', { address }, 8000);
+    const steps = checkPlan(plan, { exists: existsSync });
+    if (steps && await runPlan(steps, { launch: launchApp, openUrl: url => shell.openExternal(url), front })) return;
+  } finally { front.release(); opening = false; }
+  const reason = plan?.reason || (plan?.app ? `没能打开 ${plan.app}。` : '');
+  showMain(address, reason ? reason.replace(/。$/, '') + '，已改在 Plexus 中显示。' : null);
+}
 // Dragging moves the window with the pointer; the page has already turned the
 // pill horizontal and floating. Bounds, not position, keep the size exact on
 // scaled displays.

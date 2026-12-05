@@ -148,6 +148,16 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 }
 .session-row:hover { background: var(--row-hover); }
 .session-row:active { background: var(--row-active); scale: .98; transition-duration: 0s; }
+/* The row opens the session in its own app; the mark beside it, in Plexus. */
+.session-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; }
+.row-plexus {
+  width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; opacity: .7;
+  transition: background-color 140ms ease, opacity 140ms ease, scale 260ms var(--spring-bounce);
+}
+.row-plexus .brand-mark { width: 13px; height: 13px; border-radius: 4px; }
+.row-plexus:hover, .row-plexus:focus-visible { background: var(--row-hover); opacity: 1; }
+.row-plexus:active { background: var(--row-active); scale: .88; transition-duration: 0s; }
+.island.glass .row-plexus:hover { background: rgba(255, 255, 255, .12); }
 .session-row .context-ring { width: 36px; height: 36px; }
 .row-copy { display: grid; min-width: 0; }
 .row-copy strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -173,5 +183,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   .island.ready { transition: none; }
   .layer { transition: opacity 160ms ease; filter: none; scale: 1; }
   .ring-core.pop, .ring-wrap.popping { animation: none; }
+  .row-plexus { transition: background-color 140ms ease, opacity 140ms ease; }
+  .row-plexus:active { scale: 1; }
   .ring-value, .ring-value.filling { transition: none; }
 }

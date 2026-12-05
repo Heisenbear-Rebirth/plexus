@@ -52,17 +52,23 @@ function timestamp(row) {
   return null;
 }
 
-function isUserSession(row) {
-  if (typeof row.agent_role === 'string' && row.agent_role.trim()) return false;
-  if (typeof row.agent_path === 'string' && row.agent_path.trim() && row.agent_path !== '/root') return false;
-  if (row.thread_source != null && row.thread_source !== '' && row.thread_source !== 'user') return false;
+// Where the conversation was started (cli, vscode, exec, app…), or null for
+// anything that is not a user conversation.
+function sourceOf(row) {
   let source = row.source;
   if (typeof source === 'string') {
     try { source = JSON.parse(source); } catch { /* Legacy values are plain strings. */ }
   }
+  return typeof source === 'string' && USER_SESSION_SOURCES.has(source) ? source : null;
+}
+
+function isUserSession(row) {
+  if (typeof row.agent_role === 'string' && row.agent_role.trim()) return false;
+  if (typeof row.agent_path === 'string' && row.agent_path.trim() && row.agent_path !== '/root') return false;
+  if (row.thread_source != null && row.thread_source !== '' && row.thread_source !== 'user') return false;
   // Structured sources describe internal agents (including approval reviewers).
   // Missing provenance cannot establish that a database row is a user conversation.
-  return typeof source === 'string' && USER_SESSION_SOURCES.has(source);
+  return sourceOf(row) !== null;
 }
 
 function sessionName(row) {
@@ -79,6 +85,7 @@ function sessionName(row) {
 }
 
 function toSession(row) {
+  const source = sourceOf(row);
   return {
     client: 'codex',
     id: String(row.id),
@@ -87,6 +94,7 @@ function toSession(row) {
     status: 'unknown',
     live: false,
     updatedAt: timestamp(row),
+    ...(source ? { entrypoint: source } : {}),
   };
 }
 
@@ -271,7 +279,7 @@ export async function readCodexRateLimits({ command, timeoutMs = 15000 } = {}) {
     const id = next++; pending.set(id, { resolve: resolveReply, reject }); write({ id, method, params });
   })]);
   try {
-    await request('initialize', { clientInfo: { name: 'plexus', title: 'Plexus', version: '0.7.0' } });
+    await request('initialize', { clientInfo: { name: 'plexus', title: 'Plexus', version: '0.8.0' } });
     write({ method: 'initialized' });
     const { account } = await request('account/read', { refreshToken: false });
     if (!account || account.type === 'apiKey') throw adapterError('CODEX_NO_ACCOUNT', 'Codex 未使用 ChatGPT 账户登录（例如使用 API key），没有账户额度可读。');

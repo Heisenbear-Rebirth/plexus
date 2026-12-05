@@ -157,7 +157,7 @@ function renderNavigation() {
       // In a custom group a member can be removed here, and moved by a long press.
       row.title+='\n长按拖动可调整顺序';
       const item=el('div','session-item');item.dataset.address=addressOf(session);
-      const remove=button('','remove-member',()=>removeMember(project,session));remove.setAttribute('aria-label','把 '+name(session)+' 移出 '+title);remove.title='移出分组';remove.append(el('span','','−'));
+      const remove=button('','remove-member',()=>removeMember(project,session));remove.setAttribute('aria-label','把 '+name(session)+' 移出 '+title);remove.title='移出分组';
       item.append(row,remove);list.append(item);
     }
     if(!shown.length){
@@ -265,11 +265,20 @@ function buildCard(session){
   controls.append(saveStatus,validation,retry,el('p','policy-hint','额度不足时自动检测，确认可继续后恢复原任务。关闭自动管理即可停止自动继续。'));
   let contextTitle,contextHint;
   if(session.client==='opencode'){contextTitle=el('h3');contextHint=el('p','policy-hint');contextHint.setAttribute('role','status');controls.append(contextTitle,contextHint);}
+  // Grok Build and Antigravity manage their own context; Plexus only shows how full it is.
+  const ownContext={grok:'Grok Build 用自带的自动总结管理上下文，Plexus 只显示用量，不接管维护。发给它的消息在它一轮结束时，或你下次给它发消息时送达。',antigravity:'Antigravity 自己管理上下文，Plexus 只显示用量，不接管维护。发给它的消息会立即送达：空闲时唤醒它，工作中则在当前步骤完成后读取。'}[session.client];
+  if(ownContext){const note=el('div','setting-row'),copy=el('div');copy.append(el('strong','','上下文维护'),el('p','',ownContext));note.append(copy);controls.replaceChildren(note);}
   if(session.missing)for(const control of controls.querySelectorAll('input,button'))control.disabled=true;
   const extra=el('div','session-extra'),actions=el('div','session-actions'),cycle=el('div','cycle-controls');extra.setAttribute('aria-label','当前会话状态');extra.append(el('h3','status-eyebrow','当前状态'));
+  // Maintenance on request, whatever the thresholds; Grok Build keeps its own.
+  const start=button('立即整理上下文','button',async e=>{const target=e.currentTarget,s=members().find(m=>addressOf(m)===key)||session;
+    if(s.monitoring?.runtime?.activity==='running'&&!await confirmRemoval('现在整理上下文？','这个会话正在工作。会先暂停当前任务、让它保存进度，整理完再接着做。','暂停并整理'))return;
+    target.disabled=true;target.dataset.busy='1';try{await post('/api/cycles/start',{address:key});await loadMonitoring();toast('已开始整理上下文');}catch(error){toast(error.message);}finally{delete target.dataset.busy;refreshCards();}});
+  start.hidden=!['claude','codex','opencode'].includes(session.client);
+  actions.append(start);
   actions.append(button('查看连接','button',()=>showConnectionHelp(session.client,state.directories.find(d=>d.id===session.directoryIds?.[0])?.id)),button('更新状态','button',async e=>{const target=e.currentTarget;target.disabled=true;try{await refreshMaintenanceView();await post('/api/runtime',{address:key,native:true});await loadMonitoring();}catch(error){toast(error.message);}finally{target.disabled=false;}}));
   if(session.missing)actions.lastChild.disabled=true;
-  extra.append(cycle,actions);card.append(extra,summary,controls);state.cards.set(key,{badge,amount,tokens,model,meter,ring,freshness,toggle,fields,saveStatus,validation,retry,cycle,thresholdSettings,thresholdSummary,contextTitle,contextHint,signature:null});return card;
+  extra.append(cycle,actions);card.append(extra,summary,controls);state.cards.set(key,{badge,amount,tokens,model,meter,ring,freshness,toggle,fields,saveStatus,validation,retry,cycle,thresholdSettings,thresholdSummary,contextTitle,contextHint,start,signature:null});return card;
 }
 function refreshCards(){
   for(const [key,card]of state.cards){const session=members().find(s=>addressOf(s)===key);if(!session)continue;const value=editor(session),u=session.monitoring?.usage,r=session.monitoring?.runtime,a=activity(session),p=Number.isFinite(u?.usedTokens)&&u.contextWindowTokens>0?u.usedTokens*100/u.contextWindowTokens:null;
@@ -287,6 +296,7 @@ function refreshCards(){
     for(const[field,control]of Object.entries(card.fields))if(!value.editing&&document.activeElement!==control.input&&document.activeElement!==control.range){control.input.value=Number.isFinite(Number(value.draft[field]))?value.draft[field]:'';control.range.value=value.draft[field];paintRange(control.range);}
     setText(card.saveStatus,({saved:'已保存',saving:'保存中…',editing:'编辑中',error:'保存失败'})[value.status]||'');card.saveStatus.className='save-status '+value.status;card.validation.hidden=!value.error;setText(card.validation,value.error||'');card.retry.hidden=value.status!=='error';
     setText(card.thresholdSummary,'空闲 '+value.draft.softPercent+'% · 优先 '+value.draft.hardPercent+'%');
+    if(!card.start.dataset.busy){card.start.disabled=Boolean(session.missing||session.cycle||!r?.connected||['waiting_permission','waiting_input'].includes(r?.activity));card.start.title=session.cycle?'正在维护':!r?.connected?'会话未连接':'';}
     if(value.error&&!validThresholds(Number(value.draft.softPercent),Number(value.draft.hardPercent)))card.thresholdSettings.open=true;
     const q=session.monitoring?.quotaRecovery,c=session.cycle,signature=JSON.stringify([c,session.lastCycle,session.queueCount,session.queueState,session.monitoring?.restartConsent,q,r?.quota,r?.accountQuota,r?.quotaRestart,r?.peerDelivery,r?.pendingPeerMessages,r?.requiresReopen,r?.activity,r?.connected,r?.model,r?.effort,r?.permissionMode,r?.selectionPending,r?.selectionRead,r?.capabilities?.automaticMaintenance,r?.busy,session.policy,session.live,session.entrypoint,session.controlAccess?.directoryEnabled]);if(signature===card.signature)continue;card.signature=signature;const panel=el('div');
     const quota=quotaView(session),peer=peerDeliveryView(session);
@@ -515,6 +525,7 @@ function showSettings(pane = islandBridge ? 'island' : 'prompts', section = null
     if (pane === 'prompts') void promptEditor.load();
     if (pane === 'peer') void peerSettings.load();
     if (pane === 'about') renderAbout();
+    if (pane === 'connection') for (const client of ['grok', 'antigravity']) { clientSetups[client] = null; renderSetup(client); void loadSetup(client); }
     $('pane-' + pane).closest('.settings-content').scrollTop = 0;
   }
   void islandPane?.visible(pane === 'island');
@@ -530,6 +541,43 @@ $('settings-tree').addEventListener('click', event => {
 $('prompt-navigation').addEventListener('click', () => showSettings('prompts'));
 $('settings-dialog').addEventListener('close', () => { settingsPane = null; void islandPane?.visible(false); });
 $('opencode-help').addEventListener('click', () => showConnectionHelp('opencode'));
+// Grok Build and Antigravity: Plexus adds its entries to their own
+// configuration (~/.cursor, ~/.gemini/config) and can take exactly those back out.
+var clientSetups = {}; // var: Settings may open on this page before this line runs.
+var SETUP_TEXT = {
+  grok: { name: 'Grok Build',
+    connected: '已接入：钩子和 MCP 服务器在 ~/.cursor 里。发给 Grok Build 会话的消息会在它一轮结束时，或你下次给它发消息时送达。',
+    offer: s => (s.partial ? '接入不完整。' : '') + '原来的 Cursor。接入会在 ~/.cursor 的 hooks.json 和 mcp.json 里加入 Plexus 的条目（不动其他配置，可随时撤销）；之后会话会出现在这里，并能和其他会话互发消息。',
+    installed: () => '已接入 Grok Build；已打开的 Grok Build 窗口可能需要重新加载一次。' },
+  antigravity: { name: 'Antigravity',
+    connected: '已接入：plexus 服务器在 Antigravity 的 MCP 配置里。项目里的 Antigravity 会话会出现在这里；发给它们的消息会立即送达，空闲时也会唤醒它。',
+    offer: s => (s.foreign ? 'MCP 配置里已有另一个名为 plexus 的服务器，Plexus 不会覆盖它。' : s.available === false ? '没有找到 Antigravity；安装并打开一次后再接入。' : '')
+      + '接入会在 ~/.gemini/config/mcp_config.json 里加入 plexus 服务器（不动其他服务器，可随时撤销），Antigravity 会随即重启一次它的 MCP 服务器。',
+    installed: s => s.refreshed ? '已接入 Antigravity' : '已接入 Antigravity；下次打开 Antigravity 时生效。' },
+};
+function renderSetup(client) {
+  const s = clientSetups[client], text = SETUP_TEXT[client], status = $(client + '-status'), button = $(client + '-setup');
+  button.disabled = false;
+  if (!s) { status.textContent = '正在读取 ' + text.name + ' 配置…'; button.disabled = true; return; }
+  if (s.error) { status.textContent = s.error; button.textContent = '重试'; button.dataset.action = 'install'; return; }
+  if (s.installed) {
+    status.textContent = s.upToDate ? text.connected : '已接入，但配置指向另一份 Plexus 或旧路径；点“更新接入”改成当前这份。';
+    button.textContent = s.upToDate ? '撤销接入' : '更新接入'; button.dataset.action = s.upToDate ? 'uninstall' : 'install';
+  } else {
+    status.textContent = text.offer(s);
+    button.textContent = s.partial ? '修复接入' : '接入 ' + text.name; button.dataset.action = 'install';
+    button.disabled = Boolean(s.foreign);
+  }
+}
+async function loadSetup(client, action = 'status') {
+  if (action !== 'status') $(client + '-setup').disabled = true;
+  try {
+    const result = (await post('/api/' + client + '/setup', { action }))[client]; clientSetups[client] = result;
+    if (action === 'install') toast(SETUP_TEXT[client].installed(result)); else if (action === 'uninstall') toast('已撤销 ' + SETUP_TEXT[client].name + ' 接入');
+  } catch (error) { clientSetups[client] = { error: error.message }; }
+  renderSetup(client);
+}
+for (const client of Object.keys(SETUP_TEXT)) $(client + '-setup').addEventListener('click', event => void loadSetup(client, event.currentTarget.dataset.action || 'install'));
 islandBridge?.onOpen(pane => showSettings(pane));
 // A downloaded update shows as a badge on the gear and on Software Update,
 // like System Settings; the desktop app says when it has just been updated.

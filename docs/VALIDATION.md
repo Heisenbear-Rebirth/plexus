@@ -1,5 +1,85 @@
 # Validation and supported scope
 
+## 2026-12-04 0.8.0 灵动岛：点击会话打开所在的程序
+
+用户要求：点灵动岛里的会话，改为打开它所在的客户端；旁边加一个按钮，在 Plexus 里打开。
+
+- **各客户端能做到什么**：
+  - **VS Code 里的 Claude**：Claude 扩展 2.1.322 注册了 `vscode://anthropic.claude-code/open?session=<id>`。会话已在窗口里时，它把那个标签页调到前面；不在时，则在收到链接的窗口里新开一个面板接续这个会话。
+  - **VS Code 里的 Codex**：Codex 扩展把 `vscode://openai.chatgpt/<路由>` 交给侧栏，`/local/<会话 id>` 是会话页。Codex 会话的来源（`source` 字段：`vscode`、`cli` 等）现在作为 `entrypoint` 带出来。
+  - **Antigravity**：桌面 App 只接受 OAuth 之类的链接，没有打开对话的链接。语言服务有 `SmartFocusConversation {cascadeId}`（方法名和字段取自二进制里的 protobuf 描述）。再启动一次 `Antigravity.exe` 会让已运行的实例显示并聚焦窗口。
+  - **Grok Build**：`cursor://anysphere.cursor-deeplink/agent?id=` 只打开云端 agent（`glass.openCloudAgentById`），本机对话用的 `glass.openAgentById` 没有链接，所以只调出该项目的窗口（`Cursor.exe <文件夹>`）。
+  - **OpenCode 桌面版**：只有 `opencode://open-project` 和 `opencode://new-session`，定位不到会话，没有接。
+  - **命令行里的会话**：没有可调出的程序。
+- **VS Code 的链接只发给打开该项目的窗口**。VS Code 把链接交给当前在前面的窗口；落到别的窗口，会把同一个会话再开一份。所以：
+  - 先从 VS Code 自己的窗口记录（`globalStorage/storage.json` 的 `windowsState`）确认该项目的窗口开着；
+  - 再用 `Code.exe <文件夹>` 把那个窗口调到前面，等它真的到了前面，才发链接；
+  - 窗口没开，或没能到前面，就不发链接。前一种情况改在 Plexus 里打开并说明原因。
+- **把别的程序调到前面**：Windows 只允许前台程序，或它启动的程序，抢到前台。灵动岛平时不抢焦点；点击时，桌面应用先让灵动岛短暂取得前台，再启动目标程序。VS Code 和 Electron 程序的第二个实例会把前台权限转给已运行的实例，见 VS Code 的 `windowsAllowSetForegroundWindow`。
+- **桌面应用只执行合规的步骤**（`desktop/open-client.mjs`）：只能启动 vscode、cursor、antigravity 三种链接方案注册的程序，参数最多一个、且是存在的绝对路径；链接只能是上面两种会话链接。
+- **真实数据核对**：本机 `storage.json` 里开着的 Cooperation、ProxyAPI 窗口都能找到；没有窗口的 gust_soaring 给出原因。
+- **尚未实测**：
+  - 点击后窗口是否真的来到前面；
+  - Antigravity 的 `SmartFocusConversation` 是否切到对话（目前 Antigravity 没在运行）。
+
+  两项都要装上新版桌面应用才能实测。
+
+测试：新增 `test/client-opener.test.mjs`（6 项）。覆盖：
+- 哪些会话能打开；
+- 按文件夹或工作区找窗口，跳过远程窗口；
+- 各客户端的方案，以及打不开时的原因；
+- 桌面应用拒绝不合规的步骤；
+- 窗口没到前面时不发链接；
+- 新路由只认服务凭据。
+
+`test/codex.test.mjs` 的字段期望加上了 `entrypoint`。全量 518 项，除两项外都通过：
+- 启动脚本（代码页问题）；
+- Claude 输出投射用例：全量并行时超时，单独运行 3/3 通过。
+
+## 2026-12-04 0.8.0 Antigravity 接入
+
+用户问为什么客户端连不上 Antigravity。实际上从没接过：12-01 选新客户端时没选它，因为当时给它推消息只能走未公开接口。现装的 Antigravity 2.37 有官方途径，用户同意接入，并同意在 `~/.gemini/config/mcp_config.json` 里加一条 `plexus` 服务器，以及用一个临时会话做实测（测完删除）。
+
+- **接入方式**（`src/antigravity.mjs`、`src/antigravity-setup.mjs`）：
+  - 运行中的语言服务把端口和 CSRF 令牌写在 `~/.gemini/antigravity/daemon/hub_<端口>.json`。旧文件不会删，以进程还活着的为准。
+  - 会话列表和运行状态来自它文档化的 `product.v1.ConversationService`（内置技能 `conversations` 里有说明）。会话归属的文件夹来自 `~/.gemini/config/projects/<id>.json`。
+  - 送消息用 `SendAgentMessage`，就是 `agentapi send-message` 调用的那个方法。直接调用 RPC，不受命令行 32K 字符的限制；方法不存在时，短消息退回到 `agentapi`。
+  - 发送方身份：Antigravity 在每次 MCP `tools/call` 的 `_meta["antigravity.google/conversation_id"]` 里注明是哪个会话发起的。这个字段由 Antigravity 自己填写，模型改不了。服务端再用 `GetConversation` 核对。所以不需要钩子，`hooks.json` 也不写。
+  - 上下文用量：`GetCascadeTrajectoryGeneratorMetadata` 记录了每次模型调用前的 `contextWindowMetadata`（`estimatedTokensUsed` 和 `maxContextTokens`），也就是 Antigravity 自己决定何时压缩所用的数字。
+    - 只取最新一项：带 `includeMessages: false` 和偏移量。第一次用转写里模型回复的条数估计偏移，取不到就成倍往回退。
+    - 只在转写变化时才查。
+    - 模型名优先取转写里的；转写里没有时（10 月的旧会话），用模型列表把内部代号换成名字。
+- **实测**：
+  - 闲置会话收到 `send-message` 立即开始一轮；工作中的会话在当前步骤完成后读到。
+  - 直接调用 RPC 也一样。
+  - Plexus → Antigravity：消息带信封和安全说明，唤醒了临时会话，对方回复“已收到 Plexus 消息”。
+  - Antigravity → Plexus：临时会话调用 `plexus` 服务器的 `send_message` 发给本会话，送达，发送方被识别为 `antigravity:2cb09620…`。
+  - 管理页：CANN 目录出现 Antigravity 会话，连接正常，上下文 150,861 / 256,000（58.9%）。
+  - 通过管理页路由接入：写入 `plexus` 条目，其余 6 个服务器不变，原文件已备份，Antigravity 已重新加载 MCP 服务器。
+- **实测中发现、已改的问题**：
+  - PreToolUse 钩子输出 `{}` 会被 Antigravity 当成**拒绝**。临时抓包钩子因此拦了约一分钟的 MCP 调用，发现后立即删除。正式接入不用钩子。
+  - 读全部会话每百个要 1.3–1.6 秒，每 15 秒读一次负担太重。改为每 5 分钟完整读一次，其间只读最近改动的 20 个。
+  - 只用转写里的 token 数，算不出百分比；而 10 月的旧会话转写里根本没有 token 数。改用 Antigravity 自己的上下文统计。
+- **清理**：两个临时测试会话都已删除。临时钩子文件已删除（`hooks.json` 原本不存在）。`mcp_config.json` 在测试期间改过，已逐字节还原后再正式接入。
+
+测试：全量 512 项中 510 项通过。未通过的两项：一是启动脚本测试（代码页问题）；二是 client-first 压缩恢复用例，全量并行时偶发超时，单独运行 5/5 通过。新增 `test/antigravity.test.mjs`（12 项）。
+
+## 2026-12-04 0.8.0 Grok Build 接入、立即整理上下文、− 号居中
+
+- **Grok Build（原 Cursor）接入**（`src/grok-bridge.mjs`、`src/grok-setup.mjs`、`bin/plexus-grok-hook.mjs`）：
+  - 用户同意写入 `~/.cursor/hooks.json` 和 `~/.cursor/mcp.json`。这两个文件原来都不存在；撤销接入只删 Plexus 加的条目。
+  - 钩子：`sessionStart`、`sessionEnd`、`beforeSubmitPrompt`、`stop`（`loop_limit` 20），以及只匹配 Plexus 两个工具的 `preToolUse`。
+  - Grok Build 没有从外部唤醒会话的接口。消息先排队：一轮结束时由 `stop` 钩子作为下一条消息提交；会话空闲时，随用户下一条消息一起送入。
+  - 发送方身份：`preToolUse` 钩子给这次工具调用加上一次性的身份证明，服务端兑现后才发送。
+  - 原计划在每次工具调用后也投递消息。可是在 Windows 上每次钩子都要先起 PowerShell 再起 Node，约 0.5–0.8 秒，挂在每次工具调用上会明显拖慢会话，所以没有挂 `postToolUse`。代价是工作期间到达的消息要等这一轮结束。
+  - Grok Build 不报告上下文容量，只显示上一轮的 token 用量；不接管上下文维护。
+  - **已验证**：按 Grok Build 在 Windows 上执行钩子的方式模拟调用，两种传参方式都能跑通并连上服务。
+  - **尚未实测**：还没在 Grok Build 里真正跑过一轮（发布时 `.plexus/grok/sessions.json` 还不存在）。
+- **立即整理上下文**：会话卡片上的按钮，不看阈值、也不要求打开自动管理，马上开始一次维护（`MaintenanceController.startNow`）。会话工作中时先确认，再像达到优先阈值一样先暂停、保存进度。会话没连接、在等用户确认或答复、还没有上下文统计、已在维护时，给出原因。Grok Build 和 Antigravity 会话没有这个按钮。
+- **自定义分组的 − 号居中**：原来是文字字形，不同字体里高低不一。改为在圆里画一条居中的短横线，截图确认居中。
+
+测试：当时全量 500 项中 498 项通过，未通过的是启动脚本测试（代码页问题）和一项 Claude 重启恢复用例（全量并行时偶发超时，单独运行 3/3 通过）。新增 `test/grok.test.mjs`（8 项）和 `test/manual-maintenance.test.mjs`（3 项）。
+
 ## 2026-12-03 0.7.0 灵动岛开关、自动更新
 
 用户要求：给灵动岛加个开关；加自动更新，不用每次自己去 GitHub 下载。

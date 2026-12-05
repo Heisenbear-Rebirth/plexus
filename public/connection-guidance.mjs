@@ -1,4 +1,4 @@
-const names = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' };
+const names = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', grok: 'Grok Build', antigravity: 'Antigravity' };
 export function connectionGuidance({ client, directory = null, status }) {
   const app = names[client] || client;
   const base = { title: '连接 ' + (client === 'claude' ? 'Claude' : app), scope: directory?.label || directory?.path || '所有项目共用此连接',
@@ -29,6 +29,14 @@ export function connectionGuidance({ client, directory = null, status }) {
     steps: [{ title: '安装或指定 Codex CLI', text: '安装 Codex CLI 并确保 codex 在 PATH 中；也可以在启动 Plexus 前把环境变量 PLEXUS_CODEX_BIN 设为 codex 可执行文件的完整路径。然后回到这里检查连接。' }] };
   if (client === 'codex') return { ...base, summary: 'Codex 已就绪，请打开要使用的会话。',
     steps: [{ title: '打开 Codex 中的项目和会话', text: '保持 Codex 桌面应用打开，并进入这个项目中已有的会话。连接建立后会自动显示在这里。' }] };
+  if (client === 'grok') return { ...base, summary: '正在等待 Grok Build 中的项目会话。', steps: [
+    { title: '接入 Grok Build', text: '在 设置 → 连接 里点“接入 Grok Build”。Plexus 会在你的 Grok Build 配置里加入钩子和 MCP 服务器，可以随时撤销。' },
+    { title: '在 Grok Build 里发一条消息', text: '打开这个项目，在要使用的会话里发一条消息。会话第一次运行后就会出现在这里；已打开的窗口可能需要重新加载一次才会读到新配置。' },
+  ], note: 'Grok Build 无法被外部唤醒：发给它的消息会在它一轮结束时，或你下次给它发消息时送达。' };
+  if (client === 'antigravity') return { ...base, summary: '正在等待 Antigravity 中的项目会话。', steps: [
+    { title: '接入 Antigravity', text: '在 设置 → 连接 里点“接入 Antigravity”。Plexus 会在 Antigravity 的 MCP 配置里加入 plexus 服务器，可以随时撤销。' },
+    { title: '打开 Antigravity', text: '保持 Antigravity 运行。属于这个项目文件夹的会话会自动出现在这里；不属于任何 Antigravity 项目的会话不会显示。' },
+  ], note: '发给 Antigravity 会话的消息会立即送达：空闲时唤醒它，工作中则在当前步骤完成后读取。Antigravity 关闭时，消息会保留到它再次打开。' };
   return { ...base, summary: '正在等待 OpenCode 中的项目会话。', steps: [
     { title: '打开对应项目', text: '在你平时使用的 OpenCode 中打开这个项目及已有会话，连接后这里会自动更新。' },
     { title: '更新后重新打开', text: '如果刚更新过 Plexus，等当前任务结束后重新打开 OpenCode，再检查连接。' },

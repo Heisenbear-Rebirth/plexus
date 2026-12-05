@@ -10,6 +10,8 @@ import { sendVisibleClaudeMessage } from './runtime/claude-runtime.mjs';
 import { createRuntime } from './runtime/factory.mjs';
 import { createOpenCodeAdapter } from './adapters/opencode.mjs';
 import { createDesktopAdapter } from './adapters/desktop.mjs';
+import { GrokBridge, grokDeliveryText } from './grok-bridge.mjs';
+import { AntigravityBridge, antigravityDeliveryText } from './antigravity.mjs';
 import { controlTurnEnded, canRestartFromCurrent, confirmedCompactionFailure } from './maintenance-recovery.mjs';
 import { readAccessPolicy } from './access-policy.mjs';
 import { readPromptSettings } from './prompt-settings.mjs';
@@ -24,14 +26,20 @@ export class PlexusService {
     this.accessPolicy = accessPolicy;
     this.store = store; this.root = root; this.onMessage = onMessage;
     this.hookCalls = new Map();
+    // Grok Build reports through its hooks; the bridge holds what they said.
+    if (!adapters) this.grok = new GrokBridge({ root, store, onMessage, onChange: () => this.onSessionsChanged?.() });
+    // Antigravity is read and reached through its running language server.
+    if (!adapters) this.antigravity = new AntigravityBridge({ root, onChange: () => this.onSessionsChanged?.() });
     this.adapters = adapters || {
       claude: { list: listClaudeSessions, find: findClaudeSession, send: sendVisibleClaudeMessage },
       codex: { list: listCodexSessions, find: findCodexSession, send: queueCodexMessage },
       opencode: createOpenCodeAdapter({ root }),
       desktop: createDesktopAdapter({ root }),
+      grok: this.grok.adapter(),
+      antigravity: this.antigravity.adapter(),
     };
     this.codexQuota = !adapters ? new CodexAccountQuota() : null;
-    this.runtimeFactory = runtimeFactory || (session => createRuntime(session, { opencode: this.adapters.opencode, codexQuota: this.codexQuota }));
+    this.runtimeFactory = runtimeFactory || (session => createRuntime(session, { opencode: this.adapters.opencode, grok: this.grok, antigravity: this.antigravity, codexQuota: this.codexQuota }));
     // Injected transports may provide their own runtime. Production Codex
     // deliveries read the existing native owner for quota, then use codex queue.
     this.deliveryRuntimeFactory = runtimeFactory || (!adapters ? this.runtimeFactory : null);
@@ -71,7 +79,7 @@ export class PlexusService {
     const affixes = record.messageAffixes || (await readPromptSettings(this.root)).values.messages[record.to.client];
     const envelope = messageEnvelope(record.from, record.text, record.id);
     return { targetId: record.to.id, targetSession: record.to, messageId: record.id,
-      text: record.to.client === 'opencode' ? envelope : applyMessageAffixes(envelope, affixes),
+      text: record.to.client === 'opencode' ? envelope : record.to.client === 'grok' ? grokDeliveryText(record) : record.to.client === 'antigravity' ? antigravityDeliveryText(record) : applyMessageAffixes(envelope, affixes),
       ...(record.to.client === 'claude' && this.deliveryRuntimeFactory && record.from.client !== 'external' ? {
         readSenderPermissionClass: async () => {
           let runtime;
@@ -150,7 +158,7 @@ export class PlexusService {
     const targetSession = await this.adapters[hook.session.client].find(hook.session.id);
     if (!targetSession) throw new Error('找不到该接口对应的会话。');
     const access = this.accessPolicy || await readAccessPolicy(); access.assert(targetSession.cwd);
-    const prompts = await readPromptSettings(this.root), { prefix, suffix } = prompts.values.messages[targetSession.client];
+    const prompts = await readPromptSettings(this.root), { prefix, suffix } = prompts.values.messages[targetSession.client] || { prefix: '', suffix: '' };
     const to = publicSession(targetSession);
     this.store.touchSessionHook(hook);
     const saved = await this.mailbox.send({ id: randomUUID(), createdAt: new Date().toISOString(), status: 'pending',
