@@ -13,9 +13,11 @@ let { maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accou
 import { usageView, addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking, claudeAttachHint } from './ui-state.mjs';
 const $ = id => document.getElementById(id);
 setupMotion();
+// Messages are listed a page at a time, newest first.
+const MESSAGE_PAGE = 200;
 const state = { config: null, codex: null, online: true, mode: 'directories', directories: [], groups: [], sessions: [],
   picks: { directories: null, custom: null }, selectedAddress: null, expanded: new Set(), known: new Set(), connectedOnly: false,
-  tab: 'overview', messages: [], selectedMessage: null, messageRequest: 0, scope: '', discoveryBusy: false, closed: false,
+  tab: 'overview', messages: [], selectedMessage: null, messageRequest: 0, messageLimit: MESSAGE_PAGE, messagesMore: false, messageBodies: new Map(), messageSearch: '', scope: '', discoveryBusy: false, closed: false,
   editors: new Map(), cards: new Map(), connectionHelp: null, groupDraft: null, directoryDraft: null, events: null, discoveryReady: false, discoveryError: null };
 const activities = { idle: '空闲', running: '工作中', quota_limited: '等待额度', recovery_pending: '接续暂缓', peer_pending: '等待消息接收', waiting_permission: '等待权限', waiting_input: '等待答复', initializing: '初始化中', unloaded: '未加载', offline: '离线', unknown: '待确认' };
 const delivery = { submitted: '已发送到会话', queued: '等待发送', pending: '发送中', unknown: '需要确认', failed: '发送失败', held: '已暂存', receiver_held: '接收端暂存', undelivered: '未送达' };
@@ -382,24 +384,38 @@ async function loadMonitoring(){if(state.closed||monitoringBusy)return;monitorin
   }catch{void checkServiceHealth();}finally{monitoringBusy=false;}}
 function statusBadge(status){return el('span','delivery-badge '+status,delivery[status]||'待确认');}
 function routePart(s,direction){const row=el('div','message-route');row.append(el('span','route-direction',direction),el('strong','',name(s)),el('span','route-client',clientName(s.client)));row.title=label(s);return row;}
+// The list holds previews; an opened message's full record is fetched once.
+function fullText(message){
+  if(typeof message.text==='string')return message.text;
+  const saved=state.messageBodies.get(message.id);if(saved?.message)return saved.message.text??'';
+  if(!saved){const entry={status:message.status};state.messageBodies.set(message.id,entry);
+    request('/api/messages/one?id='+encodeURIComponent(message.id)).then(result=>{entry.message=result.message;if(state.selectedMessage===message.id)renderMessages();}).catch(()=>{state.messageBodies.delete(message.id);});}
+  return null;
+}
 function renderDetail(message){const target=$('message-detail'),panel=el('div'),scroll=target.dataset.messageId===message?.id?target.scrollTop:0;target.dataset.messageId=message?.id||'';$('messages-panel').classList.toggle('detail-open',Boolean(message));if(!message){const empty=el('div','detail-empty');empty.append(el('span','detail-symbol','↗'),el('h3','','选择一条通信'),el('p','','在这里阅读完整消息。'));panel.append(empty);reconcileChildren(target,panel.childNodes);return;}
   panel.append(button('‹ 返回通信列表','text-button detail-back',()=>{state.selectedMessage=null;renderMessages();revealPanel(document.querySelector('.message-feed'));}));const heading=el('div','detail-heading');heading.append(el('h3','','消息详情'),statusBadge(message.status));const meta=el('dl','detail-meta');
-  for(const[title,value]of[['发送方',label(message.from)],['接收方',label(message.to)],['发送时间',timestamp(message.createdAt,true)],['消息 ID',message.id]]){const row=el('div');row.append(el('dt','',title),el('dd','',value));meta.append(row);}const body=el('pre','message-body',message.text);body.dataset.renderKey=message.id;panel.append(heading,meta,body,button('复制正文','button',()=>copy(message.text)));
+  for(const[title,value]of[['发送方',label(message.from)],['接收方',label(message.to)],['发送时间',timestamp(message.createdAt,true)],['消息 ID',message.id]]){const row=el('div');row.append(el('dt','',title),el('dd','',value));meta.append(row);}const text=fullText(message),body=el('pre','message-body',text??'正在载入完整内容…');body.dataset.renderKey=message.id;const copyButton=button('复制正文','button',()=>copy(fullText(message)??''));copyButton.disabled=text===null;panel.append(heading,meta,body,copyButton);
   if(message.error)panel.append(el('p','notice error',message.error));if(message.detail)panel.append(el('p','detail-note',message.detail));panel.append(el('p','detail-note',message.status==='submitted'?'消息已交给接收会话，回复会显示在原会话中。':message.status==='queued'?'消息已保存，接收会话可用后会按顺序发送。':''));
   if(message.status==='unknown')for(const[outcome,title]of[['submitted','确认已送达，继续队列'],['not_submitted','确认未送达，重新发送']])panel.append(button(title,'button',async()=>{try{await post('/api/messages/resolve',{id:message.id,outcome});await loadMessages();}catch(error){toast(error.message);}}));
   reconcileChildren(target,panel.childNodes);target.scrollTop=scroll;
 }
 function renderMessages(){const addresses=visible(),query=$('message-search').value.trim().toLocaleLowerCase(),filter=$('message-status').value;
-  const messages=state.messages.filter(m=>messageMatches(m,addresses)&&(filter==='all'||m.status===filter)&&(!query||[m.text,label(m.from),label(m.to)].some(t=>t.toLocaleLowerCase().includes(query))));
-  const list=el('ul');$('message-count').textContent=messages.length;$('message-empty').hidden=messages.length>0;$('message-empty').replaceChildren(el('span','empty-symbol','⇄'),el('h3','','暂无通信记录'),el('p','',addresses.size?'这里展示当前会话或项目的发送与接收记录。':'在左侧选择项目或会话。'));
-  for(const message of messages){const li=el('li'),row=button('','message-row',()=>{const changed=state.selectedMessage!==message.id;state.selectedMessage=message.id;renderMessages();if(changed)revealPanel($('message-detail'));});li.dataset.renderKey=message.id;row.setAttribute('aria-pressed',String(state.selectedMessage===message.id));row.setAttribute('aria-label',name(message.from)+' → '+name(message.to));const top=el('div','message-row-top');top.append(el('time','',timestamp(message.createdAt,true)),statusBadge(message.status));row.append(top,routePart(message.from,'从'),routePart(message.to,'到'),el('p','message-preview',message.text));li.append(row);list.append(li);}
+  const searched=query===state.messageSearch;
+  const messages=state.messages.filter(m=>messageMatches(m,addresses)&&(filter==='all'||m.status===filter)&&(searched||!query||[m.text??m.preview??'',label(m.from),label(m.to)].some(t=>t.toLocaleLowerCase().includes(query))));
+  const list=el('ul');$('message-count').textContent=messages.length+(state.messagesMore?'+':'');$('message-empty').hidden=messages.length>0;$('message-empty').replaceChildren(el('span','empty-symbol','⇄'),el('h3','','暂无通信记录'),el('p','',addresses.size?'这里展示当前会话或项目的发送与接收记录。':'在左侧选择项目或会话。'));
+  for(const message of messages){const li=el('li'),row=button('','message-row',()=>{const changed=state.selectedMessage!==message.id;state.selectedMessage=message.id;renderMessages();if(changed)revealPanel($('message-detail'));});li.dataset.renderKey=message.id;row.setAttribute('aria-pressed',String(state.selectedMessage===message.id));row.setAttribute('aria-label',name(message.from)+' → '+name(message.to));const top=el('div','message-row-top');top.append(el('time','',timestamp(message.createdAt,true)),statusBadge(message.status));row.append(top,routePart(message.from,'从'),routePart(message.to,'到'),el('p','message-preview',message.text??message.preview??''));li.append(row);list.append(li);}
+  // Older messages come on request, a page at a time.
+  if(state.messagesMore&&messages.length){const li=el('li','message-more');li.dataset.renderKey='more';li.append(button('显示更早的通信','text-button',()=>{state.messageLimit+=MESSAGE_PAGE;state.messageQuery=null;void loadMessages();}));list.append(li);}
   reconcileChildren($('message-list'),list.childNodes);
   const selected=messages.find(m=>m.id===state.selectedMessage);if(!selected)state.selectedMessage=null;renderDetail(selected);
 }
-async function loadMessages(){const id=++state.messageRequest,addresses=[...visible()];if(!addresses.length){state.messages=[];state.messageQuery=null;renderMessages();return;}
+async function loadMessages(){const id=++state.messageRequest,addresses=[...visible()];if(!addresses.length){state.messages=[];state.messagesMore=false;state.messageQuery=null;renderMessages();return;}
   // Repeat the last revision for the same query; the service then answers "unchanged" without the list.
-  const query=JSON.stringify(addresses),params={addresses:query};if(query===state.messageQuery&&state.messageRevision)params.revision=state.messageRevision;
-  try{const result=await request('/api/messages?'+new URLSearchParams(params));if(id!==state.messageRequest||state.closed)return;state.messageRevision=result.revision;if(!result.unchanged){state.messageQuery=query;state.messages=result.messages;renderMessages();}setError('message-error');}catch(error){if(id===state.messageRequest)setError('message-error',error.message);}}
+  const search=$('message-search').value.trim().toLocaleLowerCase(),status=$('message-status').value;
+  const query=JSON.stringify([addresses,search,status,state.messageLimit]),params={addresses:JSON.stringify(addresses),limit:String(state.messageLimit),brief:'1',...(search?{q:search}:{}),...(status!=='all'?{status}:{})};if(query===state.messageQuery&&state.messageRevision)params.revision=state.messageRevision;
+  try{const result=await request('/api/messages?'+new URLSearchParams(params));if(id!==state.messageRequest||state.closed)return;state.messageRevision=result.revision;if(!result.unchanged){state.messageQuery=query;state.messages=result.messages;state.messagesMore=result.more===true;state.messageSearch=search;
+    // A message whose record changed is fetched again when it is opened.
+    for(const m of result.messages)if(state.messageBodies.get(m.id)?.status!==m.status)state.messageBodies.delete(m.id);renderMessages();}setError('message-error');}catch(error){if(id===state.messageRequest)setError('message-error',error.message);}}
 function showConnectionHelp(client,directoryId){state.connectionHelp={client,directoryId};renderConnectionHelp();$('connection-dialog').showModal();}
 function renderConnectionHelp(){const c=state.connectionHelp;if(!c)return;const directory=state.directories.find(d=>d.id===c.directoryId),status=directoryConnection({client:c.client,directory,sessions:state.sessions,codex:state.codex,online:state.online}),guide=connectionGuidance({client:c.client,directory,status,installationDirectory:state.config.installationDirectory});
   $('connection-help-title').textContent=guide.title;$('connection-help-scope').textContent=guide.scope;$('connection-help-summary').textContent=guide.summary;$('connection-help-steps').replaceChildren();
@@ -480,7 +496,9 @@ document.querySelector('.workspace-tabs').addEventListener('keydown',e=>{if(['Ar
 $('session-search').addEventListener('input',renderNavigation);$('refresh-all').addEventListener('click',async e=>{const target=e.currentTarget;target.disabled=true;try{await refreshMaintenanceView();await loadCodex(true);await loadSessions(true);}catch(error){toast(error.message);}finally{target.disabled=false;}});
 $('collapse-all').addEventListener('click',()=>{for(const p of projects())state.expanded.delete(state.mode+':'+p.id);$('session-search').value='';remember();renderNavigation();});
 $('connected-only').addEventListener('click',()=>{state.connectedOnly=!state.connectedOnly;try{localStorage.setItem('plexus-connected-only-v1',String(state.connectedOnly));}catch{}renderNavigation();if(!state.selectedAddress)renderProjectOverview();updateScope();});
-$('message-search').addEventListener('input',renderMessages);$('message-status').addEventListener('change',renderMessages);
+let messageSearchTimer=null;
+$('message-search').addEventListener('input',()=>{renderMessages();clearTimeout(messageSearchTimer);messageSearchTimer=setTimeout(()=>{state.messageLimit=MESSAGE_PAGE;void loadMessages();},250);});
+$('message-status').addEventListener('change',()=>{state.messageLimit=MESSAGE_PAGE;renderMessages();void loadMessages();});
 $('codex-connection').addEventListener('click',()=>showConnectionHelp('codex'));$('connection-dialog').addEventListener('close',()=>state.connectionHelp=null);
 $('connection-recheck').addEventListener('click',async e=>{const target=e.currentTarget;target.disabled=true;try{await loadCodex(true);await loadSessions(true);renderConnectionHelp();}finally{target.disabled=false;}});
 $('connection-primary').addEventListener('click',async e=>{const target=e.currentTarget,action=target.dataset.action;

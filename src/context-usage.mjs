@@ -148,10 +148,12 @@ export class IncrementalContextReader {
   constructor(client, id) { this.client = client; this.id = id; this.offset = 0; this.pending = ''; this.decoder = new StringDecoder('utf8'); this.accumulator = createUsageAccumulator(client, id); }
   reset() { this.offset = 0; this.pending = ''; this.decoder = new StringDecoder('utf8'); this.accumulator = createUsageAccumulator(this.client, this.id); this.windowed = false; this.skipPartial = false; }
   async read() {
-    // A session without a saved record is looked up again after 30 s, not on every sample.
+    // A session without a saved record is looked up again after 30 s, then
+    // after twice as long each time it is still missing (up to 10 min): every
+    // lookup of a Claude session checks each project folder.
     if (!this.filename && Date.now() < (this.missingUntil || 0)) throw this.missing;
-    try { this.filename ||= await contextSourcePath({ client: this.client, id: this.id }); }
-    catch (error) { this.missing = error; this.missingUntil = Date.now() + 30000; throw error; }
+    try { this.filename ||= await contextSourcePath({ client: this.client, id: this.id }); this.misses = 0; }
+    catch (error) { this.missing = error; this.misses = (this.misses || 0) + 1; this.missingUntil = Date.now() + Math.min(600000, 30000 * 2 ** (this.misses - 1)); throw error; }
     // A resumed Codex session writes its rollout uncompressed again.
     if (this.filename.endsWith('.zst')) {
       if (!await exists(this.filename.slice(0, -4))) return this.readArchive();

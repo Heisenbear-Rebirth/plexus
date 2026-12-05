@@ -14,6 +14,10 @@ const json = value => JSON.stringify(value);
 const parse = row => row ? JSON.parse(row.data) : null;
 const now = () => new Date().toISOString();
 export const sessionKey = s => `${s.hostId || 'local'}:${s.client}:${s.id || s.sessionId}`;
+// A message's ends as the page names sessions: client and ID, the ID in lower
+// case except OpenCode's.
+export const partyKey = s => `${s?.client}:${s?.client === 'opencode' ? s?.id : String(s?.id ?? '').toLowerCase()}`;
+const partiesOf = message => ({ createdAt: message.createdAt, from: partyKey(message.from), to: partyKey(message.to) });
 const hash = value => createHash('sha256').update(typeof value === 'string' ? value : json(value)).digest('hex');
 // Sampling times change on every observation. A snapshot whose remaining
 // content is unchanged is kept in memory only, not rewritten to disk.
@@ -39,6 +43,7 @@ export class ManagementStore {
       CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, target_key TEXT NOT NULL, sequence INTEGER NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, target_key TEXT NOT NULL, sequence INTEGER NOT NULL, priority INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS dispatch_order ON outbox(target_key,priority,sequence);
+      CREATE INDEX IF NOT EXISTS messages_by_time ON messages(created_at);
       CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS session_hooks (id TEXT PRIMARY KEY, session_key TEXT UNIQUE NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS cycles_by_session ON cycles(session_key);
@@ -62,7 +67,7 @@ export class ManagementStore {
     this.db.exec('BEGIN IMMEDIATE'); this.transactionDepth = 1; this.snapshotWrites = new Set();
     try { const value = fn(); this.db.exec('COMMIT'); return value; }
     catch (e) {
-      this.db.exec('ROLLBACK'); this.messageRevision++; this.cycleRevision++;
+      this.db.exec('ROLLBACK'); this.messageRevision++; this.cycleRevision++; this.parties = null;
       // A rolled-back snapshot write must be written again on the next sample.
       for (const key of this.snapshotWrites) { const entry = this.snapshots.get(key); if (entry) entry.signature = null; }
       this.settings.clear(); this.loadPolicies();
@@ -114,21 +119,58 @@ export class ManagementStore {
   inbox(key) { return this.sql("SELECT data FROM messages WHERE target_key=? AND status='submitted' ORDER BY sequence, created_at").all(key).map(parse); }
   create(message) {
     this.sql('INSERT INTO messages VALUES(?,?,?,?,?,?)').run(message.id, sessionKey(message.to), message.sequence || 0, message.status, message.createdAt, json(message));
-    this.messageRevision++;
+    this.messageRevision++; this.parties?.set(message.id, partiesOf(message));
   }
   update(id, patch) {
     const message = this.getMessage(id); if (!message) throw new Error('消息不存在。');
     Object.assign(message, patch);
     this.sql('UPDATE messages SET status=?,data=? WHERE id=?').run(message.status, json(message), id);
-    this.messageRevision++;
+    this.messageRevision++; this.parties?.set(id, partiesOf(message));
     return message;
   }
+  // When every message was sent and between whom, kept in memory so a list of
+  // some sessions' messages reads only those messages' text. Built from the
+  // database on first use (without reading the text); create() and update()
+  // keep it current, and a rolled-back transaction makes it rebuild.
+  messageParties() {
+    if (!this.parties) {
+      this.parties = new Map();
+      for (const row of this.sql("SELECT id, created_at, json_extract(data,'$.from.client') AS fc, json_extract(data,'$.from.id') AS fi, json_extract(data,'$.to.client') AS tc, json_extract(data,'$.to.id') AS ti FROM messages").all())
+        this.parties.set(row.id, { createdAt: row.created_at, from: partyKey({ client: row.fc, id: row.fi }), to: partyKey({ client: row.tc, id: row.ti }) });
+    }
+    return this.parties;
+  }
   list({ directories = [], directory = '', recursive = false, q = '', client = 'all' } = {}) {
+    return this.page({ directories, directory, recursive, q, client, limit: Infinity }).messages;
+  }
+  // Newest first, stopping once `limit` matches are found (`more` tells
+  // whether older ones exist). With `parties` (session keys, see partyKey)
+  // only the messages to or from those sessions are read, found through
+  // messageParties(); otherwise rows are read one at a time along the time
+  // index. Either way the other filters apply to the full record.
+  page({ directories = [], directory = '', recursive = false, q = '', client = 'all', status = 'all', parties = null, limit = 200 } = {}) {
     const scopes = directories.length ? directories : directory ? [{ path: directory, recursive }] : [];
     const query = String(q).toLocaleLowerCase();
-    return this.sql('SELECT data FROM messages ORDER BY created_at DESC').all().map(parse).filter(message => matchesDirectories(message, scopes)
-      && (client === 'all' || message.from.client === client || message.to.client === client)
-      && (!query || [message.text, message.from.displayAddress, message.to.displayAddress, message.id, message.error].some(v => String(v || '').toLocaleLowerCase().includes(query))));
+    let rows;
+    if (parties) {
+      const one = this.sql('SELECT data FROM messages WHERE id=?');
+      const ids = [...this.messageParties()].filter(([, p]) => parties.has(p.from) || parties.has(p.to))
+        .sort((a, b) => (a[1].createdAt < b[1].createdAt ? 1 : a[1].createdAt > b[1].createdAt ? -1 : 0)).map(([id]) => id);
+      rows = (function* () { for (const id of ids) { const row = one.get(id); if (row) yield row; } })();
+    } else {
+      const statement = this.sql('SELECT data FROM messages ORDER BY created_at DESC');
+      rows = typeof statement.iterate === 'function' ? statement.iterate() : statement.all();
+    }
+    const messages = []; let more = false;
+    for (const row of rows) {
+      const message = parse(row);
+      if (!message || !matchesDirectories(message, scopes) || (parties && !parties.has(partyKey(message.from)) && !parties.has(partyKey(message.to)))
+        || (client !== 'all' && message.from.client !== client && message.to.client !== client) || (status !== 'all' && message.status !== status)
+        || (query && ![message.text, message.from.displayAddress, message.to.displayAddress, message.id, message.error].some(v => String(v || '').toLocaleLowerCase().includes(query)))) continue;
+      if (messages.length >= limit) { more = true; break; } // leaving the loop releases the statement
+      messages.push(message);
+    }
+    return { messages, more };
   }
   directories() { return this.sql('SELECT data FROM directories ORDER BY rowid').all().map(parse); }
   saveDirectory(directory) {

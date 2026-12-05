@@ -559,6 +559,7 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .message-feed { box-shadow: inset -1px 0 var(--line); }
 .message-list { display: flex; flex-direction: column; gap: 2px; padding: 8px; margin: 0; list-style: none; }
 .message-row { display: block; width: 100%; text-align: left; border-radius: var(--radius); padding: 12px 14px; }
+.message-more { display: flex; justify-content: center; padding: 6px 0 10px; }
 .message-row:hover { background: var(--fill-2); }
 .message-row[aria-pressed=true] { background: var(--tint); }
 .message-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .6875rem; color: var(--muted); margin-bottom: 8px; font-variant-numeric: tabular-nums; }

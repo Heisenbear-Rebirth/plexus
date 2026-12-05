@@ -26,7 +26,7 @@ import { readAccessPolicy } from './access-policy.mjs';
 export const ANTIGRAVITY_PREFIX = PROMPT_DEFAULTS.messages.opencode.prefix;
 export const META_CONVERSATION = 'antigravity.google/conversation_id';
 const CONVERSATIONS = 'product.v1.ConversationService', LANGUAGE_SERVER = 'exa.language_server_pb.LanguageServerService';
-const ID = /^[A-Za-z0-9_-]{8,128}$/, LIST_MS = 4000, PROJECTS_MS = 30000, HUB_MS = 5000, TAIL_BYTES = 512 * 1024, PAGES = 5;
+const ID = /^[A-Za-z0-9_-]{8,128}$/, LIST_MS = 4000, PROJECTS_MS = 30000, HUB_MS = 5000, HUB_OFFLINE_MS = 15000, TAIL_BYTES = 512 * 1024, PAGES = 5;
 // Listing every conversation costs Antigravity over a second per hundred, so
 // the full list is read every five minutes; in between, the twenty most
 // recently changed ones (new and working conversations are always among them).
@@ -102,9 +102,23 @@ export class AntigravityBridge {
     this.hubCache = null; this.listCache = null; this.fullList = null; this.projectCache = null; this.usageCache = new Map(); this.generations = new Map(); this.snapshot = null; this.signature = '';
   }
 
+  // Discovery asks for every project directory at once; while one reading is
+  // under way, later callers share it instead of starting their own.
+  shared(name, work) {
+    this.pending ||= new Map();
+    if (this.pending.has(name)) return this.pending.get(name);
+    const promise = work().finally(() => this.pending.delete(name));
+    this.pending.set(name, promise);
+    return promise;
+  }
+
   // ——— The running language server ———
   async hub() {
-    if (this.hubCache && this.now() - this.hubCache.at < HUB_MS) return this.hubCache.value;
+    // Not running: its old files stay behind, so they are looked at less often.
+    if (this.hubCache && this.now() - this.hubCache.at < (this.hubCache.value ? HUB_MS : HUB_OFFLINE_MS)) return this.hubCache.value;
+    return this.shared('hub', () => this.readHub());
+  }
+  async readHub() {
     const folder = join(antigravityHome(this.home), 'daemon'), found = [];
     let names = [];
     try { names = await readdir(folder); } catch { /* Antigravity was never started. */ }
@@ -141,6 +155,9 @@ export class AntigravityBridge {
   // ——— Conversations ———
   async projects() {
     if (this.projectCache && this.now() - this.projectCache.at < PROJECTS_MS) return this.projectCache.value;
+    return this.shared('projects', () => this.readProjects());
+  }
+  async readProjects() {
     const folder = join(this.home, '.gemini', 'config', 'projects'), value = new Map();
     let names = [];
     try { names = await readdir(folder); } catch { /* no projects yet */ }
@@ -165,6 +182,9 @@ export class AntigravityBridge {
   // Live list from the running app; the last one seen while it is closed.
   async conversations() {
     if (this.listCache && this.now() - this.listCache.at < LIST_MS) return this.listCache.value;
+    return this.shared('conversations', () => this.readConversations());
+  }
+  async readConversations() {
     let value;
     try {
       const projects = await this.projects(), full = !this.fullList || this.now() - this.fullList.at >= FULL_LIST_MS;

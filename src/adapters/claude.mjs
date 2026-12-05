@@ -207,23 +207,41 @@ async function verifyRegistryPipes(records, warnings) {
   for (const record of candidates) record.live = pipes.has(inboxPipeName(record.messagingSocketPath));
 }
 
-async function liveRecords(root, { id, directory, recursive = false } = {}, warnings = []) {
-  const policy = await readAccessPolicy();
+// Claude's live-session registry: discovery asks for each project directory at
+// the same moment, so callers that arrive while a reading is under way share
+// it; one that comes after reads again. Sending a message always reads afresh
+// (`fresh`), since it acts on the process it finds.
+let registryCache = null;
+function registryFiles(root, fresh = false) {
+  if (!fresh && registryCache?.root === root) return registryCache.promise;
   const folder = path.join(root, 'sessions');
-  const records = [];
-  for (const entry of await directoryEntries(folder)) {
-    if (!entry.isFile() || !/^\d+\.json$/.test(entry.name)) continue;
-    const filename = path.join(folder, entry.name);
-    try {
-      const record = await readSmallJson(filename, MAX_REGISTRY_BYTES);
-      if (!policy.permits(record.cwd)) continue;
-      if (!UUID.test(record.sessionId ?? '') || record.pid !== Number(entry.name.slice(0, -5))) continue;
-      if (id && record.sessionId.toLowerCase() !== id.toLowerCase()) continue;
-      if (directory && !withinDirectory(record.cwd, directory, recursive)) continue;
-      records.push({ ...record, sessionId: record.sessionId.toLowerCase(), registryFile: filename, live: alive(record.pid) });
-    } catch (error) {
-      if (error.code !== 'ENOENT' && id) warnings.push('One Claude live-session record could not be read.');
+  const promise = (async () => {
+    const files = [];
+    for (const entry of await directoryEntries(folder)) {
+      if (!entry.isFile() || !/^\d+\.json$/.test(entry.name)) continue;
+      const filename = path.join(folder, entry.name);
+      try { files.push({ name: entry.name, filename, record: await readSmallJson(filename, MAX_REGISTRY_BYTES) }); }
+      catch (error) { files.push({ name: entry.name, filename, error: error.code || 'unreadable' }); }
     }
+    return files;
+  })();
+  if (!fresh) {
+    registryCache = { root, promise };
+    const done = () => { if (registryCache?.promise === promise) registryCache = null; };
+    promise.then(done, done);
+  }
+  return promise;
+}
+async function liveRecords(root, { id, directory, recursive = false, fresh = false } = {}, warnings = []) {
+  const policy = await readAccessPolicy();
+  const records = [];
+  for (const { name, filename, record, error } of await registryFiles(root, fresh)) {
+    if (error) { if (error !== 'ENOENT' && id) warnings.push('One Claude live-session record could not be read.'); continue; }
+    if (!policy.permits(record.cwd)) continue;
+    if (!UUID.test(record.sessionId ?? '') || record.pid !== Number(name.slice(0, -5))) continue;
+    if (id && record.sessionId.toLowerCase() !== id.toLowerCase()) continue;
+    if (directory && !withinDirectory(record.cwd, directory, recursive)) continue;
+    records.push({ ...record, sessionId: record.sessionId.toLowerCase(), registryFile: filename, live: alive(record.pid) });
   }
   await verifyRegistryPipes(records, warnings);
   return records;
@@ -379,7 +397,7 @@ export async function sendClaudeMessage({ targetId, text, messageId = randomUUID
   if (typeof messageId !== 'string' || messageId.length < 1 || messageId.length > 128 || /[\u0000-\u001f]/.test(messageId)) throw fault('CLAUDE_INVALID_MESSAGE_ID', 'The message ID is invalid.');
   const root = configPath(configDir);
   const exactId = targetId.toLowerCase();
-  const records = (await liveRecords(root, { id: exactId })).filter((record) => record.live);
+  const records = (await liveRecords(root, { id: exactId, fresh: true })).filter((record) => record.live);
   if (records.length === 0) throw fault('CLAUDE_SESSION_OFFLINE', 'The selected Claude session is not running.');
   if (records.length > 1) throw fault('CLAUDE_AMBIGUOUS_SESSION', 'The selected Claude session is open in multiple processes.');
   const record = records[0];
