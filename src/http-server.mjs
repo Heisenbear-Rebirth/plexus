@@ -128,7 +128,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         return json(response, 405, { error: 'Method not allowed' });
       }
       if (request.method === 'GET' && url.pathname === '/api/config') {
-        return json(response, 200, { version: '0.8.1', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
+        return json(response, 200, { version: '0.8.2', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
           claudePeerCrossModeAccept: (await readWrapperDirectories(root)).peerCrossModeAccept === true,
           codex: await codexStatus(), warnings: store.warnings });
       }
@@ -185,7 +185,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
             queueCount: Object.values(queueState).reduce((sum, n) => sum + n, 0), queueState };
         }) });
       }
-      if (request.method === 'POST' && ['/api/restart-confirmation', '/api/directories', '/api/directories/remove', '/api/directories/claude-control', '/api/claude-peer-inbound', '/api/session-hook', '/api/policies', '/api/runtime', '/api/cycles/action', '/api/cycles/start', '/api/messages/resolve', '/api/queue/release', '/api/grok/setup', '/api/antigravity/setup'].includes(url.pathname)) {
+      if (request.method === 'POST' && ['/api/restart-confirmation', '/api/directories', '/api/directories/remove', '/api/directories/claude-control', '/api/claude-peer-inbound', '/api/session-hook', '/api/policies', '/api/runtime', '/api/cycles/action', '/api/cycles/start', '/api/messages/resolve', '/api/queue/release', '/api/queue/discard', '/api/grok/setup', '/api/antigravity/setup'].includes(url.pathname)) {
         if (!equal(request.headers['x-plexus-ui'], csrfToken)) return json(response, 403, { error: '请从本地管理页面操作。' });
         const input = await body(request);
         // Connecting Grok Build writes ~/.cursor/hooks.json and mcp.json; only
@@ -285,7 +285,16 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
           return json(response, 200, { status: 'accepted' });
         }
         if (url.pathname === '/api/queue/release') {
-          const session = await resolveSession(input.address); await service.mailbox.drain(store.releaseHeld(session));
+          const ids = input.ids === undefined ? null : input.ids;
+          if (ids !== null && (!Array.isArray(ids) || !ids.length || ids.length > 1000 || ids.some(id => typeof id !== 'string'))) throw new Error('要发送的消息格式不正确。');
+          const keys = store.releaseHeld(ids ? null : await resolveSession(input.address), ids);
+          for (const id of ids || []) publish('message', { id });
+          await Promise.all(keys.map(key => service.mailbox.drain(key)));
+          return json(response, 200, { status: 'accepted' });
+        }
+        if (url.pathname === '/api/queue/discard') {
+          if (typeof input.id !== 'string') throw new Error('消息格式不正确。');
+          store.discardHeld(input.id); publish('message', { id: input.id });
           return json(response, 200, { status: 'accepted' });
         }
       }

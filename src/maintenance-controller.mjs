@@ -14,7 +14,7 @@ import { QuotaRecovery } from './quota-recovery.mjs';
 import { selectedModelChanged, missingSelectedSettings as missingSelection } from './model-identity.mjs';
 import { accountQuotaBlocked, freshAvailableQuota } from './quota-state.mjs';
 import { hasPendingSubagents } from './codex-subagents.mjs';
-import { POLICY_DEFAULTS } from './context-policy.mjs';
+import { POLICY_DEFAULTS, selectionWaitReason } from './context-policy.mjs';
 
 const terminal = new Set(['completed', 'cancelled', 'needs_attention', 'user_intervened']);
 const active = s => ['running', 'waiting_permission', 'waiting_input'].includes(s.activity);
@@ -97,7 +97,7 @@ export class MaintenanceController {
     this.store.restartConfirmation?.assertAllowed(session);
     if (!['codex', 'claude', 'opencode'].includes(session.client)) throw new Error('此客户端的自动维护尚未开放。');
     const runtime = sample.runtime;
-    if (runtime.selectionPending) throw new Error('正在同步当前模型设置，请等待核对完成。');
+    if (runtime.selectionPending) throw new Error(selectionWaitReason(runtime, session.client) || '正在同步当前模型设置，请等待核对完成。');
     if (accountQuotaBlocked(runtime)) throw new Error('Codex 账户额度不足，暂不启动上下文维护。');
     if ((runtime.quota || runtime.activity === 'quota_limited') && !sample.decision.quotaResume) throw new Error('额度不足中断期间不进行上下文压缩。');
     if (runtime.capabilities?.automaticMaintenance === false) throw new Error('此客户端的原生控制尚待本机验收，目前仅开放观察模式。');

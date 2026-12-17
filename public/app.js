@@ -20,7 +20,7 @@ const state = { config: null, codex: null, online: true, mode: 'directories', di
   tab: 'overview', messages: [], selectedMessage: null, messageRequest: 0, messageLimit: MESSAGE_PAGE, messagesMore: false, messageBodies: new Map(), messageSearch: '', scope: '', discoveryBusy: false, closed: false,
   editors: new Map(), cards: new Map(), connectionHelp: null, groupDraft: null, directoryDraft: null, events: null, discoveryReady: false, discoveryError: null };
 const activities = { idle: '空闲', running: '工作中', quota_limited: '等待额度', recovery_pending: '接续暂缓', peer_pending: '等待消息接收', waiting_permission: '等待权限', waiting_input: '等待答复', initializing: '初始化中', unloaded: '未加载', offline: '离线', unknown: '待确认' };
-const delivery = { submitted: '已发送到会话', queued: '等待发送', pending: '发送中', unknown: '需要确认', failed: '发送失败', held: '已暂存', receiver_held: '接收端暂存', undelivered: '未送达' };
+const delivery = { submitted: '已发送到会话', queued: '等待发送', pending: '发送中', unknown: '需要确认', failed: '发送失败', held: '已保留，未发送', discarded: '已决定不发送', receiver_held: '接收端暂存', undelivered: '未送达' };
 const phases = { waiting_client: '等待客户端重连', interrupting: '正在暂停任务', writing_handoff: '保存交付文档', awaiting_handoff_end: '等待交付轮次结束', compacting: '正在压缩', restoring: '加载上文', awaiting_restore_end: '等待恢复轮次结束', needs_attention: '需要处理', user_intervened: '用户已介入', completed: '维护已完成', cancelled: '维护已取消' };
 const name = s => s.name || '未命名会话';
 const label = s => `${s.client}://${name(s)}:${s.id}`;
@@ -341,18 +341,18 @@ function refreshCards(){
       if(view.actionHint)panel.append(el('p','last-cycle',view.actionHint));
       if(session.queueCount)panel.append(el('p','last-cycle',session.queueCount+' 条消息将在维护完成后发送。'));
       const run=(action,title)=>{const control=button(title,action===view.primary?.action?'button primary':'text-button',async e=>{const target=e.currentTarget;
-        if(action.startsWith('cancel-')&&!await confirmRemoval('结束这次维护？',action==='cancel-release'?'停止后续整理，并发送等待中的消息。':'停止后续整理，等待中的消息会保留，可稍后发送。','结束维护'))return;
+        if(action.startsWith('cancel-')&&!await confirmRemoval('结束这次维护？',action==='cancel-release'?'停止后续整理，并发送等待中的消息。':'停止后续整理。现在等待中的消息先不发送，留在通信记录里由你逐条发送或不发送；之后的新消息照常发送。','结束维护'))return;
         target.disabled=true;try{await post('/api/cycles/action',{id:c.id,action});await loadMonitoring();await loadMessages();toast(action==='restart-current'?'已开始保存最新进度，之后继续整理上下文':'会话状态已检查');}catch(error){toast(error.message);}finally{target.disabled=false;}});control.dataset.renderKey='maintenance:'+c.id+':'+action;if(action===view.primary?.action)control.disabled=view.primary.disabled===true;return control;};
       if(view.primary)panel.append(run(view.primary.action,view.primary.label));
       panel.append(progress);
       const options=el('details','maintenance-options session-disclosure');options.dataset.renderKey='options:'+c.id;options.append(el('summary','','更多操作'));
       if(view.paused&&['writing_handoff','restoring'].includes(c.previousState)&&view.primary?.action!=='retry')options.append(run('retry',c.previousState==='writing_handoff'?'重新请求保存进度':'重新请求恢复任务'));
-      options.append(run('cancel-hold','结束维护，保留待处理消息'),run('cancel-release','结束维护并发送待处理消息'));panel.append(options);
+      options.append(run('cancel-release','结束维护并发送待处理消息'),run('cancel-hold','结束维护，待处理消息先不发'));panel.append(options);
       const details=el('details','maintenance-details session-disclosure'),diagnostic=maintenanceDiagnostic(session,c,r);details.dataset.renderKey='diagnostic:'+c.id;details.append(el('summary','','诊断详情'));
       if(c.reason)details.append(el('p','cycle-reason',c.reason));if(c.lastReceiptIssue)details.append(el('p','cycle-reason','最近一次确认：'+c.lastReceiptIssue.reason));
       details.append(button('复制诊断信息','text-button',()=>copy(JSON.stringify(diagnostic,null,2))),el('pre','diagnostic-data',JSON.stringify(diagnostic,null,2)));panel.append(details);
     }else if(session.lastCycle)panel.append(el('p','last-cycle','上次上下文维护 · '+(phases[session.lastCycle.state]||session.lastCycle.state)));
-    if(session.queueState?.held)panel.append(button('释放保留消息','text-button',async()=>{try{await post('/api/queue/release',{address:key});await loadMonitoring();await loadMessages();}catch(error){toast(error.message);}}));
+    if(session.queueState?.held){const note=el('p','last-cycle held-note',session.queueState.held+' 条消息被保留，没有发送。可在通信记录里逐条发送或不发送，新消息不受影响。');note.dataset.renderKey='held-note:'+session.queueState.held;panel.append(note,button('全部发送','text-button',async()=>{if(!await confirmRemoval('发送全部保留的消息？',session.queueState.held+' 条消息会按原来的顺序发给这个会话。','全部发送'))return;try{await post('/api/queue/release',{address:key});await loadMonitoring();await loadMessages();}catch(error){toast(error.message);}}));}
     const headline=panel.querySelector('.cycle-title');if(headline)headline.setAttribute('role','status');
     reconcileChildren(card.cycle,panel.childNodes);
   }
@@ -395,8 +395,11 @@ function fullText(message){
 function renderDetail(message){const target=$('message-detail'),panel=el('div'),scroll=target.dataset.messageId===message?.id?target.scrollTop:0;target.dataset.messageId=message?.id||'';$('messages-panel').classList.toggle('detail-open',Boolean(message));if(!message){const empty=el('div','detail-empty');empty.append(el('span','detail-symbol','↗'),el('h3','','选择一条通信'),el('p','','在这里阅读完整消息。'));panel.append(empty);reconcileChildren(target,panel.childNodes);return;}
   panel.append(button('‹ 返回通信列表','text-button detail-back',()=>{state.selectedMessage=null;renderMessages();revealPanel(document.querySelector('.message-feed'));}));const heading=el('div','detail-heading');heading.append(el('h3','','消息详情'),statusBadge(message.status));const meta=el('dl','detail-meta');
   for(const[title,value]of[['发送方',label(message.from)],['接收方',label(message.to)],['发送时间',timestamp(message.createdAt,true)],['消息 ID',message.id]]){const row=el('div');row.append(el('dt','',title),el('dd','',value));meta.append(row);}const text=fullText(message),body=el('pre','message-body',text??'正在载入完整内容…');body.dataset.renderKey=message.id;const copyButton=button('复制正文','button',()=>copy(fullText(message)??''));copyButton.disabled=text===null;panel.append(heading,meta,body,copyButton);
-  if(message.error)panel.append(el('p','notice error',message.error));if(message.detail)panel.append(el('p','detail-note',message.detail));panel.append(el('p','detail-note',message.status==='submitted'?'消息已交给接收会话，回复会显示在原会话中。':message.status==='queued'?'消息已保存，接收会话可用后会按顺序发送。':''));
+  if(message.error)panel.append(el('p','notice error',message.error));if(message.detail)panel.append(el('p','detail-note',message.detail));panel.append(el('p','detail-note',message.status==='submitted'?'消息已交给接收会话，回复会显示在原会话中。':message.status==='queued'?'消息已保存，接收会话可用后会按顺序发送。':message.status==='held'?'这条消息不会自动发送，等你决定。':''));
   if(message.status==='unknown')for(const[outcome,title]of[['submitted','确认已送达，继续队列'],['not_submitted','确认未送达，重新发送']])panel.append(button(title,'button',async()=>{try{await post('/api/messages/resolve',{id:message.id,outcome});await loadMessages();}catch(error){toast(error.message);}}));
+  // A held message waits for the user's own decision, one message at a time.
+  if(message.status==='held'){const actions=el('div','detail-actions');actions.append(button('发送这条','button primary',async e=>{const target=e.currentTarget;target.disabled=true;try{await post('/api/queue/release',{address:message.to.address,ids:[message.id]});await loadMessages();await loadMonitoring();toast('已放回队列，按顺序发送');}catch(error){toast(error.message);}finally{target.disabled=false;}}),
+    button('不发送','text-button',async()=>{if(!await confirmRemoval('不发送这条消息？','消息会留在通信记录里，标为“已决定不发送”，不会再发给接收会话。','不发送'))return;try{await post('/api/queue/discard',{id:message.id});await loadMessages();await loadMonitoring();}catch(error){toast(error.message);}}));panel.append(actions);}
   reconcileChildren(target,panel.childNodes);target.scrollTop=scroll;
 }
 function renderMessages(){const addresses=visible(),query=$('message-search').value.trim().toLocaleLowerCase(),filter=$('message-status').value;

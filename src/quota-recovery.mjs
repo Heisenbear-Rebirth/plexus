@@ -38,7 +38,7 @@ const awaitingSelection = (record, r) => {
   catch { return false; }
 };
 function resumeBlock(r) {
-  if (r.selectionPending) return '正在同步当前模型设置，暂不发送继续消息。';
+  if (r.selectionPending) return r.backgroundTasks > 0 ? '原生后台任务尚未结束，结束后再核对模型设置，暂不发送继续消息。' : '正在同步当前模型设置，暂不发送继续消息。';
   if (r.requiresReopen) return '请在任务结束后重开此 Claude 面板，加载额度与排队状态修复。';
   if (r.turnOrderUncertain) return '等待原生轮次记录同步，确认当前轮次后再自动继续。';
   if (r.queuedNativeInputs > 0 || r.unconfirmedSubmissions > 0) return '等待原生客户端确认待处理输入，暂不发送继续消息。';

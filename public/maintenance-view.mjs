@@ -17,6 +17,8 @@ export function maintenanceView(cycle, runtime = {}) {
     description: ['模型正在整理接下来继续工作所需的信息。完成后会自动进入下一步。', '已保存任务进度，正在释放上下文空间。', '模型正在读取已保存的进度，完成后按原任务继续。'][index], primary: null };
   if (runtime.connected && runtime.requiresReopen) return { ...view, title: '已连接，需要重开面板加载修复',
     description: runtime.detail || '当前面板仍使用旧接入程序。请在当前任务结束后关闭并重开同一会话面板一次，系统会自动重新核对。' };
+  if (runtime.connected && runtime.selectionPending && runtime.backgroundTasks > 0) return { ...view, title: '已连接，等后台任务结束',
+    description: '会话还有没结束的后台任务，结束后再核对模型、思考强度和权限设置。已有进度和排队消息保留。' };
   if (runtime.connected && runtime.selectionPending) return { ...view, title: '已连接，正在同步当前设置',
     description: '模型、思考强度或权限设置尚未核对完成，系统会自动重试，已有进度和排队消息保留。' };
   if (cycle.state === 'interrupting') return { ...view, title: '正在暂停当前工作', description: '原任务暂停后，会先保存进度，再整理上下文。' };
