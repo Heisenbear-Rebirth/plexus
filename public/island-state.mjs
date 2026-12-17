@@ -75,7 +75,7 @@ export function messageAlert(event, seen, now = Date.now()) {
   if (!event?.id || !event.from?.address || !event.to?.address || seen.has(event.id)) return null;
   seen.add(event.id);
   if (seen.size > 200) seen.delete(seen.values().next().value);
-  if (!(now - Date.parse(event.createdAt) < 60000) || ['failed', 'undelivered'].includes(event.status)) return null;
+  if (!(now - Date.parse(event.createdAt) < 60000) || ['failed', 'undelivered', 'held', 'discarded'].includes(event.status)) return null;
   return { from: event.from, to: event.to, external: event.external === true };
 }
 // What changed since the last reading: a turn that finished, a session that

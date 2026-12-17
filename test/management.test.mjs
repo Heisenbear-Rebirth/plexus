@@ -109,13 +109,21 @@ test('policy uses exact token ratios and rechecks soft threshold when active bec
     assert.equal(decide(hard, 'unknown').action, 'wait');
   }
 });
-test('held messages prevent newer arrivals overtaking the retained queue', async t => {
-  const f = await storeFixture(t); const cycle = f.store.createCycle({ session: recipient, state: 'writing_handoff' });
-  f.store.admit(record('old')); f.store.releaseCycle(cycle.id, { cancel: true, releaseMessages: false });
-  f.store.admit(record('new')); assert.equal(f.store.claimNext(sessionKey(recipient)), null);
-  f.store.releaseHeld(recipient); const first = f.store.claimNext(sessionKey(recipient));
-  assert.equal(f.store.getMessage(first.messageId).text, 'old'); f.store.finishOutbox(first.id, { status: 'submitted' });
-  const second = f.store.claimNext(sessionKey(recipient)); assert.equal(f.store.getMessage(second.messageId).text, 'new');
+test('held messages wait for the user one by one; newer arrivals are not held up behind them', async t => {
+  const f = await storeFixture(t); const cycle = f.store.createCycle({ session: recipient, state: 'writing_handoff' }), key = sessionKey(recipient);
+  const old1 = f.store.admit(record('old 1')), old2 = f.store.admit(record('old 2'));
+  f.store.releaseCycle(cycle.id, { cancel: true, releaseMessages: false });
+  assert.equal(f.store.getMessage(old1.id).status, 'held'); assert.match(f.store.getMessage(old1.id).detail, /没有发送/);
+  f.store.admit(record('new'));
+  const first = f.store.claimNext(key); assert.equal(f.store.getMessage(first.messageId).text, 'new', 'the new message goes out');
+  f.store.finishOutbox(first.id, { status: 'submitted' });
+  assert.equal(f.store.claimNext(key), null, 'held ones stay until the user decides');
+  assert.throws(() => f.store.releaseHeld(recipient, [first.id]), /不在保留状态/, 'only held messages can be released');
+  f.store.releaseHeld(recipient, [old2.id]);
+  const second = f.store.claimNext(key); assert.equal(second.id, old2.id); f.store.finishOutbox(second.id, { status: 'submitted' });
+  f.store.discardHeld(old1.id);
+  assert.equal(f.store.getMessage(old1.id).status, 'discarded'); assert.equal(f.store.claimNext(key), null);
+  assert.throws(() => f.store.discardHeld(old1.id), /不在保留状态/); assert.deepEqual(f.store.queueState(recipient), {});
 });
 
 test('ending an obsolete maintenance lock does not immediately interrupt the same live user turn', async t => {

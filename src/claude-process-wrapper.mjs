@@ -60,7 +60,7 @@ function publicState() { return { ...state.publicState(), wrapperPid: process.pi
   peerInbound,
   protocolVersion: 2, connected: !closing && !state.inputEnded, observedAt: new Date().toISOString(),
   capabilities: { readActivity: true, interrupt: true, sendControl: true, compact: true, observeCompletion: true, passiveUsage: true,
-    quotaRecovery: true, peerQuotaRecovery: true, peerDeliveryLifecycle: true, peerInboundControl: true, inputLifecycle: true, restartRecovery: true, restartSelection: true, restartSelectionV2: true, selectionRefresh: true,
+    quotaRecovery: true, peerQuotaRecovery: true, peerDeliveryLifecycle: true, peerInboundControl: true, inputLifecycle: true, restartRecovery: true, restartSelection: true, restartSelectionV2: true, selectionRefresh: true, ambientTasks: true,
     hardAutomation: false, peerMessageVisibility: enabled && peerMessageVisibility, peerHistoryVisibility: enabled && peerMessageVisibility && peerHistoryVisibility },
   visibilityHistory,
   canCompact: Boolean(!quotaJournal?.pending && !pending && !controlPending && !contextChannel.active && state.canCompact(inputObserver.atBoundary)),

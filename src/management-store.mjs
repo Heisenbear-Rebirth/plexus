@@ -17,6 +17,7 @@ export const sessionKey = s => `${s.hostId || 'local'}:${s.client}:${s.id || s.s
 // A message's ends as the page names sessions: client and ID, the ID in lower
 // case except OpenCode's.
 export const partyKey = s => `${s?.client}:${s?.client === 'opencode' ? s?.id : String(s?.id ?? '').toLowerCase()}`;
+export const HELD_ON_CANCEL = '维护已取消，按你的选择保留，没有发送。可在通信记录里逐条发送或不发送；之后的新消息照常发送。';
 const partiesOf = message => ({ createdAt: message.createdAt, from: partyKey(message.from), to: partyKey(message.to) });
 const hash = value => createHash('sha256').update(typeof value === 'string' ? value : json(value)).digest('hex');
 // Sampling times change on every observation. A snapshot whose remaining
@@ -290,7 +291,9 @@ export class ManagementStore {
       const quota = this.getSetting('quota-recovery:' + key);
       const snapshot = this.getSnapshot(key);
       if (snapshot?.runtime?.quota || accountQuotaBlocked(snapshot?.runtime) || ['waiting', 'sending', 'attention'].includes(quota?.state)) return null;
-      if (this.sql("SELECT 1 FROM outbox WHERE target_key=? AND status='held'").get(key)) return null;
+      // Held messages wait for the user's decision on each of them; they do
+      // not stop later messages. Blocking those too left a session's whole
+      // queue unsent for hours with nobody told (2026-12-17).
       if (this.sql("SELECT 1 FROM outbox WHERE target_key=? AND status='sending'").get(key)) return null;
       const row = this.sql("SELECT * FROM outbox WHERE target_key=? AND status='ready' ORDER BY priority,sequence LIMIT 1").get(key);
       if (!row) return null;
@@ -408,15 +411,43 @@ export class ManagementStore {
       this.event('delivery_manually_resolved', { id, outcome }); return row.target_key;
     });
   }
-  releaseHeld(session) {
+  // All of a session's held messages, or only the given ones (by message ID,
+  // which is also their queue entry's ID). Returns the queues to drain.
+  releaseHeld(session, ids = null) {
     return this.transaction(() => {
-      const key = sessionKey(session); if (this.mailbox(key).locked_cycle) throw new Error('该会话仍在维护，暂不能释放队列。');
-      for (const row of this.sql("SELECT id,data FROM outbox WHERE target_key=? AND status='held'").all(key)) {
+      const rows = ids ? [...new Set(ids)].map(id => this.sql("SELECT id,target_key,data FROM outbox WHERE id=? AND status='held'").get(id))
+        : this.sql("SELECT id,target_key,data FROM outbox WHERE target_key=? AND status='held'").all(sessionKey(session));
+      if (rows.some(row => !row)) throw new Error('这条消息已不在保留状态，请刷新后再试。');
+      const keys = ids ? [...new Set(rows.map(row => row.target_key))] : [sessionKey(session)];
+      if (keys.some(key => this.mailbox(key).locked_cycle)) throw new Error('该会话仍在维护，暂不能释放队列。');
+      for (const row of rows) {
         this.sql("UPDATE outbox SET status='ready' WHERE id=?").run(row.id);
         const item = parse(row); if (item.kind === 'message') this.update(item.messageId, { status: 'queued', detail: '用户释放了保留的消息。' });
       }
-      this.event('held_messages_released', { targetKey: key }); return key;
+      for (const key of keys) this.event('held_messages_released', { targetKey: key, ...(ids ? { ids: rows.filter(row => row.target_key === key).map(row => row.id) } : {}) });
+      return keys;
     });
+  }
+  // The user decided a held message is not to be sent. It stays in the record.
+  discardHeld(id) {
+    return this.transaction(() => {
+      const row = this.sql("SELECT * FROM outbox WHERE id=? AND status='held'").get(id);
+      if (!row || parse(row).kind !== 'message') throw new Error('这条消息已不在保留状态，请刷新后再试。');
+      this.sql("UPDATE outbox SET status='done' WHERE id=?").run(id);
+      this.update(id, { status: 'discarded', detail: '用户决定不发送这条消息。', error: null, completedAt: now() });
+      this.event('held_message_discarded', { id, targetKey: row.target_key }); return row.target_key;
+    });
+  }
+  // Why the next ready message for this session is not being sent, in words a
+  // sender can act on; null when nothing but the ordinary order holds it.
+  queueBlocker(key) {
+    const box = this.mailbox(key);
+    if (box.locked_cycle) return '接收会话正在维护，消息已持久排队，维护结束后按顺序发送。';
+    if (box.blocked) return '接收会话前面有一条消息投递结果不明，需要用户在 Plexus 管理页核对后才会继续发送。';
+    if (this.restartConfirmation && !this.restartConfirmation.canDrain(key)) return '接收会话要等用户在 Plexus 确认是否接续后才会继续发送。';
+    const quota = this.getSetting('quota-recovery:' + key), runtime = this.getSnapshot(key)?.runtime;
+    if (runtime?.quota || accountQuotaBlocked(runtime) || ['waiting', 'sending', 'attention'].includes(quota?.state)) return '接收会话额度不足，额度恢复后按顺序发送。';
+    return null;
   }
   readyTargets() { return this.sql("SELECT DISTINCT target_key FROM outbox WHERE status IN ('ready','unknown')").all().map(r => r.target_key); }
   releaseCycle(cycleId, { resumeText, cancel = false, releaseMessages = true } = {}) {
@@ -428,7 +459,7 @@ export class ManagementStore {
       if (!releaseMessages) {
         for (const row of this.sql("SELECT id,data FROM outbox WHERE target_key=? AND status='ready'").all(key)) {
           this.sql("UPDATE outbox SET status='held' WHERE id=?").run(row.id);
-          const item = parse(row); if (item.kind === 'message') this.update(item.messageId, { status: 'held', detail: '维护已取消；消息按用户选择保留，等待手动释放。' });
+          const item = parse(row); if (item.kind === 'message') this.update(item.messageId, { status: 'held', detail: HELD_ON_CANCEL });
         }
       }
       const snapshot = this.getSnapshot(cycle.session), runtime = snapshot?.runtime;

@@ -16,7 +16,14 @@ export class SessionMailbox {
       finally { clearTimeout(timer); }
     }
     const current = this.store.getMessage(saved.id);
-    return current.status === 'pending' ? { ...current, detail: '消息正在投递，结果会自动更新；无需重复发送。' } : current;
+    if (current.status === 'pending') return { ...current, detail: '消息正在投递，结果会自动更新；无需重复发送。' };
+    // Still waiting: say why, to the sender and on the record, so a message
+    // that cannot go out is never mistaken for one on its way.
+    if (current.status === 'queued' && !current.detail) {
+      const reason = this.store.queueBlocker?.(key);
+      if (reason) { this.store.update(saved.id, { detail: reason }); this.onMessage(saved.id); return { ...current, detail: reason }; }
+    }
+    return current;
   }
   drain(key) {
     if (this.closed) return Promise.resolve();

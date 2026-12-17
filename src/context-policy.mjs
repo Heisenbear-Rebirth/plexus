@@ -7,6 +7,16 @@ export function validatePolicy(policy) {
   if (typeof policy.enabled !== 'boolean') throw new Error('自动管理开关必须是布尔值。');
   return policy;
 }
+// A settings read waits until background work ends, so while a task runs the
+// session is not "syncing": say what it is waiting for. A Claude wrapper from
+// before ambientTasks counts an Artifact comment watch as a task that never
+// ends; only reopening the panel loads the fix.
+export function selectionWaitReason(runtime, client = runtime?.client) {
+  if (!(runtime?.backgroundTasks > 0)) return null;
+  return client === 'claude' && runtime.capabilities?.ambientTasks !== true
+    ? '会话还有没结束的后台任务，要等它结束才能核对模型设置。如果这个会话开着 Artifact 评论的自动回复，当前的接入程序会一直把它当成后台任务：请重开这个 Claude 面板加载修复。'
+    : '会话还有没结束的后台任务（后台命令或子 agent），要等它结束才能核对模型设置。';
+}
 export function evaluatePolicy({ policy, runtime, usage, cycle, lastCycle } = {}) {
   const decision = (action, reason, extra = {}) => ({ action, reason, ...extra });
   if (runtime?.quotaRestart?.pending) return decision('wait_quota', runtime.quotaRestart.reason);
@@ -14,7 +24,7 @@ export function evaluatePolicy({ policy, runtime, usage, cycle, lastCycle } = {}
   if (accountQuotaBlocked(runtime)) return decision('wait_quota', 'Codex 账户额度不足；后台每分钟查询，暂不启动新维护或投递排队消息。');
   if (runtime?.requiresReopen) return decision('disabled', runtime.detail);
   if (runtime?.maintenanceNote) return decision('disabled', runtime.maintenanceNote);
-  if (runtime?.selectionPending) return decision('wait', '正在同步当前模型、思考强度或权限设置。');
+  if (runtime?.selectionPending) return decision('wait', selectionWaitReason(runtime, policy?.session?.client) || '正在同步当前模型、思考强度或权限设置。');
   if (runtime?.capabilities?.automaticMaintenance === false || policy?.session?.client === 'opencode' && runtime?.capabilities?.automaticMaintenance !== true)
     return decision('disabled', '原生维护能力尚未就绪，请加载新版插件并刷新状态。');
   if (!policy?.enabled) return decision('disabled', '此会话未启用自动管理。');

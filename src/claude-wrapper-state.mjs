@@ -177,8 +177,13 @@ export class ClaudeProtocolState {
       this.turnQuotaError = true; this.lastQuotaAssistantId = message.uuid || message.message?.id || null;
     }
     if (message.type === 'system' && message.subtype === 'compact_boundary') { this.contextEpoch++; this.usage = null; }
-    if (message.type === 'system' && message.subtype === 'task_started') this.backgroundTasks.add(message.task_id);
-    if (message.type === 'system' && message.subtype === 'task_notification') this.backgroundTasks.delete(message.task_id);
+    // Ambient tasks (an Artifact comment watch, for example) stay open for the
+    // whole session and do no work of their own, so they never block settings
+    // reads or maintenance. Their events reach the model as queued input,
+    // which is already tracked.
+    if (message.type === 'system' && message.subtype === 'task_started' && message.ambient !== true) this.backgroundTasks.add(message.task_id);
+    if (message.type === 'system' && (message.subtype === 'task_notification'
+      || message.subtype === 'task_updated' && ['completed', 'failed', 'killed', 'stopped'].includes(message.patch?.status))) this.backgroundTasks.delete(message.task_id);
     const api = message.type === 'assistant' ? message.message : message.type === 'stream_event' && message.event?.type === 'message_start' ? message.event.message : null;
     if (api?.usage) this.observeApiUsage(api.model, api.usage);
     if (message.type === 'stream_event' && message.event?.type === 'message_delta' && this.usage?.source === 'claude-passive-api-usage'
