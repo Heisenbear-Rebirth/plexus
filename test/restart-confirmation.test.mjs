@@ -114,3 +114,43 @@ test('OpenCode structured 429 on the current ended turn holds maintenance; prose
   rows[1].info.error.data.statusCode = 429; rows.push({ info: { id: 'msg_3', sessionID: session.id, role: 'user', time: { created: 4 } }, parts: [] });
   assert.equal(openCodeHead(session, rows, { type: 'idle' }).quota, null);
 });
+
+// 2026-12-25: maintenance stopped in September asked on every single start.
+test('ending the continuation is final: the next start does not ask, and waiting messages go out', async t => {
+  const h = await fixture(t, 'opencode');
+  const cycle = h.store.createCycle({ session: h.session, state: 'needs_attention', reason: '需人工核对', previousState: 'writing_handoff' });
+  const message = h.queue(); await h.reboot(); assert.equal(h.gate.list().length, 1);
+  assert.deepEqual(h.decide('end'), []);
+  assert.equal(h.store.cycle(cycle.id).state, 'cancelled'); assert.equal(h.gate.blocks(h.session), false);
+  assert.equal(h.store.claimNext(sessionKey(h.session)).id, message.id);
+  h.store.finishOutbox(message.id, { status: 'submitted' });
+  await h.reboot(); assert.equal(h.gate.list().length, 0);
+});
+
+for (const recorded of [false, true]) test(`ending a quota continuation is final for that failure only (${recorded ? 'already tracked' : 'not yet tracked'})`, async t => {
+  const h = await fixture(t); let sent = 0;
+  const failed = id => { Object.assign(h.runtime, { activity: 'quota_limited', activeTurnId: null, latestTurn: { id, status: 'failed' }, quota: { turnId: id, kind: 'usage_limit', autoResume: true } }); h.sample(); };
+  failed('original');
+  const recovery = () => new QuotaRecovery({ root: h.root, store: h.store, pollMs: 0, service: { adapters: { claude: { find: async () => h.session } } },
+    monitor: { runtime: () => ({ status: async () => structuredClone(h.runtime), quota: async () => publicClaudeQuota({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 1 }, seven_day: { utilization: 1 } } }),
+      resumeQuota: async () => { sent++; return { status: 'submitted', activeTurnId: 'continued' }; } }) } });
+  const handle = () => recovery().handle(h.session, h.store.getPolicy(h.session), h.sample());
+  await h.reboot(); if (recorded) await handle();
+  h.decide('end'); await handle(); assert.equal(sent, 0); assert.equal(h.store.getSetting(quotaSettingKey(h.session)).state, 'cancelled');
+  await h.reboot(); h.sample(); assert.equal(h.gate.list().length, 0, 'not asked again'); await handle(); assert.equal(sent, 0);
+  failed('later'); await handle(); assert.equal(sent, 1, 'a new interruption is handled as usual');
+});
+
+test('work untouched for a week in a closed session is listed without the dialog, and asks once the session opens', async t => {
+  const h = await fixture(t, 'opencode'), old = new Date(Date.now() - 8 * 86400000).toISOString();
+  const cycle = h.store.createCycle({ session: h.session, state: 'needs_attention', reason: '需人工核对', previousState: 'writing_handoff' });
+  h.store.sql('UPDATE cycles SET data=? WHERE id=?').run(JSON.stringify({ ...h.store.cycle(cycle.id), createdAt: old }), cycle.id);
+  h.runtime.connected = false; h.sample(); await h.reboot();
+  let [item] = h.gate.list(); assert.equal(item.status, 'deferred', 'the page opens the dialog for pending items only'); assert.equal(item.lastActiveAt, old);
+  assert.equal(h.gate.blocks(h.session), true, 'nothing continues by itself');
+  h.sample(); assert.equal(h.gate.list()[0].status, 'deferred');
+  h.runtime.connected = true; h.sample(); [item] = h.gate.list(); assert.equal(item.status, 'pending');
+  h.decide('defer'); h.sample(); assert.equal(h.gate.list()[0].status, 'deferred', 'the user\'s own "later" is not overridden');
+  // A session used recently is asked about as before.
+  h.session.updatedAt = new Date().toISOString(); h.runtime.connected = false; h.sample(); await h.reboot(); assert.equal(h.gate.list()[0].status, 'pending');
+});

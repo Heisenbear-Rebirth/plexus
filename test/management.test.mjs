@@ -121,9 +121,9 @@ test('held messages wait for the user one by one; newer arrivals are not held up
   assert.throws(() => f.store.releaseHeld(recipient, [first.id]), /不在保留状态/, 'only held messages can be released');
   f.store.releaseHeld(recipient, [old2.id]);
   const second = f.store.claimNext(key); assert.equal(second.id, old2.id); f.store.finishOutbox(second.id, { status: 'submitted' });
-  f.store.discardHeld(old1.id);
+  f.store.discardHeld([old1.id]);
   assert.equal(f.store.getMessage(old1.id).status, 'discarded'); assert.equal(f.store.claimNext(key), null);
-  assert.throws(() => f.store.discardHeld(old1.id), /不在保留状态/); assert.deepEqual(f.store.queueState(recipient), {});
+  assert.throws(() => f.store.discardHeld([old1.id]), /不在保留状态/); assert.deepEqual(f.store.queueState(recipient), {});
 });
 
 test('ending an obsolete maintenance lock does not immediately interrupt the same live user turn', async t => {

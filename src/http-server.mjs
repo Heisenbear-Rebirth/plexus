@@ -128,7 +128,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         return json(response, 405, { error: 'Method not allowed' });
       }
       if (request.method === 'GET' && url.pathname === '/api/config') {
-        return json(response, 200, { version: '0.8.2', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
+        return json(response, 200, { version: '0.8.3', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
           claudePeerCrossModeAccept: (await readWrapperDirectories(root)).peerCrossModeAccept === true,
           codex: await codexStatus(), warnings: store.warnings });
       }
@@ -208,6 +208,8 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         if (url.pathname === '/api/restart-confirmation') {
           const restartConfirmations = store.restartConfirmation.decide(input);
           publish('management', { restart: true });
+          // Ending maintenance frees its session's queue.
+          if (input.action === 'end') for (const key of store.readyTargets()) void service.mailbox.drain(key);
           return json(response, 200, { bootId: store.restartConfirmation.bootId, restartConfirmations });
         }
         if (url.pathname === '/api/directories') {
@@ -293,9 +295,12 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
           return json(response, 200, { status: 'accepted' });
         }
         if (url.pathname === '/api/queue/discard') {
-          if (typeof input.id !== 'string') throw new Error('消息格式不正确。');
-          store.discardHeld(input.id); publish('message', { id: input.id });
-          return json(response, 200, { status: 'accepted' });
+          const { ids, address, count } = input;
+          if (ids === undefined ? typeof address !== 'string' || !Number.isInteger(count) || count < 1
+            : !Array.isArray(ids) || !ids.length || ids.length > 1000 || ids.some(id => typeof id !== 'string')) throw new Error('要忽略的消息格式不正确。');
+          const done = ids ? store.discardHeld(ids) : store.discardAllHeld(parseAddress(address), count);
+          for (const id of done) publish('message', { id });
+          return json(response, 200, { status: 'accepted', count: done.length });
         }
       }
       if (request.method === 'GET' && url.pathname === '/api/messages') {
@@ -318,7 +323,9 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         const { messages, more } = query.directories?.length === 0 || addresses?.size === 0 ? { messages: [], more: false }
           : store.page({ ...query, status: query.status || 'all', limit, parties: addresses });
         const shown = url.searchParams.get('brief') === '1' ? messages.map(briefMessage) : messages;
-        return json(response, 200, { messages: shown, total: shown.length, more, revision });
+        return json(response, 200, { messages: shown, total: shown.length, more, revision,
+          // Every held message in this scope, whatever the search, filter or page.
+          ...(addresses ? { held: addresses.size ? store.heldMessageIds(addresses) : [] } : {}) });
       }
       if (request.method === 'GET' && url.pathname === '/api/messages/one') {
         const message = store.getMessage(String(url.searchParams.get('id') || ''));

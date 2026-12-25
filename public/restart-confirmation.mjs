@@ -1,4 +1,4 @@
-export function setupRestartConfirmation({ post, toast }) {
+export function setupRestartConfirmation({ post, toast, confirm }) {
   const $ = id => document.getElementById(id), dialog = $('restart-dialog'), badge = $('restart-review');
   let items = [], bootId, signature = '', busy = false, revision = 0;
   const dismissed = new Set();
@@ -16,23 +16,25 @@ export function setupRestartConfirmation({ post, toast }) {
       const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = item.id; checkbox.checked = selected.get(item.id) ?? true;
       const body = document.createElement('span'), heading = document.createElement('strong'), description = document.createElement('span'), path = document.createElement('small');
       heading.textContent = `${({ claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' })[item.session.client] || item.session.client} · ${item.session.name || item.session.id}`;
-      description.textContent = item.work.map(w => w.label).join('；') + (item.connected ? '。' : '。等待原会话连接。');
+      description.textContent = item.work.map(w => w.label).join('；') + (item.connected ? '。' : '。等待原会话连接。')
+        + (item.lastActiveAt ? `最近活动：${new Date(item.lastActiveAt).toLocaleDateString('zh-CN')}。` : '');
       path.textContent = item.session.cwd || item.session.id; body.append(heading, description, path); row.append(checkbox, body); rows.push(row);
     }
     $('restart-items').replaceChildren(...rows);
     if (focused) [...$('restart-items').querySelectorAll('input')].find(input => input.value === focused)?.focus();
-    $('restart-approve').disabled = busy || !items.length;
+    $('restart-approve').disabled = $('restart-end').disabled = busy || !items.length;
     if (!items.length && dialog.open) dialog.close();
   }
   async function decide(action, selected) {
     if (busy || !selected.length) return;
-    busy = true; revision++; $('restart-approve').disabled = true; $('restart-later').disabled = true; $('restart-error').hidden = true;
+    busy = true; revision++; $('restart-approve').disabled = $('restart-end').disabled = true; $('restart-later').disabled = true; $('restart-error').hidden = true;
     try {
       const result = await post('/api/restart-confirmation', { ...payload(selected), action });
       items = result.restartConfirmations; bootId = result.bootId; signature = ''; render();
       if (action === 'approve') toast('已确认；连接、额度及原任务核验通过后接续');
+      if (action === 'end') toast('已结束，之后启动不再询问');
     } catch (error) { $('restart-error').textContent = error.message; $('restart-error').hidden = false; }
-    finally { busy = false; revision++; $('restart-approve').disabled = !items.length; $('restart-later').disabled = false; }
+    finally { busy = false; revision++; $('restart-approve').disabled = $('restart-end').disabled = !items.length; $('restart-later').disabled = false; }
   }
   function later() {
     if (busy) return;
@@ -42,11 +44,16 @@ export function setupRestartConfirmation({ post, toast }) {
   badge.addEventListener('click', show);
   $('restart-later').addEventListener('click', later);
   dialog.addEventListener('cancel', event => { event.preventDefault(); later(); });
-  $('restart-form').addEventListener('submit', event => {
-    event.preventDefault();
+  function chosen() {
     const selected = new Set([...$('restart-items').querySelectorAll('input:checked')].map(input => input.value));
-    if (!selected.size) { $('restart-error').textContent = '请选择要接续的会话，或选择稍后处理。'; $('restart-error').hidden = false; return; }
-    void decide('approve', items.filter(item => selected.has(item.id)));
+    if (!selected.size) { $('restart-error').textContent = '请先选择会话，或选择稍后处理。'; $('restart-error').hidden = false; }
+    return items.filter(item => selected.has(item.id));
+  }
+  $('restart-form').addEventListener('submit', event => { event.preventDefault(); void decide('approve', chosen()); });
+  $('restart-end').addEventListener('click', async () => {
+    const selected = chosen(); if (busy || !selected.length) return;
+    if (await confirm(`结束 ${selected.length} 个会话的接续？`, '停下的上下文维护会结束，因额度中断的任务不再自动继续，之后启动也不再询问。会话和聊天记录不受影响；等待中的消息照常发送。', '结束并不再询问'))
+      void decide('end', selected);
   });
   return {
     revision: () => revision,
