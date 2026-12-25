@@ -22,8 +22,8 @@
     <div class="workspace-tabs" role="tablist" aria-label="工作区视图"><button id="tab-overview" type="button" role="tab" aria-selected="true" aria-controls="overview-panel">项目概览</button><button id="tab-messages" type="button" role="tab" aria-selected="false" aria-controls="messages-panel">通信记录 <span id="message-count" class="count">0</span></button><span id="workspace-tab-indicator" class="workspace-tab-indicator" aria-hidden="true"></span></div>
     <section id="overview-panel" class="overview-panel" role="tabpanel" aria-labelledby="tab-overview"><div id="inspector"></div></section>
     <section id="messages-panel" class="messages-panel" role="tabpanel" aria-labelledby="tab-messages" hidden>
-      <div class="message-toolbar"><label class="search"><span aria-hidden="true">⌕</span><input id="message-search" type="search" placeholder="搜索通信内容" aria-label="搜索通信记录"></label><select id="message-status" aria-label="筛选投递状态"><option value="all">全部状态</option><option value="submitted">已发送到会话</option><option value="queued">等待发送</option><option value="unknown">需要确认</option><option value="failed">发送失败</option><option value="held">已保留，未发送</option><option value="discarded">已决定不发送</option><option value="receiver_held">接收端暂存</option><option value="undelivered">未送达</option></select></div>
-      <p id="message-scope" class="message-scope"></p><div id="message-error" class="notice error" role="alert" hidden></div>
+      <div class="message-toolbar"><label class="search"><span aria-hidden="true">⌕</span><input id="message-search" type="search" placeholder="搜索通信内容" aria-label="搜索通信记录"></label><select id="message-status" aria-label="筛选投递状态"><option value="all">全部状态</option><option value="submitted">已发送到会话</option><option value="queued">等待发送</option><option value="unknown">需要确认</option><option value="failed">发送失败</option><option value="held">已保留，未发送</option><option value="discarded">已忽略，未发送</option><option value="receiver_held">接收端暂存</option><option value="undelivered">未送达</option></select></div>
+      <p id="message-scope" class="message-scope"></p><div id="held-bar" class="held-bar" role="status" hidden><span id="held-bar-text"></span><button id="held-release" class="text-button" type="button">全部发送</button><button id="held-discard" class="text-button" type="button">全部忽略</button></div><div id="message-error" class="notice error" role="alert" hidden></div>
       <div class="message-layout"><div class="message-feed"><div id="message-empty" class="empty" role="status"></div><ul id="message-list" class="message-list" aria-label="相关通信消息"></ul></div><article id="message-detail" class="message-detail" aria-label="消息详情"></article></div>
     </section>
   </main>
@@ -82,11 +82,11 @@
   <dialog id="hook-dialog" class="hook-dialog" aria-labelledby="hook-title"><header class="dialog-heading"><div><h2 id="hook-title">会话接口</h2><p id="hook-session" class="small muted"></p></div><button class="icon-button" data-close="hook-dialog" type="button" aria-label="关闭会话接口">×</button></header><p class="dialog-description">外部程序（如 MCP 服务、后台任务）可以通过此接口向本会话发送消息，会话空闲时会被唤醒。持有密钥即可向本会话发消息，只交给可信的程序。</p><p id="hook-warning" class="notice" hidden></p><div id="hook-body"></div><div id="hook-error" class="notice error" role="alert" hidden></div><footer class="dialog-footer"><button id="hook-disable" class="button danger" type="button" hidden>停用接口</button><button id="hook-rotate" class="button" type="button" hidden>重置密钥</button><span class="spacer"></span><button class="button" data-close="hook-dialog" type="button">关闭</button><button id="hook-enable" class="button primary" type="button" hidden>开启接口</button></footer></dialog>
   <dialog id="restart-dialog" class="restart-dialog" aria-labelledby="restart-title" aria-describedby="restart-description"><form id="restart-form">
     <header class="dialog-heading"><h2 id="restart-title">项目已重新启动，接续这些会话？</h2></header>
-    <p id="restart-description" class="dialog-description">请选择要恢复的会话。确认后，系统会等待原会话连接并核对额度、维护进度和发送结果，再继续处理。暂不接续的任务和消息会保留。</p>
+    <p id="restart-description" class="dialog-description">请选择要恢复的会话。确认后，系统会等待原会话连接并核对额度、维护进度和发送结果，再继续处理。暂不接续的任务和消息会保留；以后不想再接续的，可以结束它，之后启动不再询问。</p>
     <div id="restart-items" class="restart-items"></div>
     <p class="small muted">额度不足时继续等待；无法确认的压缩或发送结果仍需在原会话核对。OpenCode 的额度恢复目前需人工处理。</p>
     <div id="restart-error" class="notice error" role="alert" hidden></div>
-    <footer class="dialog-footer"><button id="restart-later" class="button" type="button" autofocus>稍后处理</button><button id="restart-approve" class="button primary" type="submit">确认接续所选会话</button></footer>
+    <footer class="dialog-footer"><button id="restart-end" class="text-button" type="button">结束所选，不再询问</button><span class="spacer"></span><button id="restart-later" class="button" type="button" autofocus>稍后处理</button><button id="restart-approve" class="button primary" type="submit">确认接续所选会话</button></footer>
   </form></dialog>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>

@@ -43,13 +43,40 @@ test('the page sends or drops one held message at a time', async t => {
   server.service.mailbox.deliverMessage = async () => ({ status: 'submitted' });
   const { csrfToken } = await (await fetch(server.url + '/api/config')).json();
   const post = (path, body, token = csrfToken) => fetch(server.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-plexus-ui': token }, body: JSON.stringify(body) });
-  assert.equal((await post('/api/queue/discard', { id: one.id }, 'wrong')).status, 403, 'only the page may decide');
-  assert.equal((await post('/api/queue/discard', { id: one.id })).status, 200);
+  assert.equal((await post('/api/queue/discard', { ids: [one.id] }, 'wrong')).status, 403, 'only the page may decide');
+  assert.equal((await post('/api/queue/discard', { ids: [one.id] })).status, 200);
   assert.equal(store.getMessage(one.id).status, 'discarded');
-  assert.notEqual((await post('/api/queue/discard', { id: one.id })).status, 200, 'a message already decided cannot be dropped again');
+  assert.notEqual((await post('/api/queue/discard', { ids: [one.id] })).status, 200, 'a message already decided cannot be dropped again');
   assert.notEqual((await post('/api/queue/release', { address: b.address, ids: 'two' })).status, 200);
   assert.equal((await post('/api/queue/release', { address: b.address, ids: [two.id] })).status, 200);
   assert.equal(store.getMessage(two.id).status, 'submitted', 'released, then sent');
   const list = await (await fetch(server.url + '/api/messages?brief=1&status=discarded')).json();
   assert.deepEqual(list.messages.map(m => m.id), [one.id]);
+});
+
+test('all held messages are ignored at once, for a session or for what the page shows, and never one the user was not told of', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'plexus-ignore-'));
+  const server = await startServer({ root, port: 0, startMonitoring: false });
+  t.after(async () => { await server.close(); await rm(root, { recursive: true, force: true }); });
+  const store = server.store, a = party('antigravity', 'aaaaaaaa', root), b = party('claude', 'bbbbbbbb', root), c = party('codex', 'cccccccc', root);
+  const hold = (to, texts) => { const cycle = store.createCycle({ session: to, state: 'writing_handoff' });
+    const saved = texts.map(text => store.admit(record(a, to, text)).id); store.releaseCycle(cycle.id, { cancel: true, releaseMessages: false }); return saved; };
+  const forB = hold(b, ['one', 'two']), forC = hold(c, ['three']), delivered = [];
+  server.service.mailbox.deliverMessage = async m => { delivered.push(m.text); return { status: 'submitted' }; };
+  const { csrfToken } = await (await fetch(server.url + '/api/config')).json();
+  const discard = body => fetch(server.url + '/api/queue/discard', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-plexus-ui': csrfToken }, body: JSON.stringify(body) });
+  const held = async (addresses, more = '') => (await (await fetch(server.url + '/api/messages?brief=1&limit=1&addresses=' + encodeURIComponent(JSON.stringify(addresses)) + more)).json()).held;
+  assert.deepEqual((await held([a.address])).sort(), [...forB, ...forC].sort(), 'the sender sees them too, beyond the page limit');
+  assert.deepEqual((await held([b.address], '&status=failed&q=nothing')).sort(), [...forB].sort(), 'whatever the filter');
+  assert.deepEqual(await held([]), []);
+  // The session itself need not be found any more to ignore its messages.
+  assert.throws(() => store.discardAllHeld(b, 1), /数量变了/); assert.equal(store.queueState(b).held, 2);
+  assert.equal((await discard({ address: b.address, count: 1 })).status === 200, false);
+  assert.equal((await (await discard({ address: b.address, count: 2 })).json()).count, 2);
+  assert.equal(store.queueState(b).held, undefined); assert.equal(store.queueState(c).held, 1);
+  for (const body of [{}, { ids: [] }, { address: b.address }, { address: b.address, count: 0 }, { ids: [forC[0], forB[0]] }]) assert.notEqual((await discard(body)).status, 200);
+  assert.equal(store.getMessage(forC[0]).status, 'held', 'a request that is partly out of date changes nothing');
+  assert.equal((await discard({ ids: forC })).status, 200);
+  assert.deepEqual([...forB, ...forC].map(id => store.getMessage(id).status), ['discarded', 'discarded', 'discarded']);
+  assert.deepEqual(await held([a.address]), []); assert.deepEqual(delivered, []);
 });

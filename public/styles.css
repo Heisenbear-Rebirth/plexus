@@ -588,6 +588,9 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .message-detail > .button { margin: 0 8px 8px 0; }
 .detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
 .held-note { color: var(--orange); }
+.held-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 34px 10px; padding: 8px 14px; border-radius: var(--radius); background: var(--orange-tint); color: var(--orange); font-size: .8125rem; flex-shrink: 0; }
+.held-bar > span { flex: 1 1 220px; }
+.held-bar[hidden] { display: none; }
 
 /* ——— Dialogs: a material sheet that grows from the centre, over a dimmed canvas ——— */
 dialog {
@@ -816,6 +819,7 @@ a.button { text-decoration: none; }
   .usage-number { font-size: 2.375rem; }
   .message-toolbar { padding-left: 24px; padding-right: 24px; }
   .message-scope { padding: 0 24px; }
+  .held-bar { margin-left: 24px; margin-right: 24px; }
   .message-detail { padding: 22px; }
   .version { display: none; }
   .overview-grid { gap: 10px; }
@@ -856,6 +860,7 @@ a.button { text-decoration: none; }
   .usage-number { font-size: 2.25rem; }
   .message-toolbar { padding: 14px 16px 8px; }
   .message-scope { padding: 0 16px; }
+  .held-bar { margin-left: 16px; margin-right: 16px; }
   .message-layout { grid-template-columns: minmax(0, 1fr); }
   .message-detail { display: none; }
   .messages-panel.detail-open .message-feed { display: none; }

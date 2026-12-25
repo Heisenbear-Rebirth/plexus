@@ -17,7 +17,7 @@ export const sessionKey = s => `${s.hostId || 'local'}:${s.client}:${s.id || s.s
 // A message's ends as the page names sessions: client and ID, the ID in lower
 // case except OpenCode's.
 export const partyKey = s => `${s?.client}:${s?.client === 'opencode' ? s?.id : String(s?.id ?? '').toLowerCase()}`;
-export const HELD_ON_CANCEL = '维护已取消，按你的选择保留，没有发送。可在通信记录里逐条发送或不发送；之后的新消息照常发送。';
+export const HELD_ON_CANCEL = '维护已取消，按你的选择保留，没有发送。可在通信记录里逐条发送或忽略；之后的新消息照常发送。';
 const partiesOf = message => ({ createdAt: message.createdAt, from: partyKey(message.from), to: partyKey(message.to) });
 const hash = value => createHash('sha256').update(typeof value === 'string' ? value : json(value)).digest('hex');
 // Sampling times change on every observation. A snapshot whose remaining
@@ -428,15 +428,35 @@ export class ManagementStore {
       return keys;
     });
   }
-  // The user decided a held message is not to be sent. It stays in the record.
-  discardHeld(id) {
+  // The user ignores held messages: they are never sent, but stay in the
+  // record. Either the given ones, or all of a session's; `count` is how many
+  // the user was shown, so one held since then is not dropped unseen.
+  discardHeld(ids) {
     return this.transaction(() => {
-      const row = this.sql("SELECT * FROM outbox WHERE id=? AND status='held'").get(id);
-      if (!row || parse(row).kind !== 'message') throw new Error('这条消息已不在保留状态，请刷新后再试。');
-      this.sql("UPDATE outbox SET status='done' WHERE id=?").run(id);
-      this.update(id, { status: 'discarded', detail: '用户决定不发送这条消息。', error: null, completedAt: now() });
-      this.event('held_message_discarded', { id, targetKey: row.target_key }); return row.target_key;
+      const rows = [...new Set(ids)].map(id => this.sql("SELECT id,target_key,data FROM outbox WHERE id=? AND status='held'").get(id));
+      if (!rows.length || rows.some(row => !row)) throw new Error('这条消息已不在保留状态，请刷新后再试。');
+      for (const row of rows) {
+        this.sql("UPDATE outbox SET status='done' WHERE id=?").run(row.id);
+        const item = parse(row); if (item.kind === 'message') this.update(item.messageId, { status: 'discarded', detail: '你选择了忽略，这条消息没有发送。', error: null, completedAt: now() });
+        this.event('held_message_discarded', { id: row.id, targetKey: row.target_key });
+      }
+      return rows.map(row => row.id);
     });
+  }
+  discardAllHeld(session, count) {
+    return this.transaction(() => {
+      const ids = this.sql("SELECT id FROM outbox WHERE target_key=? AND status='held'").all(sessionKey(session)).map(row => row.id);
+      if (ids.length !== count) throw new Error('保留的消息数量变了，请刷新后再确认。');
+      return this.discardHeld(ids);
+    });
+  }
+  // Held messages to or from these sessions (all of them without `parties`), oldest first.
+  heldMessageIds(parties = null) {
+    const ids = this.sql("SELECT id, data FROM outbox WHERE status='held'").all().filter(row => parse(row).kind === 'message').map(row => row.id);
+    if (!ids.length) return ids;
+    const known = this.messageParties();
+    return ids.filter(id => { const p = known.get(id); return p && (!parties || parties.has(p.from) || parties.has(p.to)); })
+      .sort((a, b) => known.get(a).createdAt < known.get(b).createdAt ? -1 : 1);
   }
   // Why the next ready message for this session is not being sent, in words a
   // sender can act on; null when nothing but the ordinary order holds it.

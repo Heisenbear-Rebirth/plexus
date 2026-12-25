@@ -17,10 +17,10 @@ setupMotion();
 const MESSAGE_PAGE = 200;
 const state = { config: null, codex: null, online: true, mode: 'directories', directories: [], groups: [], sessions: [],
   picks: { directories: null, custom: null }, selectedAddress: null, expanded: new Set(), known: new Set(), connectedOnly: false,
-  tab: 'overview', messages: [], selectedMessage: null, messageRequest: 0, messageLimit: MESSAGE_PAGE, messagesMore: false, messageBodies: new Map(), messageSearch: '', scope: '', discoveryBusy: false, closed: false,
+  tab: 'overview', messages: [], selectedMessage: null, messageRequest: 0, messageLimit: MESSAGE_PAGE, messagesMore: false, heldIds: [], messageBodies: new Map(), messageSearch: '', scope: '', discoveryBusy: false, closed: false,
   editors: new Map(), cards: new Map(), connectionHelp: null, groupDraft: null, directoryDraft: null, events: null, discoveryReady: false, discoveryError: null };
 const activities = { idle: '空闲', running: '工作中', quota_limited: '等待额度', recovery_pending: '接续暂缓', peer_pending: '等待消息接收', waiting_permission: '等待权限', waiting_input: '等待答复', initializing: '初始化中', unloaded: '未加载', offline: '离线', unknown: '待确认' };
-const delivery = { submitted: '已发送到会话', queued: '等待发送', pending: '发送中', unknown: '需要确认', failed: '发送失败', held: '已保留，未发送', discarded: '已决定不发送', receiver_held: '接收端暂存', undelivered: '未送达' };
+const delivery = { submitted: '已发送到会话', queued: '等待发送', pending: '发送中', unknown: '需要确认', failed: '发送失败', held: '已保留，未发送', discarded: '已忽略，未发送', receiver_held: '接收端暂存', undelivered: '未送达' };
 const phases = { waiting_client: '等待客户端重连', interrupting: '正在暂停任务', writing_handoff: '保存交付文档', awaiting_handoff_end: '等待交付轮次结束', compacting: '正在压缩', restoring: '加载上文', awaiting_restore_end: '等待恢复轮次结束', needs_attention: '需要处理', user_intervened: '用户已介入', completed: '维护已完成', cancelled: '维护已取消' };
 const name = s => s.name || '未命名会话';
 const label = s => `${s.client}://${name(s)}:${s.id}`;
@@ -190,7 +190,7 @@ function visible() { return workspaceAddresses({project:currentProject(),session
 function updateScope() {
   const addresses=[...visible()].sort(), signature=JSON.stringify(addresses);
   $('message-scope').textContent=addresses.length?(state.selectedAddress?'当前会话':'当前项目 · '+addresses.length+' 个成员')+'的发送与接收记录':'当前范围没有可显示的会话';
-  if(signature!==state.scope){state.scope=signature;state.selectedMessage=null;state.messages=[];state.messageQuery=null;renderMessages();void loadMessages();}
+  if(signature!==state.scope){state.scope=signature;state.selectedMessage=null;state.messages=[];state.heldIds=[];state.messageQuery=null;renderMessages();void loadMessages();}
 }
 function renderWorkspace() {
   ensureSelection(); const project=currentProject(),session=currentSession();
@@ -341,7 +341,7 @@ function refreshCards(){
       if(view.actionHint)panel.append(el('p','last-cycle',view.actionHint));
       if(session.queueCount)panel.append(el('p','last-cycle',session.queueCount+' 条消息将在维护完成后发送。'));
       const run=(action,title)=>{const control=button(title,action===view.primary?.action?'button primary':'text-button',async e=>{const target=e.currentTarget;
-        if(action.startsWith('cancel-')&&!await confirmRemoval('结束这次维护？',action==='cancel-release'?'停止后续整理，并发送等待中的消息。':'停止后续整理。现在等待中的消息先不发送，留在通信记录里由你逐条发送或不发送；之后的新消息照常发送。','结束维护'))return;
+        if(action.startsWith('cancel-')&&!await confirmRemoval('结束这次维护？',action==='cancel-release'?'停止后续整理，并发送等待中的消息。':'停止后续整理。现在等待中的消息先不发送，留在通信记录里由你发送或忽略；之后的新消息照常发送。','结束维护'))return;
         target.disabled=true;try{await post('/api/cycles/action',{id:c.id,action});await loadMonitoring();await loadMessages();toast(action==='restart-current'?'已开始保存最新进度，之后继续整理上下文':'会话状态已检查');}catch(error){toast(error.message);}finally{target.disabled=false;}});control.dataset.renderKey='maintenance:'+c.id+':'+action;if(action===view.primary?.action)control.disabled=view.primary.disabled===true;return control;};
       if(view.primary)panel.append(run(view.primary.action,view.primary.label));
       panel.append(progress);
@@ -352,7 +352,8 @@ function refreshCards(){
       if(c.reason)details.append(el('p','cycle-reason',c.reason));if(c.lastReceiptIssue)details.append(el('p','cycle-reason','最近一次确认：'+c.lastReceiptIssue.reason));
       details.append(button('复制诊断信息','text-button',()=>copy(JSON.stringify(diagnostic,null,2))),el('pre','diagnostic-data',JSON.stringify(diagnostic,null,2)));panel.append(details);
     }else if(session.lastCycle)panel.append(el('p','last-cycle','上次上下文维护 · '+(phases[session.lastCycle.state]||session.lastCycle.state)));
-    if(session.queueState?.held){const note=el('p','last-cycle held-note',session.queueState.held+' 条消息被保留，没有发送。可在通信记录里逐条发送或不发送，新消息不受影响。');note.dataset.renderKey='held-note:'+session.queueState.held;panel.append(note,button('全部发送','text-button',async()=>{if(!await confirmRemoval('发送全部保留的消息？',session.queueState.held+' 条消息会按原来的顺序发给这个会话。','全部发送'))return;try{await post('/api/queue/release',{address:key});await loadMonitoring();await loadMessages();}catch(error){toast(error.message);}}));}
+    if(session.queueState?.held){const note=el('p','last-cycle held-note',session.queueState.held+' 条消息被保留，没有发送。可在通信记录里逐条发送或忽略，新消息不受影响。');note.dataset.renderKey='held-note:'+session.queueState.held;panel.append(note,button('全部发送','text-button',async()=>{if(!await confirmRemoval('发送全部保留的消息？',session.queueState.held+' 条消息会按原来的顺序发给这个会话。','全部发送'))return;try{await post('/api/queue/release',{address:key});await loadMonitoring();await loadMessages();}catch(error){toast(error.message);}}),
+      button('全部忽略','text-button',async()=>{const count=session.queueState?.held;if(!count||!await confirmIgnore(count))return;try{await post('/api/queue/discard',{address:key,count});toast(count+' 条消息已忽略');}catch(error){toast(error.message);}await loadMonitoring();await loadMessages();}));}
     const headline=panel.querySelector('.cycle-title');if(headline)headline.setAttribute('role','status');
     reconcileChildren(card.cycle,panel.childNodes);
   }
@@ -374,7 +375,7 @@ async function loadSessions(force=false){
   }catch(error){state.discoveryError=error.message;setError('global-error','发现会话失败：'+error.message);renderNavigation();}finally{state.discoveryBusy=false;}
 }
 let monitoringBusy=false;
-const restartConfirmation = setupRestartConfirmation({ post, toast });
+const restartConfirmation = setupRestartConfirmation({ post, toast, confirm: confirmRemoval });
 const peerSettings = setupPeerSettings({ request, post, toast, getConfig: () => state.config, getSessions: () => state.sessions });
 const sessionHook = setupSessionHook({ post, toast, copy, getConfig: () => state.config });
 async function loadMonitoring(){if(state.closed||monitoringBusy)return;monitoringBusy=true;const restartRevision=restartConfirmation.revision();try{const result=await request('/api/monitoring',{signal:AbortSignal.timeout(8000)});if(state.closed)return;setServiceOnline(true);for(const sample of result.sessions){const s=state.sessions.find(s=>addressOf(s)===addressOf(sample.session));if(!s)continue;if((sample.policy?.revision||0)<(s.policy?.revision||0))sample.policy=s.policy;Object.assign(s,{monitoring:sample,policy:sample.policy,cycle:sample.cycle,lastCycle:sample.lastCycle,queueCount:sample.queueCount,queueState:sample.queueState});const value=state.editors.get(addressOf(s));if(value&&!value.editing&&!value.saver.running&&value.status!=='error'){value.draft=effective(s);value.saver.revision=s.policy?.revision||0;}}
@@ -399,10 +400,20 @@ function renderDetail(message){const target=$('message-detail'),panel=el('div'),
   if(message.status==='unknown')for(const[outcome,title]of[['submitted','确认已送达，继续队列'],['not_submitted','确认未送达，重新发送']])panel.append(button(title,'button',async()=>{try{await post('/api/messages/resolve',{id:message.id,outcome});await loadMessages();}catch(error){toast(error.message);}}));
   // A held message waits for the user's own decision, one message at a time.
   if(message.status==='held'){const actions=el('div','detail-actions');actions.append(button('发送这条','button primary',async e=>{const target=e.currentTarget;target.disabled=true;try{await post('/api/queue/release',{address:message.to.address,ids:[message.id]});await loadMessages();await loadMonitoring();toast('已放回队列，按顺序发送');}catch(error){toast(error.message);}finally{target.disabled=false;}}),
-    button('不发送','text-button',async()=>{if(!await confirmRemoval('不发送这条消息？','消息会留在通信记录里，标为“已决定不发送”，不会再发给接收会话。','不发送'))return;try{await post('/api/queue/discard',{id:message.id});await loadMessages();await loadMonitoring();}catch(error){toast(error.message);}}));panel.append(actions);}
+    button('忽略这条','text-button',async()=>{if(!await confirmIgnore(1))return;try{await post('/api/queue/discard',{ids:[message.id]});await loadMessages();await loadMonitoring();}catch(error){toast(error.message);}}));panel.append(actions);}
   reconcileChildren(target,panel.childNodes);target.scrollTop=scroll;
 }
-function renderMessages(){const addresses=visible(),query=$('message-search').value.trim().toLocaleLowerCase(),filter=$('message-status').value;
+function confirmIgnore(count){return confirmRemoval(count===1?'忽略这条消息？':'忽略 '+count+' 条保留的消息？','不会再发给接收会话，也不能改回发送。消息仍留在通信记录里，标为“已忽略，未发送”。',count===1?'忽略':'全部忽略');}
+// Held messages of the project or session on screen, decided all at once.
+function renderHeldBar(){const count=state.heldIds.length;$('held-bar').hidden=!count;if(count)setText($('held-bar-text'),(state.selectedAddress?'当前会话':'当前项目')+'有 '+count+' 条消息被保留，没有发送。');}
+async function decideHeld(action){
+  const ids=[...state.heldIds],release=action==='release';if(!ids.length)return;
+  if(!await (release?confirmRemoval('发送全部保留的消息？',ids.length+' 条消息会按原来的顺序发给各自的接收会话。','全部发送'):confirmIgnore(ids.length)))return;
+  try{for(let i=0;i<ids.length;i+=1000)await post('/api/queue/'+action,{ids:ids.slice(i,i+1000)});toast(release?'已放回队列，按顺序发送':ids.length+' 条消息已忽略');}catch(error){toast(error.message);}
+  await loadMessages();await loadMonitoring();
+}
+for(const action of ['release','discard'])$('held-'+action).addEventListener('click',async event=>{const target=event.currentTarget;target.disabled=true;try{await decideHeld(action);}finally{target.disabled=false;}});
+function renderMessages(){renderHeldBar();const addresses=visible(),query=$('message-search').value.trim().toLocaleLowerCase(),filter=$('message-status').value;
   const searched=query===state.messageSearch;
   const messages=state.messages.filter(m=>messageMatches(m,addresses)&&(filter==='all'||m.status===filter)&&(searched||!query||[m.text??m.preview??'',label(m.from),label(m.to)].some(t=>t.toLocaleLowerCase().includes(query))));
   const list=el('ul');$('message-count').textContent=messages.length+(state.messagesMore?'+':'');$('message-empty').hidden=messages.length>0;$('message-empty').replaceChildren(el('span','empty-symbol','⇄'),el('h3','','暂无通信记录'),el('p','',addresses.size?'这里展示当前会话或项目的发送与接收记录。':'在左侧选择项目或会话。'));
@@ -412,11 +423,11 @@ function renderMessages(){const addresses=visible(),query=$('message-search').va
   reconcileChildren($('message-list'),list.childNodes);
   const selected=messages.find(m=>m.id===state.selectedMessage);if(!selected)state.selectedMessage=null;renderDetail(selected);
 }
-async function loadMessages(){const id=++state.messageRequest,addresses=[...visible()];if(!addresses.length){state.messages=[];state.messagesMore=false;state.messageQuery=null;renderMessages();return;}
+async function loadMessages(){const id=++state.messageRequest,addresses=[...visible()];if(!addresses.length){state.messages=[];state.heldIds=[];state.messagesMore=false;state.messageQuery=null;renderMessages();return;}
   // Repeat the last revision for the same query; the service then answers "unchanged" without the list.
   const search=$('message-search').value.trim().toLocaleLowerCase(),status=$('message-status').value;
   const query=JSON.stringify([addresses,search,status,state.messageLimit]),params={addresses:JSON.stringify(addresses),limit:String(state.messageLimit),brief:'1',...(search?{q:search}:{}),...(status!=='all'?{status}:{})};if(query===state.messageQuery&&state.messageRevision)params.revision=state.messageRevision;
-  try{const result=await request('/api/messages?'+new URLSearchParams(params));if(id!==state.messageRequest||state.closed)return;state.messageRevision=result.revision;if(!result.unchanged){state.messageQuery=query;state.messages=result.messages;state.messagesMore=result.more===true;state.messageSearch=search;
+  try{const result=await request('/api/messages?'+new URLSearchParams(params));if(id!==state.messageRequest||state.closed)return;state.messageRevision=result.revision;if(!result.unchanged){state.messageQuery=query;state.messages=result.messages;state.heldIds=result.held||[];state.messagesMore=result.more===true;state.messageSearch=search;
     // A message whose record changed is fetched again when it is opened.
     for(const m of result.messages)if(state.messageBodies.get(m.id)?.status!==m.status)state.messageBodies.delete(m.id);renderMessages();}setError('message-error');}catch(error){if(id===state.messageRequest)setError('message-error',error.message);}}
 function showConnectionHelp(client,directoryId){state.connectionHelp={client,directoryId};renderConnectionHelp();$('connection-dialog').showModal();}
