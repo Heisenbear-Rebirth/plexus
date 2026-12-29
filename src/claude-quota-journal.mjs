@@ -58,7 +58,7 @@ export class ClaudeQuotaJournal {
   }
   async restore(state) {
     if (!this.candidate || !state.initialized || state.active || state.inputEnded || state.hostRequests.size
-      || state.childRequests.size || state.queuedInputIds.length || state.backgroundTasks.size || state.expectedPeers.size) return;
+      || state.childRequests.size || state.queuedInputIds.length || state.liveBackgroundCount() || state.expectedPeers.size) return;
     if (state.selectionPending) {
       this.waiting(this.selectionError ? 'settings_unavailable' : 'settings', this.selectionError
         ? 'Claude 已连接，当前设置暂未读取成功，系统会重试。'

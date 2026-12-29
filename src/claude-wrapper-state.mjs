@@ -33,7 +33,7 @@ export class ClaudeProtocolState {
     this.lastResultAt = null; this.permissionMode = null; this.activityRevision = 0; this.activeTurnId = null;
     this.lastCompletedTurnId = null; this.queuedInputIds = []; this.model = null; this.effort = null;
     this.selectedModel = null; this.selectionRequests = new Map();
-    this.capacities = new Map(); this.usage = null; this.contextEpoch = 0; this.backgroundTasks = new Set();
+    this.capacities = new Map(); this.usage = null; this.contextEpoch = 0; this.backgroundTasks = new Map();
     this.quota = null; this.turnQuotaEvent = null; this.turnQuotaError = false; this.userStopped = false;
     this.expectedPeers = new Set();
     this.peerHolds = new Map(); this.lastPeerDelivery = null; this.peerOutcomes = new Map();
@@ -181,7 +181,10 @@ export class ClaudeProtocolState {
     // whole session and do no work of their own, so they never block settings
     // reads or maintenance. Their events reach the model as queued input,
     // which is already tracked.
-    if (message.type === 'system' && message.subtype === 'task_started' && message.ambient !== true) this.backgroundTasks.add(message.task_id);
+    // A task the agent dismissed stays dismissed if Claude repeats its start.
+    if (message.type === 'system' && message.subtype === 'task_started' && message.ambient !== true && !this.backgroundTasks.has(message.task_id))
+      this.backgroundTasks.set(message.task_id, { description: typeof message.description === 'string' ? message.description.slice(0, 200) : null,
+        taskType: typeof message.task_type === 'string' ? message.task_type : null, startedAt: new Date().toISOString(), dismissed: null, manual: false });
     if (message.type === 'system' && (message.subtype === 'task_notification'
       || message.subtype === 'task_updated' && ['completed', 'failed', 'killed', 'stopped'].includes(message.patch?.status))) this.backgroundTasks.delete(message.task_id);
     const api = message.type === 'assistant' ? message.message : message.type === 'stream_event' && message.event?.type === 'message_start' ? message.event.message : null;
@@ -257,12 +260,33 @@ export class ClaudeProtocolState {
     if (requests.length || this.hostRequests.size) return 'unknown';
     return this.active ? 'running' : this.quota ? 'quota_limited' : this.expectedPeers.size || this.queuedInputIds.length ? 'unknown' : 'idle';
   }
+  // Background tasks Plexus recognized from the native stream, plus any the
+  // agent added. A dismissed entry is one the agent judged wrong (finished, or
+  // not a real background job): it stops blocking and stops counting.
+  liveBackgroundCount() { let count = 0; for (const task of this.backgroundTasks.values()) if (!task.dismissed) count++; return count; }
+  backgroundTaskList() { return [...this.backgroundTasks].map(([id, task]) => ({ id, description: task.description, taskType: task.taskType,
+    startedAt: task.startedAt, manual: task.manual, status: task.dismissed ? 'dismissed' : 'running',
+    ...(task.dismissed ? { reason: task.dismissed.reason, dismissedAt: task.dismissed.at } : {}) })); }
+  correctBackgroundTask(action, { taskId, reason, description } = {}) {
+    if (action === 'add') {
+      const id = `manual-${randomUUID()}`;
+      this.backgroundTasks.set(id, { description, taskType: 'manual', startedAt: new Date().toISOString(), dismissed: null, manual: true });
+      return { taskId: id };
+    }
+    const task = this.backgroundTasks.get(taskId);
+    if (!task) return { error: 'unknown_task' };
+    if (action === 'restore') { task.dismissed = null; return {}; }
+    if (action !== 'dismiss') return { error: 'unknown_action' };
+    if (task.manual) this.backgroundTasks.delete(taskId); // an added entry has nothing to restore
+    else task.dismissed = { reason, at: new Date().toISOString() };
+    return {};
+  }
   canReadQuota(atBoundary = true) { return this.initialized && this.sessionId && !this.inputEnded && this.hostRequests.size === 0 && this.childRequests.size === 0 && atBoundary; }
-  canQuery(atBoundary = true) { return this.initialized && this.sessionId && !this.active && !this.inputEnded && this.hostRequests.size === 0 && this.childRequests.size === 0 && !this.queuedInputIds.length && !this.backgroundTasks.size && atBoundary; }
+  canQuery(atBoundary = true) { return this.initialized && this.sessionId && !this.active && !this.inputEnded && this.hostRequests.size === 0 && this.childRequests.size === 0 && !this.queuedInputIds.length && !this.liveBackgroundCount() && atBoundary; }
   canCompact(atBoundary = true) { return !this.selectionPending && !this.quota && !this.expectedPeers.size && this.canQuery(atBoundary); }
   publicState() { return { sessionId: this.sessionId, initialized: this.initialized, busy: this.active,
     activity: this.activity(), activityRevision: this.activityRevision, activeTurnId: this.activeTurnId, turnIdSource: 'wrapper-observed-input',
-    lastCompletedTurnId: this.lastCompletedTurnId, queuedNativeInputs: this.queuedInputIds.length, backgroundTasks: this.backgroundTasks.size,
+    lastCompletedTurnId: this.lastCompletedTurnId, queuedNativeInputs: this.queuedInputIds.length, backgroundTasks: this.liveBackgroundCount(),
     lastObservedInputId: this.lastObservedInputId,
     pendingHostControls: this.hostRequests.size, pendingClientControls: this.childRequests.size,
     inputEnded: this.inputEnded, lastResultAt: this.lastResultAt, permissionMode: this.permissionMode, model: this.model, effort: this.effort,

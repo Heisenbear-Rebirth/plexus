@@ -48,6 +48,12 @@ export class ClaudeRuntime {
     if (!response.ok && !value.status) throw new Error(value.error || 'CLAUDE_REQUEST_REJECTED');
     return value;
   }
+  // The wrapper's recognized background tasks, and corrections the session's agent makes.
+  async backgroundTasks() { return this.request(`/tasks?sessionId=${this.id}`); }
+  async correctBackgroundTask(input) {
+    if (!this.record) await this.connect();
+    return this.request('/tasks', { sessionId: this.id, instanceId: this.record.instanceId, ...input });
+  }
   async status() {
     const state = await this.request('/status');
     if (state.instanceId !== this.record.instanceId || state.sessionId !== this.id) throw new Error('CLAUDE_INSTANCE_CHANGED');

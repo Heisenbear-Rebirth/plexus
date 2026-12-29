@@ -254,7 +254,7 @@ async function control(kind, body) {
     const unchanged = () => state.sessionId === body.sessionId && state.activityRevision === body.expectedActivityRevision
       && (state.activeTurnId ?? null) === (body.expectedTurnId ?? null);
     const available = () => !quotaJournal?.pending && !pending && !contextChannel.active && inputObserver.atBoundary && !state.inputEnded
-      && (kind === 'interrupt' ? state.active && Boolean(body.expectedTurnId) && !state.backgroundTasks.size
+      && (kind === 'interrupt' ? state.active && Boolean(body.expectedTurnId) && !state.liveBackgroundCount()
         : !state.selectionPending && !controlPending && (kind === 'quota-resume'
           ? state.quota?.autoResume && state.canQuery(inputObserver.atBoundary) && freshAvailableQuota(lastQuotaRead)
             && lastQuotaRead.activityRevision === state.activityRevision
@@ -366,6 +366,27 @@ if (enabled) {
             return reply(response, 400, { error: 'Invalid target or control request.' });
           const result = await control(request.url.slice(1), body);
           return reply(response, ['busy', 'state_conflict', 'request_id_conflict'].includes(result.status) ? 409 : 200, result);
+        }
+        // Read and correct the native background tasks Plexus recognized. Only the
+        // session's own wrapper answers, and every correction is audited.
+        if (request.method === 'GET' && request.url.startsWith('/tasks?')) {
+          if (new URL(request.url, 'http://127.0.0.1').searchParams.get('sessionId') !== state.sessionId) return reply(response, 409, { error: 'Wrong session.' });
+          return reply(response, 200, { sessionId: state.sessionId, instanceId, tasks: state.backgroundTaskList() });
+        }
+        if (request.method === 'POST' && request.url === '/tasks') {
+          const body = await readRequest(request);
+          if (Object.keys(body).some(key => !['sessionId', 'instanceId', 'action', 'taskId', 'reason', 'description'].includes(key))
+            || body.sessionId !== state.sessionId || body.instanceId !== instanceId || !['dismiss', 'restore', 'add'].includes(body.action)
+            || (body.action !== 'add' && !/^[A-Za-z0-9_-]{1,80}$/.test(body.taskId || ''))
+            || (body.action === 'dismiss' && (typeof body.reason !== 'string' || !body.reason.trim() || body.reason.length > 300))
+            || (body.action === 'add' && (typeof body.description !== 'string' || !body.description.trim() || body.description.length > 200)))
+            return reply(response, 400, { error: 'Invalid task correction.' });
+          const reasonText = typeof body.reason === 'string' ? body.reason.trim() : null;
+          const result = state.correctBackgroundTask(body.action, { taskId: body.taskId, reason: reasonText, description: typeof body.description === 'string' ? body.description.trim() : null });
+          if (result.error) return reply(response, 404, { error: result.error });
+          await audit({ type: 'background_task', action: body.action, taskId: result.taskId || body.taskId, reason: reasonText }).catch(() => {});
+          persist();
+          return reply(response, 200, { sessionId: state.sessionId, ...result, tasks: state.backgroundTaskList() });
         }
         if (request.method !== 'POST' || request.url !== '/compact') return reply(response, 404, { error: 'Not found' });
         const body = await readRequest(request);

@@ -3,6 +3,7 @@ import { mountIslandSettings } from './island-settings-pane.mjs';
 import { mountUpdates } from './updates-pane.mjs';
 import { setupRestartConfirmation } from './restart-confirmation.mjs';
 import { setupPeerSettings } from './peer-settings.mjs';
+import { countsAsWorking, setupBackgroundSettings } from './background-work.mjs';
 import { setupSessionHook } from './session-hook.mjs';
 import { setupMotion, revealPanel, syncTabIndicator } from './ui-state.mjs';
 import { createContextRing, updateContextRing, fillContextRing, countTo, retarget } from './context-ring.mjs';
@@ -34,6 +35,7 @@ const activity = s => s.missing ? 'offline' : s.monitoring?.runtime?.connected &
   : s.monitoring?.runtime?.activity === 'unknown' && s.monitoring.runtime.pendingPeerMessages > 0 && !s.monitoring.runtime.busy ? 'peer_pending'
   // Sessions Plexus cannot control (Claude CLI, desktop Code tab) still report busy/idle natively.
   : s.live && s.nativeActivity && !s.monitoring?.runtime?.connected ? s.nativeActivity
+  : countsAsWorking(s, state.config?.claudeBackgroundTasksWorking !== false) ? 'running'
   : recordedCodexWorking(s) ? 'running'
   : s.monitoring?.runtime?.activity || (s.live ? 'initializing' : 'unknown');
 const connected = s => !s.missing && sessionConnected(s, { directory: state.directories.find(d => d.id === s.directoryIds?.[0]), codex: state.codex, online: state.online });
@@ -377,6 +379,7 @@ async function loadSessions(force=false){
 let monitoringBusy=false;
 const restartConfirmation = setupRestartConfirmation({ post, toast, confirm: confirmRemoval });
 const peerSettings = setupPeerSettings({ request, post, toast, getConfig: () => state.config, getSessions: () => state.sessions });
+const backgroundSettings = setupBackgroundSettings({ request, post, toast, getConfig: () => state.config });
 const sessionHook = setupSessionHook({ post, toast, copy, getConfig: () => state.config });
 async function loadMonitoring(){if(state.closed||monitoringBusy)return;monitoringBusy=true;const restartRevision=restartConfirmation.revision();try{const result=await request('/api/monitoring',{signal:AbortSignal.timeout(8000)});if(state.closed)return;setServiceOnline(true);for(const sample of result.sessions){const s=state.sessions.find(s=>addressOf(s)===addressOf(sample.session));if(!s)continue;if((sample.policy?.revision||0)<(s.policy?.revision||0))sample.policy=s.policy;Object.assign(s,{monitoring:sample,policy:sample.policy,cycle:sample.cycle,lastCycle:sample.lastCycle,queueCount:sample.queueCount,queueState:sample.queueState});const value=state.editors.get(addressOf(s));if(value&&!value.editing&&!value.saver.running&&value.status!=='error'){value.draft=effective(s);value.saver.revision=s.policy?.revision||0;}}
     if(result.bootId && result.bootId!==state.config.bootId){const config=await request('/api/config');await refreshMaintenanceView(config.bootId);state.config=config;}
@@ -567,7 +570,7 @@ function showSettings(pane = islandBridge ? 'island' : 'prompts', section = null
     if (pane === 'island') islandPane ||= mountIslandSettings($('pane-island'), islandBridge);
     if (pane === 'updates') { updatesPane ||= mountUpdates($('pane-updates'), updatesBridge); void updatesPane.visible(true); }
     if (pane === 'prompts') void promptEditor.load();
-    if (pane === 'peer') void peerSettings.load();
+    if (pane === 'peer') { void peerSettings.load(); void backgroundSettings.load(); }
     if (pane === 'about') renderAbout();
     if (pane === 'connection') for (const client of ['grok', 'antigravity']) { clientSetups[client] = null; renderSetup(client); void loadSetup(client); }
     $('pane-' + pane).closest('.settings-content').scrollTop = 0;

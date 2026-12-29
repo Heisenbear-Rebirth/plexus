@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createRuntime } from './runtime/factory.mjs';
 import { readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ManagementStore, sessionKey, partyKey } from './management-store.mjs';
@@ -128,8 +129,9 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         return json(response, 405, { error: 'Method not allowed' });
       }
       if (request.method === 'GET' && url.pathname === '/api/config') {
-        return json(response, 200, { version: '0.8.3', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
+        return json(response, 200, { version: '0.8.4', bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
           claudePeerCrossModeAccept: (await readWrapperDirectories(root)).peerCrossModeAccept === true,
+          claudeBackgroundTasksWorking: (await readWrapperDirectories(root)).backgroundTasksWorking !== false,
           codex: await codexStatus(), warnings: store.warnings });
       }
       if (request.method === 'GET' && url.pathname === '/api/codex') {
@@ -185,7 +187,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
             queueCount: Object.values(queueState).reduce((sum, n) => sum + n, 0), queueState };
         }) });
       }
-      if (request.method === 'POST' && ['/api/restart-confirmation', '/api/directories', '/api/directories/remove', '/api/directories/claude-control', '/api/claude-peer-inbound', '/api/session-hook', '/api/policies', '/api/runtime', '/api/cycles/action', '/api/cycles/start', '/api/messages/resolve', '/api/queue/release', '/api/queue/discard', '/api/grok/setup', '/api/antigravity/setup'].includes(url.pathname)) {
+      if (request.method === 'POST' && ['/api/restart-confirmation', '/api/directories', '/api/directories/remove', '/api/directories/claude-control', '/api/claude-peer-inbound', '/api/claude-background-working', '/api/session-hook', '/api/policies', '/api/runtime', '/api/cycles/action', '/api/cycles/start', '/api/messages/resolve', '/api/queue/release', '/api/queue/discard', '/api/grok/setup', '/api/antigravity/setup'].includes(url.pathname)) {
         if (!equal(request.headers['x-plexus-ui'], csrfToken)) return json(response, 403, { error: '请从本地管理页面操作。' });
         const input = await body(request);
         // Connecting Grok Build writes ~/.cursor/hooks.json and mcp.json; only
@@ -241,6 +243,12 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
           const config = await wrapperSettings.setPeerCrossModeAccept(input.enabled);
           store.event('claude_peer_inbound', { accept: input.enabled }); publish('management', { peerInbound: true });
           return json(response, 200, { claudePeerCrossModeAccept: config.peerCrossModeAccept === true });
+        }
+        if (url.pathname === '/api/claude-background-working') {
+          if (typeof input.enabled !== 'boolean') throw new Error('请指定后台任务是否计入工作中。');
+          const config = await wrapperSettings.setBackgroundTasksWorking(input.enabled);
+          store.event('claude_background_working', { enabled: input.enabled }); publish('management', { backgroundWorking: true });
+          return json(response, 200, { claudeBackgroundTasksWorking: config.backgroundTasksWorking !== false });
         }
         if (url.pathname === '/api/session-hook') {
           if (!['get', 'create', 'rotate', 'enable', 'disable'].includes(input.action)) throw new Error('不支持的会话接口操作。');
@@ -356,6 +364,24 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         const hook = existing || store.saveSessionHook(session, { createdBy: 'agent' });
         return json(response, 200, publicSessionHook(hook, { root, url: 'http://' + expectedHost }));
       }
+      // A Claude session reads and corrects its own recognized background tasks.
+      // Identity comes from detectSender; only that session's wrapper is asked.
+      if (request.method === 'POST' && url.pathname === '/api/claude/background-tasks') {
+        if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本机通信客户端凭据。' });
+        const input = await body(request);
+        if (Object.keys(input).some(key => !['from', 'action', 'taskId', 'reason', 'description'].includes(key))) throw new Error('后台任务接口只接受 action、taskId、reason 和 description。');
+        const from = parseAddress(`${input.from?.client}:${input.from?.id}`);
+        if (from.client !== 'claude') throw new Error('后台任务接口只用于 Claude 会话。');
+        const runtime = createRuntime(await resolveSession(`claude:${from.id}`));
+        try {
+          if (input.action === 'list') return json(response, 200, await runtime.backgroundTasks());
+          if (!['dismiss', 'restore', 'add'].includes(input.action)) throw new Error('action 只能是 list、dismiss、restore 或 add。');
+          return json(response, 200, await runtime.correctBackgroundTask({ action: input.action, taskId: input.taskId, reason: input.reason, description: input.description }));
+        } catch (error) {
+          if (error.message === 'Not found') throw new Error('该 Claude 会话的接入程序需要重开面板后才能使用后台任务接口。');
+          throw error;
+        }
+      }
       if (request.method === 'POST' && url.pathname === '/api/inbox/read') {
         if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本机通信客户端凭据。' });
         const input = await body(request);
@@ -431,7 +457,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
           kind: 'opencode-tool-context', instanceId: input.instanceId, nativeMessageId: input.nativeMessageId, nativeUserMessageId: input.nativeUserMessageId,
         }));
       }
-      const assets = { '/restart-confirmation.mjs': ['restart-confirmation.mjs', 'text/javascript'], '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui-state.mjs': ['ui-state.mjs', 'text/javascript'], '/context-ring.mjs': ['context-ring.mjs', 'text/javascript'], '/island.html': ['island.html', 'text/html'], '/island.css': ['island.css', 'text/css'], '/island.mjs': ['island.mjs', 'text/javascript'], '/island-state.mjs': ['island-state.mjs', 'text/javascript'], '/island-layout.mjs': ['island-layout.mjs', 'text/javascript'], '/island-appearance.mjs': ['island-appearance.mjs', 'text/javascript'], '/spring.mjs': ['spring.mjs', 'text/javascript'], '/liquid-glass.mjs': ['liquid-glass.mjs', 'text/javascript'], '/slider-motion.mjs': ['slider-motion.mjs', 'text/javascript'], '/glass-segmented.mjs': ['glass-segmented.mjs', 'text/javascript'], '/reorder.mjs': ['reorder.mjs', 'text/javascript'], '/island-settings-pane.mjs': ['island-settings-pane.mjs', 'text/javascript'], '/updates-pane.mjs': ['updates-pane.mjs', 'text/javascript'], '/connection-guidance.mjs': ['connection-guidance.mjs', 'text/javascript'], '/maintenance-view.mjs': ['maintenance-view.mjs', 'text/javascript'], '/prompt-editor.mjs': ['prompt-editor.mjs', 'text/javascript'], '/peer-settings.mjs': ['peer-settings.mjs', 'text/javascript'], '/session-hook.mjs': ['session-hook.mjs', 'text/javascript'], '/prompt-templates.mjs': ['prompt-templates.mjs', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'] };
+      const assets = { '/restart-confirmation.mjs': ['restart-confirmation.mjs', 'text/javascript'], '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui-state.mjs': ['ui-state.mjs', 'text/javascript'], '/context-ring.mjs': ['context-ring.mjs', 'text/javascript'], '/island.html': ['island.html', 'text/html'], '/island.css': ['island.css', 'text/css'], '/island.mjs': ['island.mjs', 'text/javascript'], '/island-state.mjs': ['island-state.mjs', 'text/javascript'], '/island-layout.mjs': ['island-layout.mjs', 'text/javascript'], '/island-appearance.mjs': ['island-appearance.mjs', 'text/javascript'], '/spring.mjs': ['spring.mjs', 'text/javascript'], '/liquid-glass.mjs': ['liquid-glass.mjs', 'text/javascript'], '/slider-motion.mjs': ['slider-motion.mjs', 'text/javascript'], '/glass-segmented.mjs': ['glass-segmented.mjs', 'text/javascript'], '/reorder.mjs': ['reorder.mjs', 'text/javascript'], '/island-settings-pane.mjs': ['island-settings-pane.mjs', 'text/javascript'], '/updates-pane.mjs': ['updates-pane.mjs', 'text/javascript'], '/connection-guidance.mjs': ['connection-guidance.mjs', 'text/javascript'], '/maintenance-view.mjs': ['maintenance-view.mjs', 'text/javascript'], '/prompt-editor.mjs': ['prompt-editor.mjs', 'text/javascript'], '/peer-settings.mjs': ['peer-settings.mjs', 'text/javascript'], '/background-work.mjs': ['background-work.mjs', 'text/javascript'], '/session-hook.mjs': ['session-hook.mjs', 'text/javascript'], '/prompt-templates.mjs': ['prompt-templates.mjs', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'] };
       if (request.method === 'GET' && assets[url.pathname]) {
         const [filename, type] = assets[url.pathname];
         response.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });

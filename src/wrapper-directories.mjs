@@ -14,6 +14,7 @@ export async function readWrapperDirectories(root) {
   try { const config = JSON.parse(await readFile(join(root, '.plexus', 'claude-wrapper', 'config.json'), 'utf8'));
     return { enabled: config.enabled === true, directories: Array.isArray(config.directories) ? config.directories.filter(d => typeof d === 'string') : [],
       peerCrossModeAccept: config.peerCrossModeAccept === true,
+      backgroundTasksWorking: config.backgroundTasksWorking !== false,
       ...(Object.hasOwn(config, 'directoryScopes') ? { directoryScopes: scopes(config) } : {}) };
   } catch { return { enabled: false, directories: [] }; }
 }
@@ -42,6 +43,20 @@ export class WrapperDirectorySettings {
       next.directories = [...new Map(candidates.map(path => [normalizeDirectory(path), path])).values()];
       validate?.(next, source);
       if (JSON.stringify(source) === JSON.stringify(next)) return next;
+      await mkdir(folder, { recursive: true });
+      await writeFile(filename + '.tmp', JSON.stringify(next, null, 2) + '\n'); await rename(filename + '.tmp', filename); return next;
+    });
+    this.pending = operation.catch(() => {}); return operation;
+  }
+  // Background tasks count as work unless the user switched this off. Running
+  // wrappers never read it; the page and the MCP tool definitions do.
+  setBackgroundTasksWorking(enabled) {
+    const operation = this.pending.then(async () => {
+      const folder = join(this.root, '.plexus', 'claude-wrapper'), filename = join(folder, 'config.json');
+      let source = {};
+      try { source = JSON.parse(await readFile(filename, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      const next = { ...source, backgroundTasksWorking: enabled === true };
+      if (source.backgroundTasksWorking === next.backgroundTasksWorking) return next;
       await mkdir(folder, { recursive: true });
       await writeFile(filename + '.tmp', JSON.stringify(next, null, 2) + '\n'); await rename(filename + '.tmp', filename); return next;
     });

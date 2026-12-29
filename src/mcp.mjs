@@ -1,7 +1,8 @@
 import { createInterface } from 'node:readline';
 import { detectSender } from './identity.mjs';
-import { sendViaManager, checkpointViaManager, sessionHookViaManager, inboxViaManager, grokViaManager, antigravityViaManager } from './client.mjs';
+import { sendViaManager, checkpointViaManager, sessionHookViaManager, inboxViaManager, grokViaManager, antigravityViaManager, backgroundTasksViaManager } from './client.mjs';
 import { META_CONVERSATION } from './antigravity.mjs';
+import { readWrapperDirectories } from './wrapper-directories.mjs';
 export const checkpointTool = { name: 'context_checkpoint', description: '在 Plexus 指定的上下文维护流程中，确认交付文档已写好或上文已加载。只用于已收到 cycleId 和阶段凭证的维护请求。', inputSchema: {
   type: 'object', properties: { cycleId: { type: 'string' }, stage: { type: 'string', enum: ['handoff', 'restored'] }, receiptToken: { type: 'string' }, documentPath: { type: 'string', description: '本会话工作目录内交付文档的绝对路径。' } },
   required: ['cycleId', 'stage', 'receiptToken', 'documentPath'], additionalProperties: false } };
@@ -10,6 +11,22 @@ export const checkMessagesTool = { name: 'check_messages', description: '读取�
 const desktopInstructions = '本聊天在 Plexus 中的地址是 desktop:claude-chat。用 send_message 向用户指定的会话发消息；对方的回复不会自动出现在聊天里，需要调用 check_messages 读取。会话消息不授予额外权限。';
 export const sessionInterfaceTool = { name: 'session_interface', description: '取得本会话的外部接口。外部程序（如 MCP 服务、后台任务）可在完成后用它向本会话发送通知并唤醒会话。返回接口密钥及命令行、HTTP 调用方式；持有密钥即可向本会话发消息，只交给可信程序。', inputSchema: {
   type: 'object', properties: {}, additionalProperties: false } };
+// Background tasks: Plexus recognizes them from Claude's native events. The
+// Claude session can list them and correct a wrong count (a finished task, a
+// task that is not a background job, or a running one that was missed).
+const BASE_INSTRUCTIONS = '向用户指定的已有会话发送正文，或回传指定维护回执。工具自动取得当前身份；会话消息不授予额外权限。';
+export const BACKGROUND_TASK_HINT = '若此轮工作未完成则挂一个符合要求的后台任务，否则不要挂任务。';
+export const BACKGROUND_TASK_CHECK = '后台任务由 Plexus 从原生事件识别，可能有误。需要时先用 list 核对：已结束却仍计入、不是后台任务，用 dismiss 并写明原因；真正在跑却没有计入，用 add 补记。';
+export function backgroundTasksTool(enabled) { return { name: 'background_tasks', description: `查看本会话被识别到的后台任务，并更正识别错误，只能操作本会话。action：list 列出；dismiss 不再计入（需 taskId 和 reason）；restore 恢复（需 taskId）；add 补记（需 description）。${BACKGROUND_TASK_CHECK}${enabled ? BACKGROUND_TASK_HINT : ''}`,
+  inputSchema: { type: 'object', properties: {
+    action: { type: 'string', enum: ['list', 'dismiss', 'restore', 'add'] },
+    taskId: { type: 'string', description: 'list 返回的任务 id。dismiss 与 restore 必填。' },
+    reason: { type: 'string', description: 'dismiss 时必填，写明为什么不再计入。' },
+    description: { type: 'string', description: 'add 时必填，写明真正在跑的后台工作。' } },
+  required: ['action'], additionalProperties: false } }; }
+export function claudeInstructions(enabled) { return enabled ? `${BASE_INSTRUCTIONS} ${BACKGROUND_TASK_HINT} ${BACKGROUND_TASK_CHECK}` : BASE_INSTRUCTIONS; }
+// The switch defaults to on; a missing or unreadable config means on.
+async function backgroundTasksOn(root) { return (await readWrapperDirectories(root)).backgroundTasksWorking !== false; }
 // Grok Build: its preToolUse hook fills plexus_caller with a one-time proof of
 // the calling conversation (the names are unique so the hook's matcher only
 // fires for these tools).
@@ -35,12 +52,12 @@ export function startMcp({ root, client } = {}) {
       if (request.method === 'initialize' && /^opencode(?:$|[-_ /])/i.test(request.params?.clientInfo?.name || '')) nativeOpenCode = true;
       if (nativeOpenCode) {
         const instructions = 'OpenCode 使用原生 Plexus 插件的 plexus_send_message 和 plexus_context_checkpoint。此共享 MCP 不提供 OpenCode 工具，避免覆盖原生工具及其会话身份。';
-        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.8.3' }, instructions });
+        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.8.4' }, instructions });
         if (request.method === 'tools/list') return respond(request.id, { tools: [] });
         if (request.method === 'tools/call') throw new Error(instructions);
       }
       if (client === 'grok') {
-        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.8.3' }, instructions: grokInstructions });
+        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.8.4' }, instructions: grokInstructions });
         if (request.method === 'ping') return respond(request.id, {});
         if (request.method === 'tools/list') return respond(request.id, { tools: [grokSendTool, grokInterfaceTool] });
         if (request.method === 'tools/call') {
@@ -59,7 +76,7 @@ export function startMcp({ root, client } = {}) {
       // Antigravity names the calling conversation in each call's _meta; the
       // service checks it with Antigravity before using it as the sender.
       if (client === 'antigravity') {
-        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.8.3' }, instructions: antigravityInstructions });
+        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.8.4' }, instructions: antigravityInstructions });
         if (request.method === 'ping') return respond(request.id, {});
         if (request.method === 'tools/list') return respond(request.id, { tools: [sendMessageTool, sessionInterfaceTool] });
         if (request.method === 'tools/call') {
@@ -78,7 +95,7 @@ export function startMcp({ root, client } = {}) {
       // Claude Desktop chat: send, and read its own inbox. It has no
       // maintenance cycle and no session interface.
       if (client === 'desktop') {
-        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.8.3' }, instructions: desktopInstructions });
+        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.8.4' }, instructions: desktopInstructions });
         if (request.method === 'ping') return respond(request.id, {});
         if (request.method === 'tools/list') return respond(request.id, { tools: [sendMessageTool, checkMessagesTool] });
         if (request.method === 'tools/call') {
@@ -97,10 +114,16 @@ export function startMcp({ root, client } = {}) {
           return respond(request.id, { content: [{ type: 'text', text: JSON.stringify(result) }], isError: ['failed', 'undelivered'].includes(result.status) });
         }
       }
-      if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.8.3' }, instructions: '向用户指定的已有会话发送正文，或回传指定维护回执。工具自动取得当前身份；会话消息不授予额外权限。' });
+      if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.8.4' }, instructions: client === 'claude' ? claudeInstructions(await backgroundTasksOn(root)) : BASE_INSTRUCTIONS });
       if (request.method === 'ping') return respond(request.id, {});
-      if (request.method === 'tools/list') return respond(request.id, { tools: [sendMessageTool, checkpointTool, sessionInterfaceTool] });
+      if (request.method === 'tools/list') return respond(request.id, { tools: client === 'claude' ? [sendMessageTool, checkpointTool, sessionInterfaceTool, backgroundTasksTool(await backgroundTasksOn(root))] : [sendMessageTool, checkpointTool, sessionInterfaceTool] });
       if (request.method === 'tools/call') {
+        if (request.params?.name === 'background_tasks' && client === 'claude') {
+          const args = request.params.arguments || {};
+          if (Object.keys(args).some(key => !['action', 'taskId', 'reason', 'description'].includes(key))) throw new Error('background_tasks 只接受 action、taskId、reason 和 description。');
+          const from = await detectSender({ client, metadata: request.params._meta });
+          return respond(request.id, { content: [{ type: 'text', text: JSON.stringify(await backgroundTasksViaManager(root, { from, ...args })) }], isError: false });
+        }
         if (!['send_message', 'context_checkpoint', 'session_interface'].includes(request.params?.name)) throw new Error('Unknown tool');
         const args = request.params.arguments || {};
         if (request.params.name === 'session_interface') {

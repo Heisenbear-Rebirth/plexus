@@ -14,6 +14,10 @@ export async function inboxViaManager(root, payload) {
 export async function sessionHookViaManager(root, payload) {
   return requestManager(root, '/api/session-hook/self', payload);
 }
+// The calling Claude session's background tasks; identity comes from detectSender.
+export async function backgroundTasksViaManager(root, payload) {
+  return requestManager(root, '/api/claude/background-tasks', payload);
+}
 // Grok Build: the caller is proved by a one-time value its hook added to the
 // tool's input; the service redeems it.
 export async function grokViaManager(root, endpoint, payload) {
