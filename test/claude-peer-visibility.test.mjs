@@ -210,3 +210,26 @@ test('display deduplication normalizes UUID case and stays scoped to a session',
   p.push(Buffer.from(JSON.stringify({ ...a, session_id: current }) + '\n'), emit);
   assert.equal(out.length, 2);
 });
+
+test('a session is registered even while its registration file is being read', { skip: process.platform !== 'win32' }, async t => {
+  const parent = join(root, '.plexus', 'peer-visibility-tests'); await mkdir(parent, { recursive: true });
+  // Constant reading makes Windows refuse the replacement most of the time.
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    const dir = await mkdtemp(join(parent, 'case-')), id = randomUUID(), errors = [];
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ enabled: true, directories: [dir] }));
+    const child = spawn(join(root, 'bin', 'claude-wrapper.exe'), [process.execPath, join(root, 'test', 'fixtures', 'claude-peer-visibility-child.mjs'), '--input-format', 'stream-json', '--output-format', 'stream-json', '--resume', id],
+      { cwd: dir, windowsHide: true, env: { ...process.env, CLAUDE_CONFIG_DIR: join(dir, 'claude'), PLEXUS_WRAPPER_DATA_DIRECTORY: dir }, stdio: ['pipe', 'ignore', 'pipe'] });
+    child.stderr.on('data', c => errors.push(c.toString())); const exited = new Promise(r => child.once('close', r));
+    t.after(async () => { child.stdin.end(); await exited; await rm(dir, { recursive: true, force: true }); });
+    child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'init', request: { subtype: 'initialize' } }) + '\n');
+    let registered = false; const end = Date.now() + 20000;
+    while (!registered && Date.now() < end) {
+      for (const name of await readdir(join(dir, 'instances')).catch(() => [])) if (name.endsWith('.json')) {
+        const reads = await Promise.allSettled(Array.from({ length: 6 }, () => readFile(join(dir, 'instances', name), 'utf8')));
+        for (const read of reads) try { if (JSON.parse(read.value).initialized) registered = true; } catch { /* half written: read again */ }
+      }
+      await new Promise(r => setImmediate(r));
+    }
+    assert.ok(registered); assert.deepEqual(errors, []);
+  }));
+});
