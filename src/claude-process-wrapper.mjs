@@ -48,7 +48,7 @@ let lastQuotaRead = null;
 let selectionReading = null, nextSelectionRead = 0;
 let selectionRead = null;
 const controlOperations = new Map();
-let registryTimer;
+let registryTimer, registryFailures = 0;
 let visibilityHistory = { status: enabled && peerMessageVisibility && peerHistoryVisibility ? 'pending' : 'disabled', count: 0 };
 let historyRestoreSession = null;
 // Session-scoped native flag layer; a new process starts without our value.
@@ -78,9 +78,17 @@ function persist() {
   if (registryTimer) return;
   registryTimer = setTimeout(() => {
     registryTimer = null;
-    writing = writing.then(async () => { await writeFile(registryFile + '.tmp', lastSnapshot + '\n', 'utf8'); await rename(registryFile + '.tmp', registryFile); })
-      .catch(() => { lastSnapshot = ''; process.stderr.write('[Plexus] Could not publish wrapper state.\n'); });
-  }, 100);
+    writing = writing.then(async () => {
+      // Replacing keeps readers from seeing half a file. When that keeps failing,
+      // write in place: a reader skips an incomplete file and looks again.
+      if (registryFailures >= 3) return writeFile(registryFile, lastSnapshot + '\n', 'utf8');
+      await writeFile(registryFile + '.tmp', lastSnapshot + '\n', 'utf8'); await rename(registryFile + '.tmp', registryFile);
+    })
+      .then(() => { registryFailures = 0; })
+      // Windows refuses to replace a file while something reads it. Without
+      // another attempt the session would stay unlisted until its next change.
+      .catch(() => { lastSnapshot = ''; if (++registryFailures === 10) process.stderr.write('[Plexus] Could not publish wrapper state.\n'); persist(); });
+  }, Math.min(100 * 2 ** Math.min(registryFailures, 5), 2000));
 }
 async function finishCompaction(status, extra = {}) {
   const operation = pending;
