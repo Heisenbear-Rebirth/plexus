@@ -6,6 +6,7 @@ import { PhoneApi } from './phone-api.mjs';
 import { REMOTE_MODES } from '../claude-remote-actions.mjs';
 import { ClaudeRuntime } from '../runtime/claude-runtime.mjs';
 import { countsAsWorking } from '../../public/background-work.mjs';
+import { maintenanceView } from '../../public/maintenance-view.mjs';
 
 // Reads the wrapper's stream of JSON lines.
 async function* lines(body) {
@@ -58,7 +59,7 @@ export async function createRemote({ root, version, store, service, monitor, con
     open: id => ({ transcript: async () => (await service.adapters.claude.find(id))?.transcriptPath ?? null, statImpl: async file => (await stat(file)).size,
       connect: options.openLive ? () => options.openLive(id) : () => openLive(id),
       extra: runtime => { const s = snapshots().find(x => x.session.id === id), cycle = s && service.publicCycle(store.activeCycle(s.session)), policy = s && store.getPolicy(s.session);
-        return { autoCompact: policy?.enabled === true, cycle: cycle ? { id: cycle.id, state: cycle.state, reason: cycle.reason ?? null } : null, waitingMessages: s ? Object.values(store.queueStates().get('claude:' + id) || {}).reduce((sum, n) => sum + n, 0) : 0, connected: runtime?.connected === true }; } }),
+        return { autoCompact: policy?.enabled === true, cycle: cycle ? { id: cycle.id, state: cycle.state, title: maintenanceView(cycle, runtime ?? {}).title } : null, waitingMessages: s ? Object.values(store.queueStates().get('claude:' + id) || {}).reduce((sum, n) => sum + n, 0) : 0, connected: runtime?.connected === true }; } }),
     maintenance: {
       async compact(id, device) { const session = find(id); await record('compact', device, id); await controller.startNow(session); publish('management', { client: 'claude', id }); return { status: 'started' }; },
       async stop(id, device) { const cycle = store.activeCycle(find(id)); if (!cycle) throw new Error('这个会话没有在整理上下文。'); await record('stop-compact', device, id); await controller.cancel(cycle.id, true); publish('management', { client: 'claude', id }); return { status: 'stopped' }; },

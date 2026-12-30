@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -20,11 +21,6 @@ class RelayClient {
     );
   }
 
-  Future<String> me(String token) async {
-    final body = await _send('GET', '/api/me', null, token);
-    return body['username'] as String;
-  }
-
   Future<void> logout(String token) async {
     await _send('POST', '/api/logout', const {}, token);
   }
@@ -37,11 +33,24 @@ class RelayClient {
   }
 
   Future<Map<String, dynamic>> _send(String method, String path, Map<String, dynamic>? json, [String? token]) async {
+    try {
+      return await _request(method, path, json, token);
+    } on RelayException {
+      rethrow;
+    } on HandshakeException {
+      throw const RelayException('服务器的证书无法验证，没有发送密码。');
+    } catch (_) {
+      throw const RelayException('连不上服务器，请检查地址和网络。');
+    }
+  }
+
+  Future<Map<String, dynamic>> _request(String method, String path, Map<String, dynamic>? json, String? token) async {
     final request = await _http.openUrl(method, baseUrl.resolve(path));
+    request.followRedirects = false;
     request.headers.contentType = ContentType.json;
     if (token != null) request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
     if (json != null) request.write(jsonEncode(json));
-    final response = await request.close();
+    final response = await request.close().timeout(const Duration(seconds: 20));
     final text = await utf8.decodeStream(response);
     final decoded = text.isEmpty ? <String, dynamic>{} : jsonDecode(text) as Map<String, dynamic>;
     if (response.statusCode >= 300) {
