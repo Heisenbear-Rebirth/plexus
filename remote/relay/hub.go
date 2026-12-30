@@ -187,10 +187,17 @@ func (h *hub) serveHost(ctx context.Context, conn *websocket.Conn, username, id,
 				Type    string `json:"type"`
 				Channel uint32 `json:"channel"`
 			}
-			if json.Unmarshal(message, &order) == nil && order.Type == "close" {
+			if json.Unmarshal(message, &order) != nil {
+				continue
+			}
+			if order.Type == "close" {
 				if c := me.client(order.Channel); c != nil {
 					c.end(closeEndedByHost, "ended by the computer")
 				}
+			}
+			// Lets the computer notice a dead connection from its own side.
+			if order.Type == "ping" && me.sendControl(ctx, map[string]string{"type": "pong"}) != nil {
+				return
 			}
 			continue
 		}
