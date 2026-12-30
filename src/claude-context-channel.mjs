@@ -61,15 +61,18 @@ export class NativeContextChannel {
   async inboundPolicy() { return this.request('get_settings', publicInboundPolicy); }
   // Flag settings are session-scoped and may change while a turn runs, so this
   // does not take the idle query slot. The caller still writes at a line boundary.
-  applyFlagSettings(settings) {
+  applyFlagSettings(settings) { return this.direct({ subtype: 'apply_flag_settings', settings }); }
+  // A request the user makes from another device: like the editor's own, it
+  // does not wait for an idle session.
+  direct(request, transform = () => ({})) {
     if (this.requests.size >= 32) return Promise.reject(new Error('Too many pending native control requests.'));
     const requestId = `plexus-flags-${this.namespace}-${++this.sequence}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (this.requests.delete(requestId)) reject(Object.assign(new Error('Native flag settings request timed out; outcome unknown.'), { outcome: 'unknown' }));
+        if (this.requests.delete(requestId)) reject(Object.assign(new Error('Native control request timed out; outcome unknown.'), { outcome: 'unknown' }));
       }, this.timeoutMs);
-      this.requests.set(requestId, { resolve, reject, timer, expired: false, subtype: 'apply_flag_settings', transform: () => ({}) });
-      try { this.write(Buffer.from(JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'apply_flag_settings', settings } }) + '\n')); }
+      this.requests.set(requestId, { resolve, reject, timer, expired: false, subtype: request.subtype, transform });
+      try { this.write(Buffer.from(JSON.stringify({ type: 'control_request', request_id: requestId, request }) + '\n')); }
       catch (error) { clearTimeout(timer); this.requests.delete(requestId); reject(error); }
     });
   }

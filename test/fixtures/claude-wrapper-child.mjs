@@ -81,6 +81,10 @@ createInterface({ input: process.stdin }).on('line', async line => {
           ...(process.env.PLEXUS_FIXTURE_POLICY_INBOUND ? [{ source: 'policySettings', settings: { crossSessionInbound: process.env.PLEXUS_FIXTURE_POLICY_INBOUND } }] : [])],
       } } }); return;
     }
+    if (message.request.subtype === 'set_permission_mode') {
+      emit({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { mode: message.request.mode } } });
+      emit({ type: 'system', subtype: 'status', status: null, permissionMode: message.request.mode, session_id: id }); return;
+    }
     if (message.request.subtype === 'interrupt') {
       if (permissionRequest) { emit({ type: 'control_cancel_request', request_id: permissionRequest }); permissionRequest = null; }
       emit({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { still_queued: [] } } });
@@ -103,6 +107,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
     if (process.env.PLEXUS_FIXTURE_DEFER_INIT !== '1') emit({ type: 'system', subtype: 'init', session_id: id, ...(process.env.PLEXUS_FIXTURE_MANAGER_PATH ? { model: 'fixture' } : {}) });
   } else if (message.type === 'user') {
     emit({ ...message, fixtureReceivedExactly: true });
+    // A prompt from a phone has its text in a block, like the editor's own.
+    if (Array.isArray(message.message.content)) message.message.content = message.message.content.map(block => block.text ?? '').join('');
     const checkpoint = process.env.PLEXUS_FIXTURE_MANAGER_PATH && /context_checkpoint：(\{[^\n]+\})/.exec(message.message.content);
     if (checkpoint) {
       checkpointRequest = JSON.parse(checkpoint[1]);

@@ -12,6 +12,8 @@ import { loadPeerHistory } from './claude-peer-history.mjs';
 import { freshAvailableQuota } from './quota-state.mjs';
 import { listenLoopback } from './loopback-server.mjs';
 import { ClaudeQuotaJournal } from './claude-quota-journal.mjs';
+import { LiveFeed } from './claude-live-feed.mjs';
+import { RemoteActions } from './claude-remote-actions.mjs';
 import { wrapperEnabledFor } from './wrapper-directories.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,6 +37,7 @@ const child = spawn(binary, args, { cwd: process.cwd(), env: process.env, window
 const resumeArg = launchOption(args, '--resume');
 const resumed = /^[0-9a-f-]{36}$/i.test(resumeArg || '') ? resumeArg.toLowerCase() : null;
 const state = new ClaudeProtocolState(resumed, args);
+const feed = new LiveFeed();
 const quotaJournal = enabled ? new ClaudeQuotaJournal({ directory: join(dataDirectory, 'quota-state'), sessionId: resumed, cwd: process.cwd() }) : null;
 const instanceId = randomUUID();
 const token = randomBytes(32).toString('hex');
@@ -60,7 +63,7 @@ function publicState() { return { ...state.publicState(), wrapperPid: process.pi
   peerInbound,
   protocolVersion: 2, connected: !closing && !state.inputEnded, observedAt: new Date().toISOString(),
   capabilities: { readActivity: true, interrupt: true, sendControl: true, compact: true, observeCompletion: true, passiveUsage: true,
-    quotaRecovery: true, peerQuotaRecovery: true, peerDeliveryLifecycle: true, peerInboundControl: true, inputLifecycle: true, restartRecovery: true, restartSelection: true, restartSelectionV2: true, selectionRefresh: true, ambientTasks: true,
+    quotaRecovery: true, peerQuotaRecovery: true, peerDeliveryLifecycle: true, peerInboundControl: true, inputLifecycle: true, restartRecovery: true, restartSelection: true, restartSelectionV2: true, selectionRefresh: true, ambientTasks: true, live: true,
     hardAutomation: false, peerMessageVisibility: enabled && peerMessageVisibility, peerHistoryVisibility: enabled && peerMessageVisibility && peerHistoryVisibility },
   visibilityHistory,
   canCompact: Boolean(!quotaJournal?.pending && !pending && !controlPending && !contextChannel.active && state.canCompact(inputObserver.atBoundary)),
@@ -89,10 +92,10 @@ async function finishCompaction(status, extra = {}) {
   operation.resolve(lastCompaction); persist();
 }
 const inputObserver = new JsonLineObserver(message => {
-  state.host(message); quotaJournal?.observe(state); persist();
+  state.host(message); feed.host(message); quotaJournal?.observe(state); persist();
 });
 const outputObserver = new JsonLineObserver(message => {
-  state.child(message);
+  state.child(message); feed.child(message);
   quotaJournal?.observe(state);
   if (message.parent_tool_use_id || (message.session_id && state.sessionId !== message.session_id.toLowerCase())) return;
   if (message.type === 'result' && controlPending) {
@@ -240,6 +243,25 @@ function verifyPeerInbound() {
     .catch(() => {})
     .finally(() => { peerInboundVerifying = null; persist(); });
 }
+const remote = new RemoteActions({ state, feed, audit,
+  // Between two complete lines only: the editor writes to the same stream.
+  ready: async () => { const until = Date.now() + 3000; while (!inputObserver.atBoundary && Date.now() < until) await new Promise(done => setTimeout(done, 5));
+    return inputObserver.atBoundary && state.initialized && !state.inputEnded && !closing; },
+  toClaude: frame => { state.host(frame); feed.host(frame); quotaJournal?.observe(state); child.stdin.write(JSON.stringify(frame) + '\n'); persist(); },
+  toEditor: frame => { if (!contextChannel.passthrough) writeIdeOutput(Buffer.from(JSON.stringify(frame) + '\n')); },
+  request: request => contextChannel.direct(request, value => value ?? {}) });
+// One line of JSON per event, starting with everything needed to catch up.
+function streamLive(request, response) {
+  response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' });
+  const write = value => { if (response.writableLength > 16 * 1024 * 1024) response.destroy(); else response.write(JSON.stringify(value) + '\n'); };
+  write({ kind: 'snapshot', sessionId: state.sessionId, instanceId, runtime: publicState(), ...feed.snapshot() });
+  let last = '', timer = null;
+  const status = () => { timer = null; const runtime = publicState(); const { observedAt, ...compared } = runtime, text = JSON.stringify(compared); if (text !== last) { last = text; write({ kind: 'runtime', runtime }); } };
+  const stop = feed.subscribe(event => { write(event); if (event.kind !== 'delta') timer ??= setTimeout(status, 150); });
+  const beat = setInterval(() => { write({ kind: 'beat' }); status(); }, 10000);
+  const end = () => { stop(); clearInterval(beat); clearTimeout(timer); };
+  response.on('close', end); request.on('error', end);
+}
 function reply(response, status, body) { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(body)); }
 async function readRequest(request) {
   let body = ''; for await (const chunk of request) { body += chunk; if (Buffer.byteLength(body) > 128 * 1024) throw new Error('Request too large.'); }
@@ -366,6 +388,16 @@ if (enabled) {
             return reply(response, 400, { error: 'Invalid target or control request.' });
           const result = await control(request.url.slice(1), body);
           return reply(response, ['busy', 'state_conflict', 'request_id_conflict'].includes(result.status) ? 409 : 200, result);
+        }
+        if (request.method === 'GET' && request.url.startsWith('/live?')) {
+          if (new URL(request.url, 'http://127.0.0.1').searchParams.get('sessionId') !== state.sessionId) return reply(response, 409, { error: 'Wrong session.' });
+          return streamLive(request, response);
+        }
+        if (request.method === 'POST' && request.url === '/live') {
+          const body = await readRequest(request);
+          if (body.sessionId !== state.sessionId || body.instanceId !== instanceId) return reply(response, 409, { error: 'Wrong session.' });
+          const result = await remote.run(body);
+          return reply(response, result.error ? 409 : 200, result);
         }
         // Read and correct the native background tasks Plexus recognized. Only the
         // session's own wrapper answers, and every correction is audited.

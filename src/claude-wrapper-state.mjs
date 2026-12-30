@@ -166,6 +166,10 @@ export class ClaudeProtocolState {
         && !selectedModelChanged(this, { model: message.model, modelSelectionSource: 'system-init' }, 'claude');
       if (knownModel(message.model) && !sameExplicitSelection) { this.selectedModel = message.model; this.model = message.model; this.modelSelectionSource = 'system-init'; this.selectionKnown.add('model'); }
     }
+    // Sent when the mode changes by any route, such as an option of a permission request.
+    if (message.type === 'system' && message.subtype === 'status' && typeof message.permissionMode === 'string' && message.permissionMode !== this.permissionMode) {
+      this.permissionMode = message.permissionMode; this.selectionKnown.add('permissionMode'); this.activityRevision++;
+    }
     if (message.type === 'control_request' && message.request_id) {
       this.childRequests.set(message.request_id, message.request?.subtype || 'unknown'); this.activityRevision++;
     }
@@ -251,6 +255,10 @@ export class ClaudeProtocolState {
     if (changed) this.activityRevision++;
     return true;
   }
+  // The user stopped the turn or changed the model from another device. The
+  // editor's own requests are observed in host(); these do not pass through it.
+  remoteInterrupt() { this.userStopped = true; if (this.quota) this.quota.autoResume = false; this.activityRevision++; }
+  remoteSelection(selection) { if (this.quota) this.quota.autoResume = false; this.activityRevision++; if (!this.observeNativeSelection(selection)) { this.selectionPending = true; this.selectionKnown.delete('effort'); } }
   activity() {
     if (this.inputEnded) return 'offline';
     if (!this.initialized) return 'initializing';
