@@ -12,6 +12,10 @@ const sample = (client, id, extra = {}) => ({ observedAt: at(0), session: { clie
 test('island states follow the runtime, native status, Codex CLI records and maintenance', () => {
   assert.equal(islandState(sample('claude', 'a', { runtime: { connected: true, activity: 'running' } }), now), 'running');
   assert.equal(islandState(sample('claude', 'a', { runtime: { connected: true, activity: 'waiting_permission' } }), now), 'attention');
+  const waiting = sample('claude', 'a', { runtime: { connected: true, activity: 'idle', backgroundTasks: 1 } });
+  assert.equal(islandState(waiting, now), 'running', 'a background task counts as working, as on the management page');
+  assert.equal(islandState(waiting, now, false), 'idle', 'unless the user switched that off');
+  assert.equal(visibleSessions([waiting], now, 8, false)[0].state, 'idle');
   assert.equal(islandState(sample('claude', 'a', { session: { live: true, nativeActivity: 'idle' } }), now), 'idle');
   assert.equal(islandState(sample('codex', 'c', { usage: { recordedTurnState: 'task_started', recordedAt: at(3) } }), now), 'running');
   assert.equal(islandState(sample('codex', 'c', { usage: { recordedTurnState: 'task_started', recordedAt: at(30) } }), now), null, 'a stale unfinished turn is not shown as working');
