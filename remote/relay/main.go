@@ -27,10 +27,11 @@ const usage = `用法：
   plexus-relay user logout <用户名>    只使该用户的所有登录失效
   plexus-relay user remove <用户名>    删除用户，并使其所有登录失效
   plexus-relay user list               列出用户
-  plexus-relay serve [-listen 地址] [-trust-proxy]
+  plexus-relay serve [-listen 地址] [-trust-proxy | -proxy 主机名]
 
 serve 的地址可以是 127.0.0.1:8080，或 unix:/run/plexus/relay.sock。
 只有反向代理能访问该地址时，才使用 -trust-proxy。
+其他容器也能访问时，用 -proxy 写明反向代理的主机名，其余来源一律拒绝。
 数据目录由环境变量 PLEXUS_RELAY_DATA 指定，默认 ./relay-data。
 账号改动会立即生效，不需要重启。`
 
@@ -148,12 +149,16 @@ func serve(args []string, directory string, out io.Writer) error {
 	flags.SetOutput(out)
 	address := flags.String("listen", "127.0.0.1:8080", "监听地址")
 	trustProxy := flags.Bool("trust-proxy", false, "用反向代理给出的地址识别来源")
+	proxy := flags.String("proxy", "", "只接受这个主机名的反向代理，并用它给出的地址识别来源")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	relay, err := newRelay(directory, *trustProxy, time.Now)
+	relay, err := newRelay(directory, *trustProxy || *proxy != "", time.Now)
 	if err != nil {
 		return err
+	}
+	if *proxy != "" {
+		relay.proxy = newProxyPeer(*proxy)
 	}
 	listener, err := listen(*address)
 	if err != nil {

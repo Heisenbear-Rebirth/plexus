@@ -5,7 +5,7 @@ FROM scratch
 ARG TARGETARCH
 COPY --chown=65532:65532 out/data /data
 COPY --chown=65532:65532 out/run /run/plexus
-COPY out/plexus-relay-linux-${TARGETARCH} /plexus-relay
+COPY --chmod=0755 out/plexus-relay-linux-${TARGETARCH} /plexus-relay
 USER 65532:65532
 ENV PLEXUS_RELAY_DATA=/data
 ENTRYPOINT ["/plexus-relay"]

@@ -24,6 +24,7 @@ type relay struct {
 	work       *passwordWork
 	decoy      string
 	trustProxy bool
+	proxy      *proxyPeer // when set, the only party that may connect
 
 	mu       sync.Mutex
 	inFlight map[string]int // logins being checked, by address
@@ -46,6 +47,10 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	header := w.Header()
 	header.Set("Cache-Control", "no-store")
 	header.Set("X-Content-Type-Options", "nosniff")
+	if r.proxy != nil && !r.proxy.is(request.RemoteAddr) {
+		reply(w, http.StatusForbidden, map[string]string{"error": "只接受反向代理的连接。"})
+		return
+	}
 	address := r.address(request)
 
 	// A valid login passes even from a banned address: a phone may share its

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -270,6 +271,46 @@ func TestAddressKeys(t *testing.T) {
 	}
 }
 
+func TestOnlyTheNamedProxyMayConnect(t *testing.T) {
+	f := start(t, "alice")
+	at, found, asked := &clock{at: time.Now()}, []string{"127.0.0.1", "::1"}, 0
+	f.relay.proxy = &proxyPeer{name: "caddy", now: at.now, lookup: func(_ context.Context, name string) ([]string, error) {
+		if asked++; name != "caddy" {
+			t.Error("asked for", name)
+		}
+		if found == nil {
+			return nil, errors.New("no such host")
+		}
+		return found, nil
+	}}
+	if got := f.try("203.0.113.7", "alice", goodPassword); got != 200 {
+		t.Fatal("the proxy is let through", got)
+	}
+	// Recreated with another address: the old one may belong to someone else now.
+	found = []string{"172.20.0.9"}
+	at.advance(proxyKnownFor)
+	if got := f.try("203.0.113.7", "alice", goodPassword); got != 403 {
+		t.Fatal("a neighbour is refused, even with the right password", got)
+	}
+	before := asked
+	for range 20 {
+		f.try("203.0.113.7", "alice", goodPassword)
+	}
+	if asked != before {
+		t.Fatal("a neighbour cannot cause a lookup per request", asked-before)
+	}
+	found = []string{"127.0.0.1", "::1"}
+	at.advance(proxyAskAgain)
+	if got := f.try("203.0.113.7", "alice", goodPassword); got != 200 {
+		t.Fatal("the proxy's new address is found within a second", got)
+	}
+	found = nil
+	at.advance(proxyKnownFor)
+	if got := f.try("203.0.113.7", "alice", goodPassword); got != 403 {
+		t.Fatal("nobody is trusted while the name is unknown", got)
+	}
+}
+
 func TestAccountsFromTheCommandLineApplyToARunningRelay(t *testing.T) {
 	f := start(t, "alice")
 	token := f.token("alice")
@@ -423,6 +464,10 @@ func TestAReconnectingComputerReplacesItself(t *testing.T) {
 	}
 	for i := range hostsPerAccount - 1 {
 		f.dial("/api/host?id="+hostA+string(rune('a'+i)), token)
+	}
+	// A connection is open slightly before the relay lists it.
+	for end := time.Now().Add(5 * time.Second); len(f.relay.hub.hosts("alice")) < hostsPerAccount && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
 	}
 	if status, _, _ := f.call("GET", "/api/host?id="+hostA+"z", token, "198.51.100.9", nil); status != 409 {
 		t.Fatal("computers per account are limited", status)

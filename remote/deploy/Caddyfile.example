@@ -2,4 +2,6 @@
 plexus.example.com {
 	header -Server
 	reverse_proxy unix//opt/plexus-relay/run/relay.sock
+	# If Caddy runs in a container (docker-compose.network.yml), use this instead:
+	# reverse_proxy plexus-relay:8080
 }

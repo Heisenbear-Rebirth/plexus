@@ -1,0 +1,38 @@
+# For a server whose Caddy runs in a container. Copy this file to the server as
+# docker-compose.yml, next to a .env file with:
+#   PROXY_NETWORK=the Docker network Caddy is on
+#   PROXY_HOST=the name of the Caddy container
+# No port is published. Other containers on that network can reach the relay's
+# port, so it refuses everyone except PROXY_HOST.
+name: plexus
+services:
+  plexus-relay:
+    build: .
+    image: plexus-relay:0.1.0
+    container_name: plexus-relay
+    command: ["serve", "-listen", ":8080", "-proxy", "${PROXY_HOST:?set PROXY_HOST in .env}"]
+    restart: unless-stopped
+    networks: [proxy]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      GOMEMLIMIT: 24MiB   # start freeing memory well before the hard limit
+      GOMAXPROCS: "1"
+    mem_limit: 48m
+    memswap_limit: 48m
+    cpus: 0.5
+    pids_limit: 32
+    logging:
+      driver: json-file
+      options: { max-size: 1m, max-file: "1" }
+    volumes:
+      - relay-data:/data
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:?set PROXY_NETWORK in .env}
+
+volumes:
+  relay-data:

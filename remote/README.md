@@ -28,9 +28,22 @@
 4. 启动：`docker compose up -d --build`。
 5. 把 `Caddyfile.example` 的内容加入服务器的 Caddyfile，改成实际的域名和路径，重新加载 Caddy。
 
-如果 Caddy 也在容器里，把同一个 `run` 目录挂载进 Caddy 容器，并在 Caddyfile 里写它在容器内的路径。
-
 容器没有网络（`network_mode: none`），不开放任何端口，只能通过 `run/relay.sock` 访问。
+
+### Caddy 在容器里
+
+改用 `docker-compose.network.yml`，不需要改动 Caddy 容器：
+
+1. 把它复制到服务器，命名为 `docker-compose.yml`。上面第 3 步不需要。
+2. 同目录新建 `.env`，写 `PROXY_NETWORK=`（Caddy 所在的 Docker 网络）和 `PROXY_HOST=`（Caddy 的容器名）。
+3. 启动后，Caddyfile 里写 `reverse_proxy plexus-relay:8080`。
+
+中继不向宿主机发布端口。同一网络里的其他容器虽然能连到它的端口，但中继只接受 `PROXY_HOST` 的连接，其余一律返回 403。
+
+### 域名
+
+- 只需要一条指向服务器的 A 记录。
+- 使用 Cloudflare 时选“仅 DNS”（灰色云朵）。经过它的代理时，中继看到的来源是 Cloudflare 的地址，封禁会误伤正常用户。
 
 ### 资源占用
 
@@ -41,7 +54,7 @@
 | 旧版（Node，未发布） | 54 MB | 133 MB |
 | 现在（Go） | 约 16 MB | 约 33 MB |
 
-以上在 Windows 开发机上直接运行程序测得，容器内尚未测量。`docker-compose.yml` 把上限设为内存 48 MB、半个 CPU 核、日志 1 MB。
+以上在 Windows 开发机上直接运行程序测得。在 Linux 服务器的容器里，没有连接时实测约 9 MB。两个 compose 文件都把上限设为内存 48 MB、半个 CPU 核、日志 1 MB。
 
 ## 管理用户
 
