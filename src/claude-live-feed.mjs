@@ -7,13 +7,13 @@ const MAX_TEXT = 200000;
 const cut = text => text.length > MAX_TEXT ? { text: text.slice(0, MAX_TEXT), omitted: text.length - MAX_TEXT } : { text };
 const clip = text => { const c = cut(text); return c.omitted ? `${c.text}\n… (${c.omitted} more characters)` : c.text; };
 
-function slimBlock(block) {
+function slimBlock(block, shown = false) {
   if (!block || typeof block !== 'object') return block;
   if (block.type === 'text') return { type: 'text', text: clip(String(block.text ?? '')) };
-  if (block.type === 'thinking' || block.type === 'redacted_thinking') return { type: 'thinking' };
+  if (block.type === 'thinking') return { type: 'thinking', ...(shown ? { shown: true } : {}) };
   if (block.type === 'image' || block.type === 'document') return { type: block.type, mediaType: block.source?.media_type ?? null, name: block.title ?? null };
   if (block.type === 'tool_result') return { type: 'tool_result', tool_use_id: block.tool_use_id, is_error: block.is_error === true,
-    content: typeof block.content === 'string' ? clip(block.content) : Array.isArray(block.content) ? block.content.map(slimBlock) : null };
+    content: typeof block.content === 'string' ? clip(block.content) : Array.isArray(block.content) ? block.content.map(b => slimBlock(b)) : null };
   return block;
 }
 function slimResult(result) {
@@ -27,14 +27,14 @@ function slimResult(result) {
 }
 // The same shape for a stream message and for a transcript line.
 export function slimMessage(message) {
-  const content = message.message?.content;
-  const result = message.tool_use_result ?? message.toolUseResult;
+  const content = message.message?.content, shown = ['summarized', 'highlights'].includes(message.thinking_display ?? message.thinkingDisplay);
+  const result = message.tool_use_result ?? message.toolUseResult, thinkingMs = message.thinking_duration_ms ?? message.thinkingDurationMs;
   return { type: message.type, uuid: message.uuid, parent: message.parent_tool_use_id ?? null, at: message.timestamp ?? null,
     ...(message.isReplay ? { replay: true } : {}), ...(message.isSynthetic ? { synthetic: true } : {}), ...(message.isMeta ? { meta: true } : {}),
     ...(message.isCompactSummary ? { summary: true } : {}), ...(message.origin?.kind ? { origin: message.origin.kind } : {}), ...(message.error ? { error: String(message.error) } : {}),
-    ...(message.isApiErrorMessage ? { apiError: true } : {}), ...(result === undefined ? {} : { result: slimResult(result) }),
+    ...(message.isApiErrorMessage || message.message?.model === '<synthetic>' && message.error ? { apiError: true } : {}), ...(Number.isFinite(thinkingMs) ? { thinkingMs } : {}), ...(result === undefined ? {} : { result: slimResult(result) }),
     message: { role: message.message?.role, id: message.message?.id, model: message.message?.model, usage: message.message?.usage ? slimUsage(message.message.usage) : undefined,
-      content: typeof content === 'string' ? clip(content) : Array.isArray(content) ? content.map(slimBlock) : [] } };
+      content: typeof content === 'string' ? clip(content) : Array.isArray(content) ? content.map(block => slimBlock(block, shown)) : [] } };
 }
 function slimUsage(usage) {
   return { input: usage.input_tokens ?? 0, cacheRead: usage.cache_read_input_tokens ?? 0, cacheWrite: usage.cache_creation_input_tokens ?? 0, output: usage.output_tokens ?? 0,
@@ -42,7 +42,7 @@ function slimUsage(usage) {
     thinking: usage.output_tokens_details?.thinking_tokens ?? null };
 }
 const SYSTEM = new Set(['compact_boundary', 'status', 'task_started', 'task_notification', 'task_updated', 'task_progress', 'api_retry', 'api_error', 'local_command',
-  'informational', 'thinking_tokens', 'permission_denied', 'model_fallback']);
+  'informational', 'thinking_tokens', 'permission_denied', 'model_fallback', 'background_tasks_changed']);
 
 export class LiveFeed {
   constructor({ maxEntries = 500, maxBytes = 3 * 1024 * 1024, now = Date.now } = {}) {
@@ -91,14 +91,18 @@ export class LiveFeed {
     if (message.type === 'control_request' && message.request?.subtype === 'can_use_tool') {
       const r = message.request, entry = { id: message.request_id, at: this.now(), tool: r.tool_name, displayName: r.display_name ?? null, description: r.description ?? null,
         input: r.input ?? {}, suggestions: Array.isArray(r.permission_suggestions) ? r.permission_suggestions : [], blockedPath: r.blocked_path ?? null,
-        reason: r.decision_reason ?? null, toolUseId: r.tool_use_id ?? null, agentId: r.agent_id ?? null };
+        reason: r.decision_reason ?? null, toolUseId: r.tool_use_id ?? null, agentId: r.agent_id ?? null, noAlways: r.suppress_always_allow_rule === true };
       this.permissions.set(entry.id, entry); this.emit('permission', { entry }, false); return;
     }
     if (message.type === 'control_cancel_request') return this.settlePermission(message.request_id);
     if (message.type === 'command_lifecycle') return this.lifecycle(message);
     if (message.type === 'stream_event') return this.stream(message);
     if (message.type === 'user' || message.type === 'assistant') {
-      if (message.type === 'user' && message.isReplay && message.uuid) this.dequeue(message.uuid);
+      if (message.type === 'user' && message.isReplay && message.uuid) {
+        this.dequeue(message.uuid);
+        // Without a time it was merged into the prompt that follows, which repeats its text.
+        if (!message.timestamp) return;
+      }
       const slim = slimMessage(message);
       slim.at ??= new Date(this.now()).toISOString();
       return this.emit('message', { message: slim });
@@ -124,7 +128,11 @@ export class LiveFeed {
   lifecycle(message) {
     const uuid = message.command_uuid, entry = this.queue.get(uuid);
     if (message.state === 'queued' && entry) { entry.state = 'queued'; this.emit('queue', { entry }, false); }
-    if (message.state === 'started') { this.turnStartedAt ??= this.now(); this.dequeue(uuid); this.emit('turn', { startedAt: this.turnStartedAt }, false); }
+    if (message.state === 'started') { 
+      this.turnStartedAt ??= this.now(); this.dequeue(uuid); this.emit('turn', { startedAt: this.turnStartedAt }, false);
+      // Claude repeats a prompt only with its first answer. Until then this stands in for it.
+      if (entry) this.emit('message', { message: { type: 'user', uuid, parent: null, at: new Date(entry.at).toISOString(), provisional: true, message: { role: 'user', content: entry.content } } });
+    }
     if (['completed', 'cancelled', 'discarded', 'refused'].includes(message.state)) this.dequeue(uuid);
     this.emit('lifecycle', { uuid, state: message.state });
   }

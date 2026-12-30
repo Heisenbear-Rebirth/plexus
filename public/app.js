@@ -3,6 +3,7 @@ import { mountIslandSettings } from './island-settings-pane.mjs';
 import { mountUpdates } from './updates-pane.mjs';
 import { setupRestartConfirmation } from './restart-confirmation.mjs';
 import { setupPeerSettings } from './peer-settings.mjs';
+import { mountRemote } from './remote-pane.mjs';
 import { countsAsWorking, setupBackgroundSettings } from './background-work.mjs';
 import { setupSessionHook } from './session-hook.mjs';
 import { setupMotion, revealPanel, syncTabIndicator } from './ui-state.mjs';
@@ -538,7 +539,7 @@ document.addEventListener('keydown',e=>{
   }
 });
 let discoverTimer,monitorTimer,messageTimer,eventMonitorTimer,eventMessageTimer,eventSessionsTimer;
-function connectEvents(){state.events=new EventSource('/api/events');state.events.addEventListener('open',()=>{eventStreamOnline=true;setServiceOnline(true);void loadCodex();void loadMonitoring();void loadGroups();});state.events.addEventListener('error',()=>{eventStreamOnline=false;setServiceOnline(state.online);void checkServiceHealth();});state.events.addEventListener('groups',()=>void loadGroups());state.events.addEventListener('management',()=>{if(!eventMonitorTimer)eventMonitorTimer=setTimeout(()=>{eventMonitorTimer=null;void loadMonitoring();},200);});state.events.addEventListener('message',()=>{clearTimeout(eventMessageTimer);eventMessageTimer=setTimeout(loadMessages,200);});state.events.addEventListener('sessions',()=>{clearTimeout(eventSessionsTimer);eventSessionsTimer=setTimeout(()=>void loadSessions(),300);});}
+function connectEvents(){state.events=new EventSource('/api/events');state.events.addEventListener('remote',()=>{if(settingsPane==='remote')void remotePane?.refresh();});state.events.addEventListener('open',()=>{eventStreamOnline=true;setServiceOnline(true);void loadCodex();void loadMonitoring();void loadGroups();});state.events.addEventListener('error',()=>{eventStreamOnline=false;setServiceOnline(state.online);void checkServiceHealth();});state.events.addEventListener('groups',()=>void loadGroups());state.events.addEventListener('management',()=>{if(!eventMonitorTimer)eventMonitorTimer=setTimeout(()=>{eventMonitorTimer=null;void loadMonitoring();},200);});state.events.addEventListener('message',()=>{clearTimeout(eventMessageTimer);eventMessageTimer=setTimeout(loadMessages,200);});state.events.addEventListener('sessions',()=>{clearTimeout(eventSessionsTimer);eventSessionsTimer=setTimeout(()=>void loadSessions(),300);});}
 window.addEventListener('pagehide',()=>{state.closed=true;state.events?.close();for(const t of [discoverTimer,monitorTimer,messageTimer,eventMonitorTimer,eventMessageTimer,eventSessionsTimer])clearTimeout(t);});
 try{
   // Page preferences saved before the rename to Plexus move to the new keys once.
@@ -552,9 +553,9 @@ const promptEditor = setupPromptEditor({ request, post, toast });
 
 // ——— Settings: one sheet, a tree of pages on the left, like System Settings ———
 // The island page exists only in the desktop app, which provides its bridge.
-const PANE_TITLES = { island: '灵动岛', prompts: '提示词', peer: '通信', connection: '连接', updates: '软件更新', about: '关于' };
+const PANE_TITLES = { island: '灵动岛', prompts: '提示词', peer: '通信', remote: '远程控制', connection: '连接', updates: '软件更新', about: '关于' };
 const islandBridge = window.plexusIslandSettings || null, updatesBridge = window.plexusUpdates || null;
-let islandPane = null, updatesPane = null, settingsPane = null;
+let islandPane = null, updatesPane = null, remotePane = null, settingsPane = null;
 for (const node of document.querySelectorAll('#settings-tree [data-desktop-only]')) node.hidden = !islandBridge;
 for (const node of document.querySelectorAll('#settings-tree [data-updates-only]')) node.hidden = !updatesBridge;
 function renderAbout() { $('about-root').textContent = state.config?.installationDirectory ? 'Plexus 目录：' + state.config.installationDirectory : ''; }
@@ -571,6 +572,7 @@ function showSettings(pane = islandBridge ? 'island' : 'prompts', section = null
     if (pane === 'updates') { updatesPane ||= mountUpdates($('pane-updates'), updatesBridge); void updatesPane.visible(true); }
     if (pane === 'prompts') void promptEditor.load();
     if (pane === 'peer') { void peerSettings.load(); void backgroundSettings.load(); }
+    if (pane === 'remote') { remotePane ||= mountRemote($('pane-remote'), { request, post, toast, confirm: confirmRemoval }); void remotePane.load(); }
     if (pane === 'about') renderAbout();
     if (pane === 'connection') for (const client of ['grok', 'antigravity']) { clientSetups[client] = null; renderSetup(client); void loadSetup(client); }
     $('pane-' + pane).closest('.settings-content').scrollTop = 0;

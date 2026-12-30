@@ -1,0 +1,87 @@
+import { qrMatrix } from './qr.mjs';
+
+// The Remote Control page of Settings: the switch, the relay login, and the
+// paired phones. Secrets never reach this page, except the one-time pairing
+// code while it is being shown.
+export function describeRemote(status) {
+  if (!status?.enabled) return { text: '已关闭。手机无法连接，配对过的手机保留。', tone: '' };
+  switch (status.state) {
+    case 'online': { const online = status.devices.filter(d => d.online).length; return { text: online ? `已连上服务器，${online} 台手机正在使用。` : '已连上服务器，等待手机连接。', tone: 'good' }; }
+    case 'signed-out': return { text: status.error || '还没有登录服务器。', tone: status.error ? 'warn' : '' };
+    case 'replaced': return { text: status.error, tone: 'warn' };
+    default: return { text: status.error || '正在连接服务器…', tone: status.error ? 'warn' : '' };
+  }
+}
+const when = value => value ? new Date(value).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
+
+export function mountRemote(container, { request, post, toast, confirm }) {
+  const doc = container.ownerDocument;
+  const make = (tag, className, text) => { const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
+  const button = (label, className, run) => { const node = make('button', className, label); node.type = 'button'; node.addEventListener('click', run); return node; };
+  const row = (title, detail, control) => { const node = make('div', 'setting-row'), copy = make('div'); const p = make('p', '', detail); copy.append(make('strong', '', title), p); node.append(copy); if (control) node.append(control); return { node, detail: p }; };
+  let status = null, code = null, timer = null, busy = false;
+
+  const main = make('div', 'settings-group'), toggle = make('button', 'switch');
+  toggle.type = 'button'; toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-label', '远程控制');
+  const top = row('远程控制', '', toggle); main.append(top.node); top.detail.setAttribute('role', 'status');
+  const error = make('div', 'notice error'); error.setAttribute('role', 'alert'); error.hidden = true;
+
+  const server = make('section', 'remote-section'), devices = make('section', 'remote-section'), pairing = make('div', 'settings-group remote-pairing');
+  container.append(make('p', 'settings-pane-description', '在手机上查看和操作这台电脑上的 Claude 会话。电脑主动连到你的服务器，不开放任何端口；内容在手机和电脑之间加密，服务器看不到。'),
+    main, error, server, devices, make('p', 'settings-note', '配对过的手机可以给会话发消息、批准 Claude 的操作，等于能在这台电脑上执行命令。手机丢失时，请在这里移除它。手机不能把会话切换到“绕过权限”。'));
+
+  // Signing in to the relay.
+  const form = make('form', 'settings-group remote-login'), fields = {};
+  for (const [name, label, type, hint] of [['url', '服务器域名', 'text', '例如 plexus.example.com'], ['username', '用户名', 'text', ''], ['password', '密码', 'password', '']]) {
+    const input = make('input', 'text-input'); input.type = type; input.name = name; input.placeholder = hint; input.required = true; input.autocomplete = name === 'password' ? 'current-password' : 'off'; input.spellcheck = false;
+    const caption = make('label', 'field-label', label); caption.append(input); fields[name] = input; form.append(caption);
+  }
+  const signIn = make('button', 'button primary', '登录'); signIn.type = 'submit'; const actions = make('div', 'remote-actions'); actions.append(signIn); form.append(actions);
+  const signedIn = make('div', 'settings-group'), account = row('服务器', '', button('退出登录', 'button', () => run({ action: 'logout' }, '已退出服务器'))); signedIn.append(account.node);
+  server.append(make('h4', 'settings-section-title', '服务器'), form, signedIn);
+
+  const list = make('div', 'settings-group'), add = button('配对新手机', 'button', () => pair());
+  devices.append(make('h4', 'settings-section-title', '手机'), list, pairing);
+  const picture = make('div', 'remote-qr'), left = make('p', 'settings-note'), copy = button('复制配对码', 'text-button', async () => { try { await navigator.clipboard.writeText(code.code); toast('配对码已复制，十分钟内有效'); } catch { fail('无法复制，请用手机扫码。'); } });
+  const steps = make('div', 'remote-steps'), guide = make('ol'); for (const text of ['在手机上打开 Plexus，登录同一个服务器和账号。', '点“扫码配对”，对准这个二维码。']) guide.append(make('li', '', text));
+  const buttons = make('div', 'remote-actions'); buttons.append(copy, button('取消', 'button', () => run({ action: 'cancel-pairing' })));
+  steps.append(guide, left, buttons); pairing.append(picture, steps);
+
+  const fail = text => { error.textContent = text || ''; error.hidden = !text; };
+  async function run(input, done) {
+    if (busy) return; busy = true; fail(''); render();
+    try { status = (await post('/api/remote', input)).remote; if (done) toast(done); return true; } catch (e) { fail(e.message); return false; } finally { busy = false; render(); }
+  }
+  async function pair() {
+    if (busy) return; busy = true; fail(''); render();
+    try { const result = await post('/api/remote', { action: 'pair' }); status = result.remote; code = result.pairing; draw(code.code); } catch (e) { fail(e.message); } finally { busy = false; render(); }
+  }
+  function draw(text) {
+    const matrix = qrMatrix(text), size = matrix.length + 8, NS = 'http://www.w3.org/2000/svg', svg = doc.createElementNS(NS, 'svg'), path = doc.createElementNS(NS, 'path');
+    svg.setAttribute('viewBox', `0 0 ${size} ${size}`); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', '配对二维码'); svg.setAttribute('shape-rendering', 'crispEdges');
+    path.setAttribute('d', matrix.flatMap((line, y) => line.map((dark, x) => dark ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join('')); svg.append(path); picture.replaceChildren(svg);
+  }
+  function tick() {
+    const seconds = code ? Math.max(0, Math.round((Date.parse(code.expiresAt) - Date.now()) / 1000)) : 0;
+    left.textContent = `只能用一次，${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 后失效。`;
+    if (code && !seconds) { code = null; render(); }
+  }
+  function render() {
+    if (!status) return;
+    const view = describeRemote(status); top.detail.textContent = view.text; top.detail.className = view.tone ? 'remote-' + view.tone : '';
+    toggle.setAttribute('aria-checked', String(status.enabled)); toggle.disabled = busy;
+    form.hidden = Boolean(status.relay); signedIn.hidden = !status.relay; server.hidden = devices.hidden = !status.enabled;
+    if (status.relay) account.detail.textContent = `${status.relay.url.replace(/^https:\/\//, '')} · ${status.relay.username}`;
+    if (!status.pairing) code = null;
+    signIn.disabled = busy; add.disabled = busy || status.state !== 'online';
+    list.replaceChildren(...status.devices.map(d => row(d.name, d.online ? '正在使用' : d.lastSeenAt ? `上次使用：${when(d.lastSeenAt)}` : `${when(d.addedAt)} 配对，还没有使用过`, button('移除', 'button danger', async () => {
+      if (await confirm('移除“' + d.name + '”？', '它会立即断开，之后需要重新扫码才能连接。', '移除')) await run({ action: 'remove-device', id: d.id }, '已移除'); })).node),
+      row(status.devices.length ? '再加一台' : '还没有配对的手机', status.state === 'online' ? '会显示一个只能用一次的二维码。' : '连上服务器后才能配对。', add).node);
+    pairing.hidden = !code; list.hidden = Boolean(code);
+    clearInterval(timer); if (code) { tick(); timer = setInterval(tick, 1000); }
+  }
+  async function load() { try { status = (await request('/api/remote')).remote; render(); } catch (e) { fail(e.message); } }
+  toggle.addEventListener('click', () => run({ action: status?.enabled ? 'disable' : 'enable' }));
+  form.addEventListener('submit', async event => { event.preventDefault(); if (await run({ action: 'login', url: fields.url.value, username: fields.username.value, password: fields.password.value }, '已登录服务器')) form.reset(); });
+  return { load, refresh: load };
+}

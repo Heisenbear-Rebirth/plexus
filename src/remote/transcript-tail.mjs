@@ -20,7 +20,7 @@ function record(line) {
 // What the view shows of a record, or null for one that only links the tree.
 export function transcriptMessage(r) {
   if (r.type === 'user' || r.type === 'assistant') {
-    return { ...slimMessage(r), at: r.timestamp ?? null, ...(Number.isFinite(r.thinkingDurationMs) ? { thinkingMs: r.thinkingDurationMs } : {}) };
+    return { ...slimMessage(r), at: r.timestamp ?? null };
   }
   if (r.type === 'attachment' && r.attachment?.type === 'queued_command') {
     const a = r.attachment;

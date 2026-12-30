@@ -7,9 +7,15 @@ export const MAX_PROMPT = 100000;
 // Turning permission checks off stays on the computer.
 export const REMOTE_MODES = ['default', 'acceptEdits', 'plan', 'auto'];
 const FIELDS = {
-  send: ['text'], 'send-now': ['uuid'], 'take-back': ['uuid'], interrupt: [], answer: ['permissionId', 'behavior', 'suggestions', 'answers', 'message', 'interrupt'],
+  send: ['text'], 'send-now': ['uuid'], 'take-back': ['uuid'], interrupt: [], answer: ['permissionId', 'behavior', 'always', 'destination', 'plan', 'answers', 'message'],
   mode: ['mode'], model: ['model'], effort: ['effort'],
 };
+const PLACES = ['session', 'localSettings', 'projectSettings', 'userSettings'];
+// The words the editor sends for a refusal, so Claude reacts the same way.
+const REJECTED = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).";
+const REFUSED = REJECTED + ' STOP what you are doing and wait for the user to tell you how to proceed.';
+const REASON = REJECTED + ' The user provided the following reason for the rejection: ';
+const AGENT_REFUSED = 'Permission for this tool use was denied. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). The user declined it.';
 const fail = error => ({ error });
 
 export class RemoteActions {
@@ -36,7 +42,7 @@ export class RemoteActions {
   }
   async send({ text }, requestId) {
     if (typeof text !== 'string' || !text.trim() || text.length > MAX_PROMPT) return fail('invalid_text');
-    this.toClaude({ type: 'user', session_id: this.state.sessionId, uuid: requestId, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text }] } });
+    this.toClaude({ type: 'user', session_id: this.state.sessionId, uuid: requestId, parent_tool_use_id: null, origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text', text }] } });
     return { status: 'sent', uuid: requestId };
   }
   async sendNow({ uuid }) {
@@ -57,27 +63,39 @@ export class RemoteActions {
     await this.request({ subtype: 'interrupt' });
     return { status: 'interrupted' };
   }
-  async answer({ permissionId, behavior, suggestions = [], answers, message, interrupt }) {
+  async answer({ permissionId, behavior, always = false, destination, plan, answers, message }) {
     const asked = this.feed.permissions.get(permissionId);
     if (!asked) return fail('already_answered');
     let response;
     if (behavior === 'allow') {
-      // Only what Claude itself offered can be granted beyond this one use.
-      if (!Array.isArray(suggestions) || suggestions.some(index => !Number.isInteger(index) || !asked.suggestions[index])) return fail('invalid_request');
-      const granted = suggestions.map(index => asked.suggestions[index]);
-      if (granted.some(s => s.type === 'setMode' && !REMOTE_MODES.includes(s.mode))) return fail('invalid_request');
-      let updatedInput = asked.input;
+      if (typeof always !== 'boolean' || destination !== undefined && !PLACES.includes(destination) || message !== undefined) return fail('invalid_request');
+      let updatedInput = asked.input, updatedPermissions = [];
+      if (always) {
+        // Only what Claude itself offered can be granted beyond this one use.
+        const rules = asked.suggestions.filter(s => ['addRules', 'addDirectories'].includes(s?.type)), modes = asked.suggestions.filter(s => s?.type === 'setMode');
+        updatedPermissions = rules.some(s => s.type === 'addRules') ? rules : [...rules, ...modes];
+        if (!updatedPermissions.length || updatedPermissions.some(s => s.type === 'setMode' && !REMOTE_MODES.includes(s.mode))) return fail('invalid_request');
+        updatedPermissions = updatedPermissions.map(s => destination && s.type !== 'setMode' ? { ...s, destination } : s);
+      }
+      if (plan !== undefined) {
+        if (asked.tool !== 'ExitPlanMode' || !['default', 'acceptEdits', 'auto'].includes(plan)) return fail('invalid_request');
+        if (plan === 'default') updatedPermissions = [{ type: 'setMode', mode: 'default', destination: 'session' }];
+        else await this.request({ subtype: 'set_permission_mode', mode: plan });
+      }
       if (answers !== undefined) {
         const questions = asked.tool === 'AskUserQuestion' && Array.isArray(asked.input.questions) ? asked.input.questions.map(q => q.question) : [];
         if (!answers || typeof answers !== 'object' || Object.entries(answers).some(([key, value]) => !questions.includes(key) || typeof value !== 'string' || value.length > 20000)) return fail('invalid_request');
         updatedInput = { ...asked.input, answers };
       }
-      response = { behavior: 'allow', updatedInput, ...(granted.length ? { updatedPermissions: granted } : {}) };
+      response = { behavior: 'allow', updatedInput, updatedPermissions };
     } else if (behavior === 'deny') {
       if (message !== undefined && (typeof message !== 'string' || message.length > 20000)) return fail('invalid_request');
       const told = message?.trim();
-      response = { behavior: 'deny', message: told || 'The user does not want to proceed with this tool use.', interrupt: interrupt === true || !told };
+      response = told ? { behavior: 'deny', message: `${REASON} ${told}`, interrupt: false, decisionClassification: 'user_reject', typedFeedback: told }
+        : asked.agentId ? { behavior: 'deny', message: AGENT_REFUSED, interrupt: false, decisionClassification: 'user_reject' }
+        : { behavior: 'deny', message: asked.tool === 'ExitPlanMode' ? 'User chose to stay in plan mode and continue planning' : REFUSED, interrupt: true, decisionClassification: 'user_reject' };
     } else return fail('invalid_request');
+    if (!this.feed.permissions.has(permissionId)) return fail('already_answered');
     if (asked.toolUseId) response.toolUseID = asked.toolUseId;
     this.toClaude({ type: 'control_response', response: { subtype: 'success', request_id: permissionId, response } });
     // Closes the same question in the editor. A late answer from there is ignored by Claude.

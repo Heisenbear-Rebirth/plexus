@@ -33,7 +33,7 @@ test('a viewer that joins in the middle sees the text so far, the open request a
   play(feed, lines.slice(answered));
   seen = feed.snapshot();
   assert.deepEqual([seen.permissions, seen.queue, seen.partials, seen.turnStartedAt], [[], [], [], null], 'nothing is left open after the turn');
-  assert.deepEqual(seen.events.filter(e => e.kind === 'message').map(e => [e.message.type, e.message.message.content[0].type]),
+  assert.deepEqual(seen.events.filter(e => e.kind === 'message' && !e.message.provisional).map(e => [e.message.type, e.message.message.content[0].type]),
     [['user', 'text'], ['assistant', 'thinking'], ['assistant', 'text'], ['assistant', 'tool_use'], ['user', 'tool_result'], ['user', 'text'], ['assistant', 'text']]);
 });
 
@@ -101,22 +101,30 @@ test('a permission is granted exactly as asked: the phone cannot change the comm
     permission_suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'git status' }], behavior: 'allow', destination: 'localSettings' }, { type: 'setMode', mode: 'bypassPermissions', destination: 'session' }], ...extra } });
   ask('p1');
   assert.equal((await a.run('answer', { permissionId: 'p1', behavior: 'allow', updatedInput: { command: 'rm' } })).error, 'invalid_request');
-  assert.equal((await a.run('answer', { permissionId: 'p1', behavior: 'allow', suggestions: [7] })).error, 'invalid_request');
-  assert.equal((await a.run('answer', { permissionId: 'p1', behavior: 'allow', suggestions: [1] })).error, 'invalid_request', 'not even when Claude offers it');
+  assert.equal((await a.run('answer', { permissionId: 'p1', behavior: 'allow', always: true, destination: 'policySettings' })).error, 'invalid_request');
+  assert.equal((await a.run('answer', { permissionId: 'p1', behavior: 'allow', plan: 'auto' })).error, 'invalid_request', 'only a plan is approved with a mode');
   assert.equal((await a.run('answer', { permissionId: 'p1', behavior: 'allow', answers: { x: 'y' } })).error, 'invalid_request');
   assert.equal((await a.run('answer', { permissionId: 'p1', behavior: 'maybe' })).error, 'invalid_request');
-  assert.deepEqual(await a.run('answer', { permissionId: 'p1', behavior: 'allow', suggestions: [0] }), { status: 'answered' });
+  assert.deepEqual(await a.run('answer', { permissionId: 'p1', behavior: 'allow', always: true, destination: 'session' }), { status: 'answered' });
   const { response } = a.sent[0].response;
-  assert.deepEqual([response.behavior, response.updatedInput, response.updatedPermissions[0].type], ['allow', { command: 'git status' }, 'addRules']);
+  assert.deepEqual([response.behavior, response.updatedInput, response.updatedPermissions], ['allow', { command: 'git status' },
+    [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'git status' }], behavior: 'allow', destination: 'session' }]], 'the rule Claude offered, for this session, and no change of mode');
+  ask('p0', { permission_suggestions: [{ type: 'setMode', mode: 'bypassPermissions', destination: 'session' }] });
+  assert.equal((await a.run('answer', { permissionId: 'p0', behavior: 'allow', always: true })).error, 'invalid_request', 'not even when Claude offers it');
   assert.deepEqual(a.editor, [{ type: 'control_cancel_request', request_id: 'p1' }], 'the same question closes in the editor');
   assert.equal((await a.run('answer', { permissionId: 'p1', behavior: 'deny' })).error, 'already_answered');
 
   ask('p2'); await a.run('answer', { permissionId: 'p2', behavior: 'deny', message: 'use git diff instead' });
-  assert.deepEqual([a.sent[1].response.response.message, a.sent[1].response.response.interrupt], ['use git diff instead', false]);
+  assert.match(a.sent[1].response.response.message, /reason for the rejection:  use git diff instead$/); assert.equal(a.sent[1].response.response.interrupt, false);
+  ask('p4'); await a.run('answer', { permissionId: 'p4', behavior: 'deny' });
+  assert.match(a.sent[2].response.response.message, /STOP what you are doing/); assert.equal(a.sent[2].response.response.interrupt, true);
   a.feed.child({ type: 'control_request', request_id: 'p3', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Which?', options: [] }] } } });
   assert.equal((await a.run('answer', { permissionId: 'p3', behavior: 'allow', answers: { Other: 'x' } })).error, 'invalid_request');
   await a.run('answer', { permissionId: 'p3', behavior: 'allow', answers: { 'Which?': 'A' } });
-  assert.deepEqual(a.sent[2].response.response.updatedInput.answers, { 'Which?': 'A' });
+  assert.deepEqual(a.sent[3].response.response.updatedInput.answers, { 'Which?': 'A' });
+  a.feed.child({ type: 'control_request', request_id: 'p5', request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input: { plan: '# Plan' } } });
+  await a.run('answer', { permissionId: 'p5', behavior: 'allow', plan: 'acceptEdits' });
+  assert.deepEqual(a.requests.at(-1), { subtype: 'set_permission_mode', mode: 'acceptEdits' }); assert.deepEqual(a.sent[4].response.response.updatedPermissions, []);
 });
 
 test('stopping, sending now, taking back and changing settings use Claude’s own requests', async () => {

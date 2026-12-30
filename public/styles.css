@@ -681,6 +681,7 @@ dialog[open]::backdrop { opacity: 1; }
 .icon-island { background: linear-gradient(180deg, #3a3a3c, #1c1c1e); }
 .icon-prompts { background: linear-gradient(180deg, #3d9bff, #0a6fe0); }
 .icon-peer { background: linear-gradient(180deg, #3fd36b, #24a14a); }
+.icon-remote { background: linear-gradient(180deg, #5ac8fa, #1f8fe0); }
 .icon-connection { background: linear-gradient(180deg, #ffb340, #f08a00); }
 .icon-about { background: linear-gradient(180deg, #a1a1a6, #7c7c80); }
 .icon-updates { background: linear-gradient(180deg, #7d7aff, #5856d6); }
@@ -719,6 +720,19 @@ dialog[open]::backdrop { opacity: 1; }
 .settings-group + .settings-group { margin-top: 10px; }
 .settings-group .setting-row { padding: 11px 0; }
 .settings-group > :last-child { box-shadow: none; }
+.remote-section { margin-top: 18px; }
+.remote-section .settings-group + .settings-group { margin-top: 10px; }
+.remote-login { padding: 4px 14px 14px; }
+.remote-login .text-input { margin-top: 6px; }
+.remote-actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 14px; }
+.remote-good { color: var(--green) !important; }
+.remote-warn { color: var(--orange) !important; }
+.remote-pairing { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; padding: 18px; }
+.remote-pairing[hidden] { display: none; }
+.remote-qr { flex: 0 0 236px; background: #fff; border-radius: 10px; overflow: hidden; }
+.remote-qr svg { display: block; width: 100%; height: auto; fill: #000; }
+.remote-steps { flex: 1 1 220px; font-size: .875rem; line-height: 1.7; }
+.remote-steps ol { margin: 0; padding-left: 1.3em; }
 .settings-segmented { min-width: 190px; }
 .segmented button[aria-checked=true] { color: var(--ink); }
 .settings-slider { padding: 10px 0 12px; box-shadow: inset 0 -1px var(--line); }
