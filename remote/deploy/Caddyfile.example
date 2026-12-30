@@ -1,0 +1,5 @@
+# Add this to the server's Caddyfile and replace the domain and the path.
+plexus.example.com {
+	header -Server
+	reverse_proxy unix//opt/plexus-relay/run/relay.sock
+}

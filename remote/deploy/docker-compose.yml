@@ -1,0 +1,29 @@
+# Only the relay. The server's own Caddy handles HTTPS and forwards to the
+# socket in ./run (see Caddyfile.example). The container has no network at all:
+# nothing can reach it except through that socket, and it can reach nothing.
+services:
+  relay:
+    build: .
+    image: plexus-relay:0.1.0
+    container_name: plexus-relay
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      GOMEMLIMIT: 24MiB   # start freeing memory well before the hard limit
+      GOMAXPROCS: "1"
+    mem_limit: 48m
+    memswap_limit: 48m
+    cpus: 0.5
+    pids_limit: 32
+    logging:
+      driver: json-file
+      options: { max-size: 1m, max-file: "1" }
+    volumes:
+      - relay-data:/data
+      - ./run:/run/plexus
+
+volumes:
+  relay-data:
