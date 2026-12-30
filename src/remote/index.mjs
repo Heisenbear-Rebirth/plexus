@@ -1,14 +1,17 @@
 import { stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { RemoteStore } from './remote-store.mjs';
 import { RemoteHost } from './remote-host.mjs';
 import { PhoneApi } from './phone-api.mjs';
 import { Alerts } from './alerts.mjs';
+import { Arrangement } from './arrangement.mjs';
+import { ProjectGroups } from '../project-groups.mjs';
 import { REMOTE_MODES } from '../claude-remote-actions.mjs';
 import { ClaudeRuntime } from '../runtime/claude-runtime.mjs';
 import { countsAsWorking } from '../../public/background-work.mjs';
 import { POLICY_DEFAULTS } from '../context-policy.mjs';
-import { maintenanceView } from '../../public/maintenance-view.mjs';
+import { sessionKey } from '../management-store.mjs';
+import { maintenanceView, maintenanceChoices } from '../../public/maintenance-view.mjs';
 
 // Reads the wrapper's stream of JSON lines.
 async function* lines(body) {
@@ -36,39 +39,65 @@ export async function openLive(id, makeRuntime = session => new ClaudeRuntime(se
 }
 
 // Joins remote control to the running Plexus service.
-export async function createRemote({ root, version, store, service, monitor, controller, publish, samples = () => [], backgroundWorking = async () => true, options = {} }) {
+export async function createRemote({ root, version, store, service, monitor, controller, publish, groups = new ProjectGroups(store), samples = () => [], backgroundWorking = async () => true, options = {} }) {
   const settings = await new RemoteStore(join(root, '.plexus', 'remote')).load();
   const snapshots = () => store.snapshotList().filter(s => s.session?.client === 'claude');
-  const stopped = s => store.activeCycle(s.session)?.state === 'needs_attention', threshold = session => store.getPolicy(session)?.hardPercent ?? POLICY_DEFAULTS.claude?.hardPercent ?? 80;
-  const state = (s, counted) => {
+  const threshold = session => store.getPolicy(session)?.hardPercent ?? POLICY_DEFAULTS[session.client]?.hardPercent ?? 80;
+  const claudeState = (s, stopped, counted) => {
     const activity = s.runtime?.activity;
     if (!s.runtime?.connected) return 'offline';
     // As on the management page: a maintenance that stopped on a problem waits for the user too.
-    if (['waiting_permission', 'waiting_input'].includes(activity) || stopped(s)) return 'waiting';
+    if (['waiting_permission', 'waiting_input'].includes(activity) || stopped) return 'waiting';
     if (activity === 'quota_limited') return 'limited';
     return activity === 'running' || countsAsWorking({ client: 'claude', monitoring: { runtime: s.runtime } }, counted) ? 'working' : 'idle';
   };
-  const sessions = async () => {
-    const counted = await backgroundWorking(), cutoff = Date.now() - 30 * 24 * 3600e3;
-    return snapshots().filter(s => s.runtime?.connected || Date.parse(s.session.updatedAt || 0) > cutoff)
-      .map(s => ({ id: s.session.id, name: s.session.name || '未命名会话', folder: basename(String(s.session.cwd || '').replaceAll('\\', '/')), state: state(s, counted), updatedAt: s.session.updatedAt ?? null,
-        percent: s.usage?.usedPercent ?? s.runtime?.usage?.usedPercent ?? null, model: s.runtime?.model ?? null, maintaining: Boolean(store.activeCycle(s.session)) && !stopped(s), stopped: stopped(s), threshold: threshold(s.session) }))
-      .sort((a, b) => (a.state === 'offline') - (b.state === 'offline') || String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 200);
-  };
+  const arrangement = new Arrangement({ store, groups, claudeState, threshold, discover: () => service.sessions({ directories: store.directories(), maxAgeMs: 15000 }),
+    onChange: async (type, device, id) => { await record(type, device, null); publish('groups', { id }); } });
+  const sessions = async ({ all = false } = {}) => arrangement.sessions({ all, counted: await backgroundWorking() });
   const find = id => { const found = snapshots().find(s => s.session.id === id)?.session; if (!found) throw new Error('找不到这个会话。'); return found; };
   const record = (type, device, session) => settings.audit({ type, device: device.id, session }).catch(() => {});
   const alerts = new Alerts({ samples, backgroundWorking, wanted: () => settings.enabled && settings.devices.some(d => d.alerts), onAlert: alert => api.alert(alert), onClosed: alert => api.alertClosed(alert), onIsland: rows => api.island(rows) });
+  // A maintenance as its card on the management page shows it, with the same choices.
+  const cycleView = s => {
+    const cycle = s && service.publicCycle(store.activeCycle(s.session)); if (!cycle) return null;
+    const view = maintenanceView(cycle, s.runtime ?? {});
+    return { id: cycle.id, state: cycle.state, title: view.title, description: view.description, hint: view.actionHint ?? null, stages: view.stages, index: view.index, waits: view.paused || Boolean(view.primary), primary: view.primary, more: maintenanceChoices(cycle, view) };
+  };
+  // What Plexus adds to a session's status. It is asked for with every piece of
+  // streamed text, so it is worked out again only after a change or two seconds.
+  const extras = new Map(); let changes = 0;
+  const extra = (id, runtime) => {
+    const known = extras.get(id); if (known && known.runtime === runtime && known.changes === changes && Date.now() - known.at < 2000) return known.value;
+    const s = store.getSnapshot({ client: 'claude', id }), queue = s ? store.queueStates().get(sessionKey(s.session)) || {} : {};
+    const value = { autoCompact: Boolean(s) && store.getPolicy(s.session)?.enabled === true, threshold: s ? threshold(s.session) : null, cycle: cycleView(s),
+      waitingMessages: Object.values(queue).reduce((sum, n) => sum + n, 0), heldMessages: queue.held ?? 0, connected: runtime?.connected === true };
+    extras.delete(id); extras.set(id, { runtime, changes, at: Date.now(), value }); while (extras.size > 16) extras.delete(extras.keys().next().value);
+    return value;
+  };
   const api = new PhoneApi({
-    sessions,
+    sessions, arrangement,
     alerts: { since: mark => alerts.since(mark), mark: n => alerts.mark(n), want: async (device, on) => { await settings.setAlerts(device.id, on); if (on && !alerts.states) await alerts.check(); } },
     about: () => ({ computer: host.name, plexus: version, modes: REMOTE_MODES }),
     open: id => ({ transcript: async () => (await service.adapters.claude.find(id))?.transcriptPath ?? null, statImpl: async file => (await stat(file)).size,
       connect: options.openLive ? () => options.openLive(id) : () => openLive(id),
-      extra: runtime => { const s = snapshots().find(x => x.session.id === id), cycle = s && service.publicCycle(store.activeCycle(s.session)), policy = s && store.getPolicy(s.session);
-        return { autoCompact: policy?.enabled === true, threshold: s ? threshold(s.session) : null, cycle: cycle ? { id: cycle.id, state: cycle.state, title: maintenanceView(cycle, runtime ?? {}).title } : null, waitingMessages: s ? Object.values(store.queueStates().get('claude:' + id) || {}).reduce((sum, n) => sum + n, 0) : 0, connected: runtime?.connected === true }; } }),
+      extra: runtime => extra(id, runtime) }),
     maintenance: {
       async compact(id, device) { const session = find(id); await record('compact', device, id); await controller.startNow(session); publish('management', { client: 'claude', id }); return { status: 'started' }; },
       async stop(id, device) { const cycle = store.activeCycle(find(id)); if (!cycle) throw new Error('这个会话没有在整理上下文。'); await record('stop-compact', device, id); await controller.cancel(cycle.id, true); publish('management', { client: 'claude', id }); return { status: 'stopped' }; },
+      async act(id, cycleId, action, device) {
+        const session = find(id); if (store.activeCycle(session)?.id !== cycleId) throw new Error('这次整理已经有了变化，请看最新的状态。');
+        await record('maintenance-' + action, device, id); await controller.act(cycleId, action); publish('management', { client: 'claude', id }); return {};
+      },
+      async held(id, action, count, device) {
+        const session = find(id); await record('held-' + action, device, id);
+        if (action === 'send') { const keys = store.releaseHeld(session); await Promise.all(keys.map(key => service.mailbox.drain(key))); }
+        else for (const message of store.discardAllHeld(session, count)) publish('message', { id: message });
+        publish('management', { client: 'claude', id }); return {};
+      },
+      async restart(input, device) {
+        store.restartConfirmation.decide(input); await record('restart-' + input.action, device, null); publish('management', { restart: true });
+        if (input.action === 'end') for (const key of store.readyTargets()) void service.mailbox.drain(key);
+      },
       async auto(id, enabled, device) { const session = find(id); await record(enabled ? 'auto-compact-on' : 'auto-compact-off', device, id); store.savePolicy(session, { enabled, mode: 'automatic' }); publish('management', { client: 'claude', id }); return { enabled }; },
     },
   });
@@ -80,6 +109,6 @@ export async function createRemote({ root, version, store, service, monitor, con
   return {
     status: () => host.status(),
     async perform({ action, ...input }) { if (!Object.hasOwn(perform, action)) throw new Error('不支持的远程控制操作。'); const result = await perform[action](input); return { ...(result?.pairing ? result : {}), remote: host.status() }; },
-    start: () => host.start(), changed() { api.changed(); alerts.changed(); }, message: event => alerts.message(event), close() { alerts.close(); api.close(); host.close(); }, host, api, alerts,
+    start: () => host.start(), changed() { changes++; api.changed(); alerts.changed(); }, message: event => alerts.message(event), close() { alerts.close(); api.close(); host.close(); }, host, api, alerts,
   };
 }

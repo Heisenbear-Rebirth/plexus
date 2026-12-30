@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../app_state.dart';
 import '../link/computer_link.dart';
 import '../session_model.dart';
 import 'composer.dart';
 import 'icons.dart';
+import 'maintenance.dart';
+import 'motion.dart';
 import 'permission_card.dart';
 import 'plexus_sheet.dart';
 import 'theme.dart';
@@ -23,18 +27,23 @@ class SessionPage extends StatefulWidget {
   State<SessionPage> createState() => _SessionPageState();
 }
 
-class _SessionPageState extends State<SessionPage> {
+class _SessionPageState extends State<SessionPage> with SingleTickerProviderStateMixin {
   late final SessionModel _model = SessionModel(widget.link, widget.session['id'] as String);
   final ScrollController _scroll = ScrollController();
   final TextEditingController _text = TextEditingController();
   final Key _center = UniqueKey();
   final Map<String, DateTime?> _times = {};
   // The end of the conversation stays in view until the user scrolls away.
-  bool _following = true;
+  bool _following = true, _asked = false;
+  // How far short of the end the view still is, on its way there.
+  final Spring _lag = Spring(duration: .42);
+  late final Ticker _glide;
+  Duration _last = Duration.zero;
 
   @override
   void initState() {
     super.initState();
+    _glide = createTicker(_step);
     _model.addListener(_changed);
     widget.app?.nowViewing(_model.id);
   }
@@ -44,6 +53,7 @@ class _SessionPageState extends State<SessionPage> {
     if (widget.app?.viewing == _model.id) widget.app?.nowViewing(null);
     _model.removeListener(_changed);
     _model.dispose();
+    _glide.dispose();
     _scroll.dispose();
     _text.dispose();
     super.dispose();
@@ -51,23 +61,61 @@ class _SessionPageState extends State<SessionPage> {
 
   void _changed() {
     if (!mounted) return;
+    // The keyboard goes as the question comes, not after it.
+    final asks = _model.canAct && _model.list('permissions').isNotEmpty;
+    if (asks && !_asked) FocusManager.instance.primaryFocus?.unfocus();
+    _asked = asks;
     setState(() {});
     if (_following) _toEnd();
   }
 
-  void _toEnd({bool animate = false}) => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!mounted || !_scroll.hasClients) return;
-    final end = _scroll.position.maxScrollExtent;
-    if (animate && !MediaQuery.disableAnimationsOf(context)) {
-      unawaited(_scroll.animateTo(end, duration: const Duration(milliseconds: 320), curve: easeOut));
-    } else if ((_scroll.offset - end).abs() > .5) {
-      _scroll.jumpTo(end);
-    }
+  // While the end is followed, the list keeps it in view by itself as it
+  // grows; this is for getting there.
+  void _toEnd({bool glide = false}) => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !_scroll.hasClients || _glide.isActive) return;
+    final position = _scroll.position, left = position.maxScrollExtent - position.pixels;
+    if (left.abs() <= .5) return;
+    if (!glide || MediaQuery.disableAnimationsOf(context)) return _scroll.jumpTo(position.maxScrollExtent);
+    _lag
+      ..offset = math.min(left, position.viewportDimension)
+      ..speed = 0;
+    _last = Duration.zero;
+    unawaited(_glide.start().orCancel.then((_) {}, onError: (_) {}));
   });
+
+  void _follow() {
+    if (_following) return;
+    setState(() => _following = true);
+    _toEnd(glide: true);
+  }
+
+  void _step(Duration elapsed) {
+    _lag.step((elapsed - _last).inMicroseconds / 1e6);
+    _last = elapsed;
+    if (_scroll.hasClients) _scroll.jumpTo(math.max(_scroll.position.minScrollExtent, _scroll.position.maxScrollExtent - _lag.offset));
+    if (_lag.still) _glide.stop();
+  }
+
+  void _grabbed() {
+    _glide.stop();
+    _lag.stop();
+  }
+
+  /// Something was opened or closed by hand: it stays under the finger.
+  bool _hold(HoldPlace _) {
+    if (!_following) return true;
+    _grabbed();
+    setState(() => _following = false);
+    Timer(const Duration(milliseconds: 500), () {
+      if (mounted && _scroll.hasClients && !_following && _scroll.position.extentAfter < 48) setState(() => _following = true);
+    });
+    return true;
+  }
 
   bool _scrolled(ScrollNotification n) {
     if (n.metrics.axis != Axis.vertical || n.depth != 0) return false;
-    if (n is ScrollUpdateNotification || n is ScrollEndNotification) {
+    if (n is ScrollStartNotification && n.dragDetails != null) _grabbed();
+    if (!_glide.isActive && (n is ScrollUpdateNotification || n is ScrollEndNotification)) {
       final near = n.metrics.extentAfter < 48;
       if (near != _following) setState(() => _following = near);
       if (n.metrics.extentBefore < 900 && _model.hasOlder) unawaited(_model.loadOlder());
@@ -92,7 +140,12 @@ class _SessionPageState extends State<SessionPage> {
     final item = _model.item(keys[index]), step = TranscriptItem.isStep(item);
     bool neighbour(int i) => step && i >= 0 && i < keys.length && TranscriptItem.isStep(_model.item(keys[i]));
     final day = _day(keys, index);
-    return TranscriptItem(key: ValueKey(keys[index]), item: item, model: _model, railAbove: neighbour(index - 1) && day == null, railBelow: neighbour(index + 1), dayLabel: day);
+    return Unfold(
+      key: ValueKey(keys[index]),
+      enter: _model.isFresh(keys[index]),
+      gone: _model.isLeaving(keys[index]),
+      child: TranscriptItem(item: item, model: _model, railAbove: neighbour(index - 1) && day == null, railBelow: neighbour(index + 1), dayLabel: day),
+    );
   }
 
   @override
@@ -103,32 +156,35 @@ class _SessionPageState extends State<SessionPage> {
         titleSpacing: 0,
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(widget.session['name'] as String, maxLines: 1, overflow: TextOverflow.ellipsis),
-          Text(_subtitle(), style: Theme.of(context).textTheme.bodySmall!.merge(c.meta).copyWith(height: 1.3), maxLines: 1, overflow: TextOverflow.ellipsis),
+          SoftText(_subtitle(), style: Theme.of(context).textTheme.bodySmall!.merge(c.meta).copyWith(height: 1.3)),
         ]),
         actions: [IconButton(tooltip: 'Plexus', icon: Icon(Icons.more_horiz_rounded, color: c.quiet), onPressed: _plexus), const SizedBox(width: 4)],
       ),
       body: SafeArea(
         top: false,
-        child: Column(children: [
-          Expanded(child: _model.loading || _model.error != null && _model.isEmpty ? _placeholder(c) : _transcript(c)),
-          if (limit != null) _LimitBanner(limit),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: easeOut,
-            alignment: Alignment.bottomCenter,
-            child: AnimatedSwitcher(
+        child: LayoutBuilder(builder: (context, box) => Column(children: [
+          Expanded(child: _model.loading || _model.error != null && _model.isEmpty ? _placeholder(c) : Appear(child: _transcript(c))),
+          Presence(child: limit == null ? null : _LimitBanner(limit)),
+          Presence(child: _waits ? MaintenanceBanner(text: widget.app?.restartOf(_model.id) != null ? '重启后等你确认是否接续' : '整理上下文需要你处理', onTap: _plexus) : null),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: box.maxHeight),
+            child: Unfold(child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
               switchInCurve: easeOut,
+              layoutBuilder: (current, previous) => Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
               transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: SlideTransition(position: Tween(begin: const Offset(0, .08), end: Offset.zero).animate(animation), child: child)),
               child: permissions.isNotEmpty && _model.canAct
-                  ? PermissionCard(key: ValueKey(permissions.first['id']), card: permissions.first, model: _model, waiting: permissions.length - 1)
-                  : Composer(key: const ValueKey('composer'), model: _model, text: _text, onContext: _plexus),
-            ),
+                  ? PermissionCard(key: ValueKey(permissions.first['id']), card: permissions.first, model: _model, waiting: permissions.length - 1, room: box.maxHeight)
+                  : Composer(key: const ValueKey('composer'), model: _model, text: _text, onContext: _plexus, onSend: _follow),
+            )),
           ),
-        ]),
+        ])),
       ),
     );
   }
+
+  /// Something of Plexus itself waits for the user, not a question of Claude.
+  bool get _waits => (_model.status['cycle'] as Map?)?['waits'] == true || widget.app?.restartOf(_model.id) != null;
 
   String _subtitle() {
     final folder = widget.session['folder'] as String? ?? '';
@@ -137,7 +193,8 @@ class _SessionPageState extends State<SessionPage> {
       LinkState.connecting => '正在连接…',
       LinkState.signedOut || LinkState.rejected || LinkState.closed => '已断开',
       LinkState.online => switch (_model.status['mode']) {
-        'live' => _model.list('permissions').isNotEmpty ? '等你确认' : _model.busy ? '工作中' : (_model.status['backgroundTasks'] as int? ?? 0) > 0 ? '后台任务运行中' : '空闲',
+        _ when _waits => '等你处理',
+        'live' => _model.list('permissions').isNotEmpty ? '等你确认' : (_model.status['cycle'] as Map?)?['title'] as String? ?? (_model.busy ? '工作中' : (_model.status['backgroundTasks'] as int? ?? 0) > 0 ? '后台任务运行中' : '空闲'),
         'outdated' => '只能查看，重开面板后可操作',
         'not-allowed' => '只能查看，目录未允许连接',
         'offline' => '未在电脑上打开',
@@ -154,12 +211,16 @@ class _SessionPageState extends State<SessionPage> {
   );
 
   Widget _transcript(PanelColors c) {
-    final keys = [..._model.earlier, ..._model.latest], split = _model.earlier.length;
+    final keys = [..._model.earlier, ..._model.latest, for (final prompt in _model.sending) if (prompt['queued'] != true) prompt['k'] as String], split = _model.earlier.length;
+    final places = {for (final (index, key) in keys.indexed) key: index};
     return Stack(children: [
-      NotificationListener<ScrollNotification>(
+      NotificationListener<HoldPlace>(
+        onNotification: _hold,
+        child: NotificationListener<ScrollNotification>(
         onNotification: _scrolled,
         child: CustomScrollView(
           controller: _scroll,
+          physics: FollowPhysics(lag: () => _following ? _lag.offset : null),
           center: _center,
           // Older pages grow upwards from here and new items downwards, so
           // neither moves what is being read.
@@ -167,16 +228,17 @@ class _SessionPageState extends State<SessionPage> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
             if (_model.hasOlder) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(20), child: Center(child: WorkingDots(color: c.quiet)))),
-            SliverList.builder(itemCount: split, itemBuilder: (_, i) => _item(keys, split - 1 - i)),
-            SliverList.builder(key: _center, itemCount: keys.length - split, itemBuilder: (_, i) => _item(keys, split + i)),
+            SliverList.builder(itemCount: split, itemBuilder: (_, i) => _item(keys, split - 1 - i), findChildIndexCallback: (key) => switch (places[(key as ValueKey).value]) { final int at when at < split => split - 1 - at, _ => null }),
+            SliverList.builder(key: _center, itemCount: keys.length - split, itemBuilder: (_, i) => _item(keys, split + i), findChildIndexCallback: (key) => switch (places[(key as ValueKey).value]) { final int at when at >= split => at - split, _ => null }),
             SliverToBoxAdapter(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                if (_model.busy && _model.list('permissions').isEmpty) WorkingLine(model: _model),
+                Presence(child: _model.busy && _model.list('permissions').isEmpty ? WorkingLine(model: _model) : null),
                 QueuedMessages(model: _model, onEdit: (text) => _text.text = [text, _text.text].where((t) => t.isNotEmpty).join('\n')),
                 const SizedBox(height: 20),
               ]),
             ),
           ],
+        ),
         ),
       ),
       // Text fades out above the message box instead of being cut off.
@@ -197,10 +259,7 @@ class _SessionPageState extends State<SessionPage> {
                 label: '回到底部',
                 radius: 20,
                 scale: .92,
-                onTap: () {
-                  setState(() => _following = true);
-                  _toEnd(animate: true);
-                },
+                onTap: _follow,
                 child: Container(width: 40, height: 40, alignment: Alignment.center, decoration: BoxDecoration(color: c.raised, shape: BoxShape.circle, border: Border.all(color: c.hairlineStrong), boxShadow: const [BoxShadow(color: Color(0x26000000), blurRadius: 12, offset: Offset(0, 3))]), child: PanelGlyph(PanelIcon.caretDown, size: 18, color: c.ink)),
               ),
             ),
@@ -210,7 +269,7 @@ class _SessionPageState extends State<SessionPage> {
     ]);
   }
 
-  void _plexus() => showPanelSheet<void>(context, (_) => PlexusSheet(model: _model));
+  void _plexus() => showPanelSheet<void>(context, (_) => PlexusSheet(model: _model, app: widget.app));
 }
 
 String dayLabel(DateTime day) {

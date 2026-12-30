@@ -5,6 +5,7 @@ import { SessionView } from './session-view.mjs';
 // command, opens a file by name or reaches an address the phone chooses.
 const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACTIONS = new Set(['send', 'send-now', 'take-back', 'interrupt', 'answer', 'mode', 'model', 'effort']);
+const DECISIONS = new Set(['reconcile', 'retry', 'restart-current', 'cancel-release', 'cancel-hold']);
 const EXPLAIN = { invalid_request: '这个操作无效。', invalid_text: '消息是空的，或者太长。', not_ready: '会话还没准备好，请稍后再试。', not_queued: '这条消息已经不在队列里。', unsupported: '这个版本的 Claude Code 不支持该操作。',
   already_answered: '这个请求已经处理过了。', unconfirmed: '没有收到 Claude 的确认，请看会话里的实际结果。', rejected: 'Claude 拒绝了这个操作。', failed: '操作失败。', request_id_reused: '操作编号重复。' };
 const LIST_MS = 1000;
@@ -12,7 +13,8 @@ const LIST_MS = 1000;
 export class PhoneApi {
   // `sessions()` lists the sessions; `open(id)` gives what a SessionView needs;
   // `maintenance` holds Plexus's own actions.
-  constructor({ sessions, open, maintenance, about, alerts }) { Object.assign(this, { sessions, open, maintenance, about, alerts }); this.views = new Map(); this.phones = new Set(); }
+  // `arrangement` holds the directories and the user's groups.
+  constructor({ sessions, open, maintenance, about, alerts, arrangement }) { Object.assign(this, { sessions, open, maintenance, about, alerts, arrangement }); this.views = new Map(); this.phones = new Set(); }
   connect({ device, send, close }) { const phone = new PhoneConnection(this, { device, send, close }); this.phones.add(phone); return phone; }
   view(id) {
     let view = this.views.get(id);
@@ -28,7 +30,7 @@ export class PhoneApi {
 }
 
 class PhoneConnection {
-  constructor(api, { device, send, close }) { Object.assign(this, { api, device, send, disconnect: close }); this.watching = new Set(); this.listing = this.alerting = false; this.lastList = ''; this.inFlight = 0; }
+  constructor(api, { device, send, close }) { Object.assign(this, { api, device, send, disconnect: close }); this.watching = new Set(); this.listing = this.alerting = this.all = false; this.lastList = ''; this.lastLayout = null; this.inFlight = 0; }
   push(event) { try { this.send(event); } catch { this.disconnect(); } }
   receive(message) {
     const { id, op, ...input } = message ?? {};
@@ -39,9 +41,12 @@ class PhoneConnection {
     Promise.resolve().then(() => { if (!run) throw new Error('手机应用的版本较新，请先更新电脑上的 Plexus。'); return run.call(this, input); })
       .then(result => this.push({ id, result: result ?? {} }), error => this.push({ id, error: error?.message || '操作失败。' })).finally(() => { this.inFlight--; });
   }
-  async list() { return this.api.sessions(); }
+  async list() { return this.api.sessions({ all: this.all }); }
+  layout() { const layout = this.api.arrangement.layout(); this.lastLayout = JSON.stringify(layout); return layout; }
+  pushLayout() { if (this.lastLayout === null) return; const before = this.lastLayout, layout = this.layout(); if (this.lastLayout !== before) this.push({ ev: 'layout', layout }); }
   async pushList() {
     try {
+      this.pushLayout();
       const sessions = await this.list(); if (!this.listing) return;
       if (!this.differences) { const text = JSON.stringify(sessions); if (text !== this.lastList) { this.lastList = text; this.push({ ev: 'sessions', sessions }); } return; }
       // Only the rows that changed. A session at work writes all the time; that alone is not news.
@@ -57,12 +62,19 @@ class PhoneConnection {
 
 const OPERATIONS = {
   about() { return this.api.about(); },
-  async sessions({ differences }) {
-    this.listing = true; this.differences = differences === true;
+  // `all` adds the sessions of other programs, which a phone can see but not open.
+  async sessions({ differences, all }) {
+    this.listing = true; this.differences = differences === true; this.all = all === true;
     const sessions = await this.list(); this.lastList = this.differences ? '' : JSON.stringify(sessions); this.rows = new Map(sessions.map(s => [s.id, s])); this.order = sessions.map(s => s.id); return { sessions };
   },
   // The app went to the background: only alerts are worth waking the phone for.
   rest() { this.listing = false; },
+  // Directories, groups and what waits for consent after a restart. Kept up to date like the list.
+  layout() { return this.layout(); },
+  async 'group-save'({ group, revision, name, members }) { await this.api.arrangement.save({ id: group, revision, name, members }, this.device); return this.layout(); },
+  async 'group-remove'({ group, revision }) { await this.api.arrangement.remove({ id: group, revision }, this.device); return this.layout(); },
+  async 'group-order'({ ids }) { await this.api.arrangement.reorder({ ids }, this.device); return this.layout(); },
+  async restart({ bootId, items, action }) { await this.api.maintenance.restart({ bootId, items, action }, this.device); return this.layout(); },
   // `mark` is where the phone is up to; without one, nothing counts as missed.
   async alerts({ on, mark }) {
     if (typeof on !== 'boolean') throw new Error(EXPLAIN.invalid_request);
@@ -84,12 +96,16 @@ const OPERATIONS = {
     const view = this.watched(session);
     if (!ACTIONS.has(action)) throw new Error(EXPLAIN.invalid_request);
     if (!view.act) throw new Error('这个会话的面板需要重开一次，才能从手机操作。');
+    if (action === 'send' && /^\s*\/(clear|reset|new)(\s|$)/.test(input.text)) throw new Error('清空会话会换成一个新会话，手机跟不过去。请在电脑上清空。');
     const result = await view.act({ action, requestId: SESSION.test(request || '') ? request : randomUUID(), device: this.device.name, ...input });
     if (result.error) throw new Error(EXPLAIN[result.error] ?? '操作失败。');
     return result;
   },
   // Plexus's own actions.
   async compact({ session }) { this.watched(session); return this.api.maintenance.compact(session, this.device); },
+  // What the user decides about a maintenance that stopped; `cycle` is the one shown on the phone.
+  async maintenance({ session, cycle, action }) { this.watched(session); if (!DECISIONS.has(action)) throw new Error(EXPLAIN.invalid_request); return this.api.maintenance.act(session, cycle, action, this.device); },
+  async held({ session, action, count }) { this.watched(session); if (!['send', 'discard'].includes(action)) throw new Error(EXPLAIN.invalid_request); return this.api.maintenance.held(session, action, count, this.device); },
   async 'stop-compact'({ session }) { this.watched(session); return this.api.maintenance.stop(session, this.device); },
   async 'auto-compact'({ session, enabled }) { this.watched(session); if (typeof enabled !== 'boolean') throw new Error(EXPLAIN.invalid_request); return this.api.maintenance.auto(session, enabled, this.device); },
 };

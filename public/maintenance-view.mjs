@@ -66,6 +66,12 @@ export function maintenanceView(cycle, runtime = {}) {
   return { ...view, title: '维护需要确认', description, primary: { action: canRetry ? 'retry' : 'reconcile',
     label: canRetry ? index === 0 ? '继续保存进度' : '继续恢复任务' : '检查并继续' } };
 }
+// The less common choices, below the one the view suggests.
+export function maintenanceChoices(cycle, view) {
+  const again = view.paused && ['writing_handoff', 'restoring'].includes(cycle.previousState) && view.primary?.action !== 'retry';
+  return [...(again ? [{ action: 'retry', label: cycle.previousState === 'writing_handoff' ? '重新请求保存进度' : '重新请求恢复任务' }] : []),
+    { action: 'cancel-release', label: '结束维护并发送待处理消息' }, { action: 'cancel-hold', label: '结束维护，待处理消息先不发' }];
+}
 export function maintenanceDiagnostic(session, cycle, runtime = {}) {
   // Deliberately select public support fields; never serialize the whole session.
   return { client: session.client, sessionId: session.id, cycleId: cycle.id, state: cycle.state, previousState: cycle.previousState,

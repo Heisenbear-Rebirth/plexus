@@ -7,6 +7,7 @@ import '../link/computer_link.dart';
 import '../session_model.dart';
 import 'beat.dart';
 import 'icons.dart';
+import 'motion.dart';
 import 'theme.dart';
 import 'transcript.dart';
 import 'widgets.dart';
@@ -27,10 +28,11 @@ String effortName(String? effort) => switch (effort) { 'xhigh' => 'Extra high', 
 /// The message box with the panel's footer: commands, context, model, cache
 /// countdown, mode, and send or stop.
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.model, required this.text, required this.onContext});
+  const Composer({super.key, required this.model, required this.text, required this.onContext, this.onSend});
   final SessionModel model;
   final TextEditingController text;
   final VoidCallback onContext;
+  final VoidCallback? onSend;
   @override
   State<Composer> createState() => _ComposerState();
 }
@@ -69,8 +71,9 @@ class _ComposerState extends State<Composer> {
     HapticFeedback.lightImpact();
     setState(() => _sending = true);
     widget.text.clear();
+    widget.onSend?.call();
     try {
-      await model.act('send', {'text': text});
+      await model.send(text);
     } on LinkException catch (e) {
       // Give the text back, in front of anything typed since.
       if (mounted) {
@@ -302,9 +305,17 @@ class _ComposerState extends State<Composer> {
       return _tell(e.message);
     }
     if (!mounted) return;
-    final picked = await showPanelSheet<String>(context, (context) => _CommandList(commands));
-    if (picked == null) return;
-    widget.text.value = TextEditingValue(text: '/$picked ', selection: TextSelection.collapsed(offset: picked.length + 2));
+    final picked = await showPanelSheet<Json>(context, (context) => _CommandList(commands));
+    if (picked == null || !mounted) return;
+    final name = picked['name'] as String, typed = widget.text.text.trim();
+    // As in the panel, picking runs it. One that takes words waits for them.
+    if (name == 'model' || name == 'effort') return _pickModel();
+    if (typed.isEmpty && (picked['hint'] as String? ?? '').isEmpty) {
+      widget.text.text = '/$name';
+      return _send();
+    }
+    final text = '/$name $typed';
+    widget.text.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
     _focus.requestFocus();
   }
 }
@@ -390,6 +401,9 @@ class _CommandListState extends State<_CommandList> {
   Widget build(BuildContext context) {
     final c = PanelColors.of(context), q = _filter.toLowerCase();
     final shown = widget.commands.where((x) => (x['name'] as String).toLowerCase().contains(q)).toList()..addAll(q.isEmpty ? const [] : widget.commands.where((x) => !(x['name'] as String).toLowerCase().contains(q) && (x['description'] as String).toLowerCase().contains(q)));
+    // Claude's own commands come before skills, unless the panel is too old to tell them apart.
+    final own = shown.where((x) => x['builtin'] == true).toList(), rest = shown.where((x) => x['builtin'] != true).toList(), told = own.isNotEmpty && rest.isNotEmpty;
+    final rows = <Object>[if (told) 'Commands', ...own, if (told) 'Skills', ...rest];
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -398,12 +412,23 @@ class _CommandListState extends State<_CommandList> {
           child: ListView.builder(
             shrinkWrap: true,
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-            itemCount: shown.length,
-            itemBuilder: (context, i) => Pressable(
-              scale: .99,
-              onTap: () => Navigator.pop(context, shown[i]['name'] as String),
-              child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('/${shown[i]['name']}', style: c.code.copyWith(fontWeight: FontWeight.w600, color: c.strong)), if ((shown[i]['description'] as String).isNotEmpty) Text(shown[i]['description'] as String, style: c.secondary, maxLines: 2, overflow: TextOverflow.ellipsis)])),
-            ),
+            itemCount: rows.length + 1,
+            itemBuilder: (context, i) {
+              if (i == rows.length) return Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 4), child: Text(shown.isEmpty ? '没有匹配的命令。' : '会打开窗口的命令，例如 /status、/memory、/permissions，只能在电脑上使用。', style: c.meta));
+              if (rows[i] case final String title) return Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 4), child: Text(title, style: c.secondary.copyWith(fontWeight: FontWeight.w600)));
+              final command = rows[i] as Json, hint = command['hint'] as String? ?? '', description = command['description'] as String? ?? '';
+              return Pressable(
+                scale: .99,
+                onTap: () => Navigator.pop(context, command),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text.rich(TextSpan(children: [TextSpan(text: '/${command['name']}', style: c.code.copyWith(fontWeight: FontWeight.w600, color: c.strong)), if (hint.isNotEmpty) TextSpan(text: '  $hint', style: c.meta)]), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    if (description.isNotEmpty) Text(description, style: c.secondary, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ]),
+                ),
+              );
+            },
           ),
         ),
       ]),
@@ -439,15 +464,15 @@ class _QueuedMessagesState extends State<QueuedMessages> {
 
   @override
   Widget build(BuildContext context) {
-    final c = PanelColors.of(context), queue = widget.model.list('queue'), usable = widget.model.status['queueActions'] == true && widget.model.canAct, asking = widget.model.list('permissions').isNotEmpty;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    final c = PanelColors.of(context), queue = [...widget.model.list('queue'), ...widget.model.sending.where((prompt) => prompt['queued'] == true)], usable = widget.model.status['queueActions'] == true && widget.model.canAct, asking = widget.model.list('permissions').isNotEmpty;
+    return LiveColumn(children: [
       for (final (index, entry) in queue.indexed)
         UserBubble(
           key: ValueKey(entry['uuid']),
           item: entry,
           queued: true,
-          actions: _doing[entry['uuid']] != null || !usable
-              ? Padding(padding: const EdgeInsets.only(top: 3, right: 6, bottom: 5), child: Text(_doing[entry['uuid']] ?? 'Queued', style: c.meta))
+          actions: _doing[entry['uuid']] != null || !usable || entry['sending'] == true
+              ? Padding(padding: const EdgeInsets.only(top: 3, right: 6, bottom: 5), child: Text(_doing[entry['uuid']] ?? (entry['sending'] == true ? 'Sending…' : 'Queued'), style: c.meta))
               : Row(mainAxisSize: MainAxisSize.min, children: [
                   GlyphButton(PanelIcon.trash, label: 'Remove from queue', size: 16, extent: 38, onTap: () => _run(entry, 'Removing…', 'take-back')),
                   if ((entry['images'] as int? ?? 0) == 0) GlyphButton(PanelIcon.edit, label: 'Edit', size: 16, extent: 38, onTap: () => _run(entry, 'Moving…', 'take-back', edit: true)),

@@ -4,6 +4,7 @@
 
 - `lib/link/`：中继登录、端到端加密（Noise_IKpsk2，与电脑端 `src/remote/noise.mjs` 使用同一组公开测试向量核对）、配对和自动重连。
 - `lib/session_model.dart`：一个会话的内容。电脑端只发送差异。
+- `lib/ui/motion.dart`：动效。内容的出现、消失和高度变化都用弹簧，列表末尾在同一帧内跟随，所以新内容不会让已有内容跳动；系统关闭动画时只做淡入淡出。
 - `lib/ui/`：界面。会话内容按 VS Code 里 Claude Code 面板的新外观绘制；各工具显示什么文字由电脑端决定（`src/remote/present.mjs`），Claude Code 新增工具时一般不需要更新应用。
 
 ```

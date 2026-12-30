@@ -52,12 +52,12 @@ export function startMcp({ root, client } = {}) {
       if (request.method === 'initialize' && /^opencode(?:$|[-_ /])/i.test(request.params?.clientInfo?.name || '')) nativeOpenCode = true;
       if (nativeOpenCode) {
         const instructions = 'OpenCode 使用原生 Plexus 插件的 plexus_send_message 和 plexus_context_checkpoint。此共享 MCP 不提供 OpenCode 工具，避免覆盖原生工具及其会话身份。';
-        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.10.0' }, instructions });
+        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.11.0' }, instructions });
         if (request.method === 'tools/list') return respond(request.id, { tools: [] });
         if (request.method === 'tools/call') throw new Error(instructions);
       }
       if (client === 'grok') {
-        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.10.0' }, instructions: grokInstructions });
+        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.11.0' }, instructions: grokInstructions });
         if (request.method === 'ping') return respond(request.id, {});
         if (request.method === 'tools/list') return respond(request.id, { tools: [grokSendTool, grokInterfaceTool] });
         if (request.method === 'tools/call') {
@@ -76,7 +76,7 @@ export function startMcp({ root, client } = {}) {
       // Antigravity names the calling conversation in each call's _meta; the
       // service checks it with Antigravity before using it as the sender.
       if (client === 'antigravity') {
-        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.10.0' }, instructions: antigravityInstructions });
+        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.11.0' }, instructions: antigravityInstructions });
         if (request.method === 'ping') return respond(request.id, {});
         if (request.method === 'tools/list') return respond(request.id, { tools: [sendMessageTool, sessionInterfaceTool] });
         if (request.method === 'tools/call') {
@@ -95,7 +95,7 @@ export function startMcp({ root, client } = {}) {
       // Claude Desktop chat: send, and read its own inbox. It has no
       // maintenance cycle and no session interface.
       if (client === 'desktop') {
-        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.10.0' }, instructions: desktopInstructions });
+        if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.11.0' }, instructions: desktopInstructions });
         if (request.method === 'ping') return respond(request.id, {});
         if (request.method === 'tools/list') return respond(request.id, { tools: [sendMessageTool, checkMessagesTool] });
         if (request.method === 'tools/call') {
@@ -114,7 +114,7 @@ export function startMcp({ root, client } = {}) {
           return respond(request.id, { content: [{ type: 'text', text: JSON.stringify(result) }], isError: ['failed', 'undelivered'].includes(result.status) });
         }
       }
-      if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.10.0' }, instructions: client === 'claude' ? claudeInstructions(await backgroundTasksOn(root)) : BASE_INSTRUCTIONS });
+      if (request.method === 'initialize') return respond(request.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'plexus', version: '0.11.0' }, instructions: client === 'claude' ? claudeInstructions(await backgroundTasksOn(root)) : BASE_INSTRUCTIONS });
       if (request.method === 'ping') return respond(request.id, {});
       if (request.method === 'tools/list') return respond(request.id, { tools: client === 'claude' ? [sendMessageTool, checkpointTool, sessionInterfaceTool, backgroundTasksTool(await backgroundTasksOn(root))] : [sendMessageTool, checkpointTool, sessionInterfaceTool] });
       if (request.method === 'tools/call') {

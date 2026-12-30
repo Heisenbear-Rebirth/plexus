@@ -174,6 +174,10 @@ export function presentMessages(messages, state = { busy: false, waitingFor: nul
   const answers = new Map();
   for (const m of messages) if (m.type === 'user' && Array.isArray(m.message.content)) { const results = m.message.content.filter(b => b?.type === 'tool_result');
     for (const b of results) answers.set(b.tool_use_id, { error: b.is_error, text: blockText(b.content), result: results.length === 1 ? m.result ?? null : null }); }
+  // A text is known by its message and its place in it, however it was read: live
+  // or from the transcript. The first message may have lost its beginning.
+  const texts = new Map(), places = new Map(), first = messages.find(m => m.type === 'assistant' && !m.parent), whole = first !== messages[0];
+  for (const m of messages) if (m.type === 'assistant' && !m.parent && m.message.id && (whole || m.message.id !== first.message.id)) for (const block of Array.isArray(m.message.content) ? m.message.content : []) { const at = places.get(m.message.id) ?? 0; places.set(m.message.id, at + 1); if (block.type === 'text') texts.set(block, `${m.message.id}:${at}`); }
   const items = [], hiddenAgent = id => { const a = answers.get(id); return a ? a.result?.isAsync || a.result?.status === 'async_launched' : false; };
   let reads = null;
   const push = item => { reads = null; items.push(item); };
@@ -193,7 +197,7 @@ export function presentMessages(messages, state = { busy: false, waitingFor: nul
     const blocks = Array.isArray(m.message.content) ? m.message.content : [];
     blocks.forEach((block, i) => {
       const k = (m.key ?? m.uuid) + (blocks.length > 1 ? `:${i}` : '');
-      if (block.type === 'text' && block.text.trim() && !m.parent) return push(m.apiError ? { k, t: 'note', kind: 'error', text: block.text } : { k, t: 'text', text: block.text, at: m.at });
+      if (block.type === 'text' && block.text.trim() && !m.parent) return push(m.apiError ? { k, t: 'note', kind: 'error', text: block.text } : { k: m.key ?? texts.get(block) ?? k, t: 'text', text: block.text, at: m.at });
       if (block.type === 'thinking' && !m.parent) {
         // Short thoughts without text are left out, as in the panel, unless nothing follows them.
         const last = !state.busy && !messages.slice(index + 1).some(x => x.type === 'assistant' && !x.parent);
@@ -202,16 +206,29 @@ export function presentMessages(messages, state = { busy: false, waitingFor: nul
       }
       if (block.type !== 'tool_use' || HIDDEN.has(block.name)) return;
       const item = { ...toolItem(block, answers.get(block.id), state), ...(m.parent ? { agent: true } : {}) };
-      // Successful reads in a row share one line.
-      if (block.name === 'Read' && item.state === 'done' && reads) { reads.subject += `, ${item.subject}`; delete reads.status; return; }
-      push(item); if (block.name === 'Read' && item.state === 'done') reads = item;
+      // Reads in a row share one line, unless one goes wrong. One that is under
+      // way is there already, so no line comes only to go again.
+      const read = block.name === 'Read' && ['done', 'running'].includes(item.state);
+      if (read && reads) { reads.subject += `, ${item.subject}`; if (item.state === 'running') reads.state = 'running'; delete reads.status; return; }
+      push(item); if (read) reads = item;
     });
   });
   return items;
 }
-// The block being written. A tool call appears when complete, because half an
-// input is not valid; a thought is shown in the working line instead.
+// The block being written. A thought is shown in the working line instead.
 export const presentPartial = p => p.type === 'text' && p.text.trim() ? { k: `${p.id}:${p.index}`, t: 'text', text: p.text, live: true } : null;
+// A tool call whose input takes long to write. Half an input is not valid, so
+// as in the panel only the file and the number of lines so far are shown. The
+// row has the key of the call it becomes.
+const WRITING = { Write: 'Writing the file…', Edit: 'Writing the change…', Bash: 'Writing the command…', PowerShell: 'Writing the command…' };
+export const WRITING_AFTER_MS = 2000;
+export const isWriting = p => p.type === 'tool_use' && Object.hasOwn(WRITING, p.name);
+export function presentWriting(p, { plan = false } = {}) {
+  const files = p.name === 'Write' || p.name === 'Edit', lines = p.name === 'Edit' ? 0 : (p.text.match(/\\[\s\S]/g) ?? []).filter(escape => escape === '\\n').length;
+  let path = ''; try { path = files && !plan ? JSON.parse(/^\s*\{\s*"file_path"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(p.text)?.[1] ?? '""') : ''; } catch { /* not a whole string yet */ }
+  const word = WRITING[p.name], far = lines ? `${plural(lines, 'line')} so far` : '', named = Boolean(path);
+  return { k: p.toolId, t: 'tool', name: p.name, state: 'writing', subject: named ? fileName(path) : far && p.name === 'Write' ? '' : word, ...(named ? { extra: folder(path) } : {}), ...(far || named ? { note: far || word } : {}) };
+}
 
 export function fullText(messages, key) {
   for (const m of messages) for (const b of Array.isArray(m.message?.content) ? m.message.content : []) if (b?.type === 'tool_use' && b.id === key) {

@@ -6,8 +6,11 @@ import '../app_state.dart';
 import '../link/computer_link.dart';
 import '../link/pairing.dart';
 import '../session_model.dart';
+import 'arrange.dart';
 import 'icons.dart';
 import 'login_page.dart';
+import 'maintenance.dart';
+import 'motion.dart';
 import 'scan_page.dart';
 import 'session_page.dart';
 import 'settings_page.dart';
@@ -26,7 +29,8 @@ class _HomePageState extends State<HomePage> {
   bool _pairing = false;
   String? _error;
   String _filter = '';
-  bool _all = false;
+  // Lists that show their closed sessions too.
+  final Set<String> _all = {};
 
   AppState get app => widget.app;
 
@@ -126,7 +130,7 @@ class _HomePageState extends State<HomePage> {
       child: Row(children: [
         AnimatedContainer(duration: const Duration(milliseconds: 240), width: 8, height: 8, decoration: BoxDecoration(color: tone, shape: BoxShape.circle)),
         const SizedBox(width: 8),
-        Flexible(child: Text('${app.computer!.name} · $text', style: c.secondary, overflow: TextOverflow.ellipsis)),
+        Flexible(child: SoftText('${app.computer!.name} · $text', style: c.secondary)),
         if (app.computers.length > 1) Pressable(label: '切换电脑', onTap: _switch, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13), child: Text('切换', style: c.body.copyWith(color: c.plexus)))),
       ]),
     );
@@ -139,13 +143,38 @@ class _HomePageState extends State<HomePage> {
     ]),
   );
 
+  void _tap(Json session) => opensHere(session) ? _open(session) : notify(ScaffoldMessenger.of(context), session['missing'] == true ? '这个会话在电脑上没有找到' : '${clientName(session['client'])} 会话只能在电脑上操作');
+
   List<Widget> _sessions(PanelColors c, List<Json> sessions, ComputerLink link) {
-    final q = _filter.trim().toLowerCase(), found = sessions.where((s) => q.isEmpty || '${s['name']} ${s['folder']}'.toLowerCase().contains(q)).toList();
-    List<Json> of(Set<String> states) => found.where((s) => states.contains(s['state'])).toList();
-    final offline = of({'offline'}), shown = _all || q.isNotEmpty ? offline : offline.take(5).toList();
-    final groups = [('等你处理', of({'waiting'})), ('工作中', of({'working'})), ('空闲', of({'idle'})), ('等待额度恢复', of({'limited'})), ('没有打开', shown)].where((g) => g.$2.isNotEmpty);
-    if (sessions.isEmpty) return [SliverFillRemaining(hasScrollBody: false, child: Center(child: Text('还没有 Claude 会话。', style: c.body.copyWith(color: c.quiet))))];
+    final live = link.state == LinkState.online || link.state == LinkState.connecting, view = app.layout == null ? 'state' : app.view;
+    final q = _filter.trim().toLowerCase(), found = sessions.where((s) => q.isEmpty || '${s['name']} ${s['folder']} ${s['client'] ?? ''}'.toLowerCase().contains(q)).toList();
+    if (sessions.isEmpty) return [SliverFillRemaining(hasScrollBody: false, child: Center(child: Text('还没有会话。', style: c.body.copyWith(color: c.quiet))))];
+    // Which way the views lie next to each other, for the way they come in.
+    final at = _views.keys.toList().indexOf(view), from = Offset(at > _shownAt ? 24 : at < _shownAt ? -24 : 0, 0);
+    _shownAt = at;
+    SessionRow row(Json session, {bool folder = true}) => SessionRow(key: ValueKey(session['id']), session: session, live: live, folder: folder, onTap: () => _tap(session));
+    final waiting = found.where((s) => s['state'] == 'waiting').toList(), nothing = Padding(key: const ValueKey('nothing'), padding: const EdgeInsets.all(40), child: Text('没有匹配的会话。', textAlign: TextAlign.center, style: c.body.copyWith(color: c.quiet)));
+    final attention = waiting.isEmpty ? null : SessionSection(key: const ValueKey('waiting'), title: '等你处理', count: waiting.length, tone: c.attention, rows: [for (final s in waiting) row(s)]);
+    final List<Widget> content;
+    if (view == 'groups') {
+      final byAddress = {for (final s in sessions) addressOf(s): s}, groups = q.isEmpty ? app.groups : [for (final g in app.groups) if ('${g['name']}'.toLowerCase().contains(q) || (g['members'] as List).any((m) => found.contains(byAddress[(m as Map)['address']]))) g];
+      content = [
+        SliverToBoxAdapter(child: LiveColumn(children: [?attention, if (groups.isEmpty) q.isNotEmpty ? nothing : Padding(key: const ValueKey('none'), padding: const EdgeInsets.fromLTRB(40, 48, 40, 8), child: Text('为同一个目标，把几个会话放在一起。', textAlign: TextAlign.center, style: c.body.copyWith(color: c.quiet)))])),
+        GroupsSliver(app: app, groups: groups, sessions: byAddress, live: live, movable: q.isEmpty && link.state == LinkState.online, onOpen: _tap),
+        if (q.isEmpty) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(gutter, 20, gutter, 0), child: Group(margin: EdgeInsets.zero, note: app.groups.length > 1 ? '长按分组或会话可以调整顺序。' : null, children: [GroupRow(title: '新建分组', color: c.plexus, onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => GroupPage(app: app))))]))),
+      ];
+    } else {
+      final sections = view == 'directories' ? _directories(found, q, row) : _states(found, q, row);
+      content = [SliverToBoxAdapter(child: Appear(key: ValueKey(view), from: from, child: LiveColumn(children: [?attention, ...sections, if (waiting.isEmpty && sections.isEmpty) nothing])))];
+    }
     return [
+      if (app.layout != null)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(gutter, 10, gutter, 0),
+            child: Container(padding: const EdgeInsets.all(4), decoration: BoxDecoration(color: c.fillControl, borderRadius: BorderRadius.circular(15)), child: Choice(options: _views, value: view, onChanged: app.setView)),
+          ),
+        ),
       if (sessions.length > 8)
         SliverToBoxAdapter(
           child: Padding(
@@ -153,16 +182,56 @@ class _HomePageState extends State<HomePage> {
             child: TextField(onChanged: (v) => setState(() => _filter = v), autocorrect: false, style: c.body.copyWith(fontSize: 16, height: 1.25), decoration: InputDecoration(hintText: '搜索会话', isDense: true, filled: true, fillColor: c.fillControl, prefixIcon: Icon(Icons.search_rounded, size: 20, color: c.quiet), prefixIconConstraints: const BoxConstraints(minWidth: 40), contentPadding: const EdgeInsets.symmetric(vertical: 11), enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none))),
           ),
         ),
-      if (groups.isEmpty) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(40), child: Text('没有匹配的会话。', textAlign: TextAlign.center, style: c.body.copyWith(color: c.quiet)))),
-      for (final (title, list) in groups)
-        SliverToBoxAdapter(
-          child: Group(title: title, children: [
-            for (final session in list) SessionRow(key: ValueKey(session['id']), session: session, live: link.state == LinkState.online || link.state == LinkState.connecting, onTap: () => _open(session)),
-            if (title == '没有打开' && shown.length < offline.length) GroupRow(title: '显示全部 ${offline.length} 个', color: c.plexus, onTap: () => setState(() => _all = true)),
-          ]),
-        ),
+      SliverToBoxAdapter(child: Presence(child: app.restarts.isEmpty ? null : _restarts(c))),
+      ...content,
     ];
   }
+
+  static const Map<String, String> _views = {'state': '状态', 'directories': '目录', 'groups': '分组'};
+  int _shownAt = 0;
+
+  List<Widget> _states(List<Json> found, String q, SessionRow Function(Json) row) {
+    List<Json> of(String state) => found.where((s) => s['state'] == state).toList();
+    // Closed sessions of other programs are of no use here; their directory still lists them.
+    final offline = of('offline').where(opensHere).toList(), shown = _all.contains('') || q.isNotEmpty ? offline : offline.take(5).toList();
+    return [
+      for (final (state, title) in const [('working', '工作中'), ('idle', '空闲'), ('limited', '等待额度恢复')])
+        if (of(state) case final rows when rows.isNotEmpty) SessionSection(key: ValueKey(state), title: title, count: rows.length, rows: [for (final s in rows) row(s)]),
+      if (shown.isNotEmpty) SessionSection(key: const ValueKey('offline'), title: '没有打开', rows: [for (final s in shown) row(s), if (shown.length < offline.length) _more('', offline.length)]),
+    ];
+  }
+
+  List<Widget> _directories(List<Json> found, String q, SessionRow Function(Json, {bool folder}) row) => [
+    for (final directory in app.directories)
+      if ((directory['members'] as List).toSet() case final members)
+        if (found.where((s) => members.contains(addressOf(s))).toList() case final rows when rows.isNotEmpty || q.isEmpty)
+          _directory(directory, rows, q, row),
+  ];
+
+  Widget _directory(Json directory, List<Json> rows, String q, SessionRow Function(Json, {bool folder}) row) {
+    final id = directory['id'] as String, key = 'directory:$id', folded = q.isEmpty && app.folded.contains(key), open = rows.where((s) => s['state'] != 'offline').toList(), closed = rows.where((s) => s['state'] == 'offline').toList();
+    final shown = [...open, ..._all.contains(id) || q.isNotEmpty ? closed : closed.take(3)];
+    return SessionSection(
+      key: ValueKey(key),
+      title: directory['name'] as String,
+      count: rows.isEmpty ? null : rows.length,
+      folded: folded,
+      onFold: () => app.fold(key, !folded),
+      empty: '最近 30 天没有会话。',
+      rows: [for (final s in shown) row(s, folder: s['folder'] != directory['name']), if (shown.length < rows.length) _more(id, rows.length)],
+    );
+  }
+
+  Widget _more(String key, int count) => GroupRow(key: ValueKey('more:$key'), title: '显示全部 $count 个', color: PanelColors.of(context).plexus, onTap: () => setState(() => _all.add(key)));
+
+  Widget _restarts(PanelColors c) => SessionSection(
+    title: 'Plexus 重启后等你确认接续',
+    tone: c.attention,
+    rows: [
+      for (final item in app.restarts) GroupRow(key: ValueKey(item['id']), title: item['name'] as String, detail: '${item['work']}${item['connected'] == true ? '' : ' · 会话还没有打开'}', chevron: true, onTap: () => askToContinue(context, app, [item])),
+      if (app.restarts.length > 1) GroupRow(key: const ValueKey('all'), title: '一起处理这 ${app.restarts.length} 个', color: c.plexus, onTap: () => askToContinue(context, app, app.restarts)),
+    ],
+  );
 
   Widget _welcome(PanelColors c) => Scaffold(
     appBar: AppBar(backgroundColor: Colors.transparent, actions: [TextButton(onPressed: _pairing ? null : app.logout, child: Text('退出登录', style: c.body.copyWith(color: c.quiet))), const SizedBox(width: 8)]),
@@ -184,58 +253,6 @@ class _HomePageState extends State<HomePage> {
       ),
     ),
   );
-}
-
-class SessionRow extends StatelessWidget {
-  const SessionRow({super.key, required this.session, required this.onTap, this.live = true});
-  final Json session;
-
-  /// False when this is only what was last known.
-  final bool live;
-  final VoidCallback onTap;
-
-  static String ago(String? at) {
-    final time = DateTime.tryParse(at ?? '');
-    if (time == null) return '';
-    final d = DateTime.now().difference(time);
-    return d.inMinutes < 1 ? '刚刚' : d.inHours < 1 ? '${d.inMinutes} 分钟前' : d.inDays < 1 ? '${d.inHours} 小时前' : '${d.inDays} 天前';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = PanelColors.of(context), state = session['state'] as String, percent = (session['percent'] as num?)?.toDouble();
-    final sign = switch (state) {
-      'waiting' => Container(width: 10, height: 10, decoration: BoxDecoration(color: c.attention, shape: BoxShape.circle, boxShadow: [BoxShadow(color: c.attention.withValues(alpha: .3), spreadRadius: 3.5)])),
-      'working' => WorkingDots(color: c.working, size: 18, still: !live),
-      'limited' => PanelGlyph(PanelIcon.warning, size: 16, color: c.warning),
-      _ => Container(width: 8, height: 8, decoration: BoxDecoration(shape: BoxShape.circle, color: state == 'idle' ? c.success : null, border: state == 'idle' ? null : Border.all(color: c.dotRest, width: 1.5))),
-    };
-    return Pressable(
-      onTap: onTap,
-      scale: 1,
-      radius: 0,
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 200),
-        opacity: live ? 1 : .5,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
-          child: Row(children: [
-            SizedBox(width: 30, child: Align(alignment: Alignment.centerLeft, child: sign)),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(session['name'] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: c.body.copyWith(fontSize: 16, height: 1.35, fontWeight: FontWeight.w500, color: c.strong)),
-                const SizedBox(height: 1),
-                Text([session['folder'], if (session['maintaining'] == true) '正在整理上下文' else if (session['stopped'] == true) '整理上下文没有完成' else if (state == 'waiting') '等你确认或回答' else ago(session['updatedAt'] as String?)].where((t) => '$t'.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: c.secondary),
-              ]),
-            ),
-            if (percent != null) Padding(padding: const EdgeInsets.only(left: 10), child: Semantics(label: '上下文 ${percent.round()}%', child: ContextRing(percent: percent, size: 20, color: percent >= (session['threshold'] as num? ?? 80) ? c.attention : c.plexus, track: c.ink.withValues(alpha: .13)))),
-            const SizedBox(width: 6),
-            PanelGlyph(PanelIcon.caretRight, size: 14, color: c.quiet.withValues(alpha: .6)),
-          ]),
-        ),
-      ),
-    );
-  }
 }
 
 class _AskToNotify extends StatelessWidget {

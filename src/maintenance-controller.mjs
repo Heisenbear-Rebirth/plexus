@@ -435,6 +435,14 @@ export class MaintenanceController {
       await this.service.mailbox?.drain(sessionKey(cycle.session)); this.onUpdate(cycle.session);
     }
   }
+  // What the user can decide about a maintenance, from any of the pages.
+  async act(id, action) {
+    if (action === 'retry') return this.retry(id);
+    if (action === 'restart-current') return this.restartFromCurrent(id);
+    if (action === 'reconcile') return this.reconcile(id);
+    if (action === 'cancel-release' || action === 'cancel-hold') return this.cancel(id, action === 'cancel-release');
+    throw new Error('未知的维护操作。');
+  }
   async cancel(id, releaseMessages) {
     const cycle = this.store.cycle(id); if (!cycle || ['completed', 'cancelled'].includes(cycle.state)) throw new Error('该流程已结束。');
     (await readAccessPolicy()).assert(cycle.session.cwd);

@@ -12,7 +12,7 @@ import { createContextRing, updateContextRing, fillContextRing, countTo, retarge
 import { attachSliderMotion } from './slider-motion.mjs';
 import { attachGlassSegmented } from './glass-segmented.mjs';
 import { enableReorder } from './reorder.mjs';
-let { maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = await import('./maintenance-view.mjs');
+let { maintenanceView, maintenanceChoices, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = await import('./maintenance-view.mjs');
 import { usageView, addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking, claudeAttachHint } from './ui-state.mjs';
 const $ = id => document.getElementById(id);
 setupMotion();
@@ -43,7 +43,7 @@ const activity = s => s.missing ? 'offline' : s.monitoring?.runtime?.connected &
 const connected = s => !s.missing && sessionConnected(s, { directory: state.directories.find(d => d.id === s.directoryIds?.[0]), codex: state.codex, online: state.online });
 async function refreshMaintenanceView(revision = String(Date.now())) {
   const next = await import('./maintenance-view.mjs?revision=' + encodeURIComponent(revision));
-  ({ maintenanceView, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = next);
+  ({ maintenanceView, maintenanceChoices, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = next);
   // Replace display rules in the open page without losing prompt drafts,
   // pending form edits, navigation or restart-consent selections.
   for (const card of state.cards.values()) card.signature = null;
@@ -378,8 +378,7 @@ function refreshCards(){
       if(view.primary)panel.append(run(view.primary.action,view.primary.label));
       panel.append(progress);
       const options=el('details','maintenance-options session-disclosure');options.dataset.renderKey='options:'+c.id;options.append(el('summary','','更多操作'));
-      if(view.paused&&['writing_handoff','restoring'].includes(c.previousState)&&view.primary?.action!=='retry')options.append(run('retry',c.previousState==='writing_handoff'?'重新请求保存进度':'重新请求恢复任务'));
-      options.append(run('cancel-release','结束维护并发送待处理消息'),run('cancel-hold','结束维护，待处理消息先不发'));panel.append(options);
+      options.append(...maintenanceChoices(c,view).map(choice=>run(choice.action,choice.label)));panel.append(options);
       const details=el('details','maintenance-details session-disclosure'),diagnostic=maintenanceDiagnostic(session,c,r);details.dataset.renderKey='diagnostic:'+c.id;details.append(el('summary','','诊断详情'));
       if(c.reason)details.append(el('p','cycle-reason',c.reason));if(c.lastReceiptIssue)details.append(el('p','cycle-reason','最近一次确认：'+c.lastReceiptIssue.reason));
       details.append(button('复制诊断信息','text-button',()=>copy(JSON.stringify(diagnostic,null,2))),el('pre','diagnostic-data',JSON.stringify(diagnostic,null,2)));panel.append(details);

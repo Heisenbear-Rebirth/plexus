@@ -34,6 +34,10 @@ class SessionModel extends ChangeNotifier {
   List<String> earlier = [];
   /// Items that came in while it is open.
   List<String> latest = [];
+  final Map<String, DateTime> _arrived = {};
+  final Set<String> _leaving = {};
+  /// Prompts on their way, shown at once under the key they will come back with.
+  final Map<String, Json> _sending = {};
   Json status = {};
   Json? _cursor;
   bool loading = true, loadingOlder = false;
@@ -41,7 +45,12 @@ class SessionModel extends ChangeNotifier {
   Duration _clock = Duration.zero;
   bool _opened = false, _disposed = false;
 
-  Json item(String key) => _items[key]!;
+  Json item(String key) => _items[key] ?? _sending[key]!;
+  List<Json> get sending => _sending.values.toList();
+  /// Came in just now, as opposed to being scrolled into view.
+  bool isFresh(String key) => _arrived[key]?.isAfter(DateTime.now().subtract(const Duration(milliseconds: 700))) ?? false;
+  /// No longer part of the session; it is folding away.
+  bool isLeaving(String key) => _leaving.contains(key);
   bool get hasOlder => _cursor != null;
   bool get isEmpty => earlier.isEmpty && latest.isEmpty;
   /// The computer's clock, which its times refer to.
@@ -68,17 +77,24 @@ class SessionModel extends ChangeNotifier {
     try {
       final result = await link.ask('open', {'session': id});
       if (_disposed) return;
-      final items = (result['items'] as List).cast<Json>();
-      _items
-        ..clear()
-        ..addEntries(items.map((i) => MapEntry(i['k'] as String, i)));
-      earlier = [for (final i in items) i['k'] as String];
-      latest = [];
-      status = (result['status'] as Map).cast<String, dynamic>();
-      _cursor = (result['cursor'] as Map?)?.cast<String, dynamic>();
+      final items = (result['items'] as List).cast<Json>(), keys = [for (final i in items) i['k'] as String], cursor = (result['cursor'] as Map?)?.cast<String, dynamic>();
       _clock = DateTime.fromMillisecondsSinceEpoch(result['now'] as int).difference(DateTime.now());
       loading = false;
       error = null;
+      if (keys.isNotEmpty && earlier.contains(keys.first)) {
+        // After an interruption: what is known stays, and what is new joins it.
+        if (earlier.first == keys.first) _cursor = cursor;
+        return _patch({'set': items, 'order': keys, 'status': result['status']});
+      }
+      _items
+        ..clear()
+        ..addEntries(items.map((i) => MapEntry(i['k'] as String, i)));
+      earlier = keys;
+      latest = [];
+      _arrived.clear();
+      _leaving.clear();
+      status = (result['status'] as Map).cast<String, dynamic>();
+      _cursor = cursor;
     } on LinkException catch (e) {
       if (_disposed) return;
       loading = false;
@@ -107,12 +123,49 @@ class SessionModel extends ChangeNotifier {
       // Older pages are not in the computer's list; they stay in front.
       final first = earlier.indexWhere(known.contains), pages = first < 0 ? earlier : earlier.sublist(0, first), before = earlier.toSet();
       final split = keys.lastIndexWhere(before.contains) + 1;
+      final now = DateTime.now(), old = latest, had = {...before, ...old};
       earlier = [...pages, ...keys.take(split)];
       latest = keys.sublist(split);
+      final fresh = latest.where((key) => !had.contains(key) && !_sending.containsKey(key)).toList();
+      // After a long absence it is all simply there.
+      for (final key in fresh.length > 12 ? const <String>[] : fresh) {
+        _arrived[key] = now;
+      }
+      // One that is gone keeps its place until it has folded away.
+      var after = 0;
+      for (final key in old) {
+        final at = latest.indexOf(key);
+        if (at >= 0) {
+          after = at + 1;
+          _leaving.remove(key);
+        } else if (_items.containsKey(key)) {
+          latest.insert(after++, key);
+          if (_leaving.add(key)) _later(500, () => _drop(key));
+        }
+      }
       final shown = {...earlier, ...latest};
       _items.removeWhere((key, _) => !shown.contains(key));
     }
     if (patch['status'] case final Map<dynamic, dynamic> next) status = next.cast<String, dynamic>();
+    final queued = {for (final entry in list('queue')) entry['uuid']};
+    _sending.removeWhere((key, _) => _items.containsKey(key) || queued.contains(key));
+    notifyListeners();
+  }
+
+  final Set<Timer> _timers = {};
+  void _later(int ms, VoidCallback run) {
+    if (_disposed) return;
+    late final Timer timer;
+    _timers.add(timer = Timer(Duration(milliseconds: ms), () {
+      _timers.remove(timer);
+      run();
+    }));
+  }
+
+  void _drop(String key) {
+    if (_disposed || !_leaving.remove(key)) return;
+    latest = latest.where((k) => k != key).toList();
+    _items.remove(key);
     notifyListeners();
   }
 
@@ -138,6 +191,27 @@ class SessionModel extends ChangeNotifier {
   }
 
   Future<Json> act(String action, [Map<String, Object?> input = const {}]) => link.ask('act', {'session': id, 'action': action, 'request': newRequestId(), ...input});
+
+  /// Sends a prompt. It is on screen from the first moment; Claude's own record
+  /// takes its place, because the request's number becomes the prompt's.
+  Future<void> send(String text) async {
+    final key = newRequestId();
+    _sending[key] = {'k': key, 't': 'user', 'text': text.trim(), 'uuid': key, 'sending': true, 'queued': busy};
+    _arrived[key] = DateTime.now();
+    notifyListeners();
+    try {
+      await act('send', {'text': text, 'request': key});
+      // It may come back under another prompt it was merged with.
+      _later(12000, () => _forget(key));
+    } on LinkException {
+      _forget(key);
+      rethrow;
+    }
+  }
+
+  void _forget(String key) {
+    if (_sending.remove(key) != null && !_disposed) notifyListeners();
+  }
   Future<Json> plexus(String op, [Map<String, Object?> input = const {}]) => link.ask(op, {'session': id, ...input});
   Future<Json> detail(String key) => link.ask('detail', {'session': id, 'key': key});
   Future<List<Json>> commands() async => ((await link.ask('commands', {'session': id}))['commands'] as List).cast<Json>();
@@ -145,6 +219,9 @@ class SessionModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final timer in _timers) {
+      timer.cancel();
+    }
     link.removeListener(_linkChanged);
     unawaited(_events.cancel());
     if (link.state == LinkState.online && _opened) unawaited(link.ask('close', {'session': id}).then((_) {}, onError: (_) {}));

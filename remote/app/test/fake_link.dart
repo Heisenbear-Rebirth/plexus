@@ -91,6 +91,9 @@ class FakeLink extends ComputerLink {
   /// What the computer answers to `alerts`; null for one that does not know it.
   Json? alerts = {'mark': 'r:0', 'missed': <Json>[], 'island': <Json>[]};
   List<Json> listed = [];
+
+  /// Directories and groups; null for a computer that does not know them.
+  Json? layout;
   List<String> get asked => [for (final (op, _) in calls) op];
 
   static Json get baseStatus => {
@@ -115,15 +118,19 @@ class FakeLink extends ComputerLink {
 
   @override
   Future<Json> ask(String op, [Map<String, Object?> input = const {}]) async {
+    // These two belong to the request itself; the computer would hang up.
+    if (input.containsKey('id') || input.containsKey('op')) throw StateError('$op: a field has the name of the request’s own');
     calls.add((op, input));
     if (failure != null && op == 'act') throw failure!;
     if (op == 'alerts' && alerts == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
+    if (['layout', 'group-save', 'group-remove', 'group-order', 'restart'].contains(op) && layout == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     return switch (op) {
       'open' => {'items': items, 'cursor': null, 'status': status, 'now': DateTime.now().millisecondsSinceEpoch},
-      'commands' => {'commands': [{'name': 'compact', 'description': 'Free up context', 'hint': ''}, {'name': 'review', 'description': 'Review the changes', 'hint': ''}]},
+      'commands' => {'commands': [{'name': 'compact', 'description': 'Free up context', 'hint': '<instructions>', 'builtin': true}, {'name': 'model', 'description': 'Set the model', 'hint': '[<model>]', 'builtin': true}, {'name': 'usage', 'description': 'Show usage', 'hint': '', 'builtin': true}, {'name': 'review', 'description': 'Review the changes', 'hint': '', 'builtin': false}]},
       'detail' => {'in': 'npm test', 'out': List.generate(24, (i) => 'line $i').join('\n')},
       'alerts' => alerts!,
       'sessions' => {'sessions': listed},
+      'layout' || 'group-save' || 'group-remove' || 'group-order' || 'restart' => layout!,
       _ => <String, dynamic>{},
     };
   }

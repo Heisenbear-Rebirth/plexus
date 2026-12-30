@@ -1,9 +1,10 @@
 import { readPage } from './transcript-tail.mjs';
-import { presentMessages, presentPartial, presentPermission, presentLimit, presentRetry, fullText } from './present.mjs';
+import { presentMessages, presentPartial, presentWriting, isWriting, WRITING_AFTER_MS, presentPermission, presentLimit, presentRetry, fullText } from './present.mjs';
 
 // One session as a phone shows it: finished messages from the transcript, live
 // ones from the wrapper, both turned into the same display items. Phones that
 // watch the same session share one view. It reads nothing while nobody watches.
+const NOT_FOR_PHONES = new Set(['clear', 'workflow-launch-exec']);
 const LIVE_LIMIT = 400, POLL_MS = 1500, RETRY_MS = 4000, FLUSH_MS = 80;
 
 export class SessionView {
@@ -22,7 +23,7 @@ export class SessionView {
   }
   detach(phone) { if (this.phones.delete(phone) && !this.phones.size) this.stop(); }
   stop() {
-    this.generation++; this.starting = null; clearTimeout(this.flushTimer); clearTimeout(this.pollTimer); clearTimeout(this.retryTimer); this.flushTimer = null;
+    this.generation++; this.starting = null; clearTimeout(this.writingTimer); this.writingTimer = null; clearTimeout(this.flushTimer); clearTimeout(this.pollTimer); clearTimeout(this.retryTimer); this.flushTimer = null;
     this.abort?.close?.(); this.abort = null; this.onStop?.();
   }
   async start() {
@@ -95,13 +96,13 @@ export class SessionView {
         else if (old.kind === 'rate-limit') this.limit = old.info;
         else if (old.kind === 'system') this.system(old, last);
       this.partials = new Map(e.partials.filter(p => !p.parent).map(p => [p.key, p])); this.permissions = new Map(e.permissions.map(p => [p.id, p])); this.queue = new Map(e.queue.map(q => [q.uuid, q]));
-      this.turn = e.turnStartedAt; this.waited = 0; this.waiting(); this.thinking = this.partials.size && [...this.partials.values()].some(p => p.type === 'thinking') ? { startedAt: [...this.partials.values()].find(p => p.type === 'thinking').at, tokens: e.thinkingTokens } : null;
+      this.watchWriting(); this.turn = e.turnStartedAt; this.waited = 0; this.waiting(); this.thinking = this.partials.size && [...this.partials.values()].some(p => p.type === 'thinking') ? { startedAt: [...this.partials.values()].find(p => p.type === 'thinking').at, tokens: e.thinkingTokens } : null;
       return this.changed();
     }
     switch (e.kind) {
       case 'message': this.settle(e.message); this.add(e.message); break;
-      case 'block': if (!e.partial.parent) { this.partials.set(e.partial.key, { ...e.partial }); if (e.partial.type === 'thinking') this.thinking = { startedAt: e.partial.at, tokens: null }; } break;
-      case 'delta': { const p = this.partials.get(e.key); if (p) p.text += e.text; break; }
+      case 'block': if (!e.partial.parent) { this.partials.set(e.partial.key, { ...e.partial }); if (e.partial.type === 'thinking') this.thinking = { startedAt: e.partial.at, tokens: null }; if (isWriting(e.partial)) this.watchWriting(); } break;
+      case 'delta': { const p = this.partials.get(e.key); if (!p) return; p.text += e.text; if (p.type === 'tool_use') return; break; } // A call's input shows once a second, not with every piece.
       case 'block-end': { if (this.partials.get(e.key)?.type === 'thinking') this.thinking = null; this.partials.delete(e.key); break; }
       case 'turn': if (this.turn !== e.startedAt) { this.turn = e.startedAt; this.waited = 0; } break;
       case 'result': this.turn = null; this.thinking = null; this.retry = null; this.compacting = false; this.partials.clear(); this.version++; void this.readTail().then(() => this.changed()).catch(() => {}); break;
@@ -144,6 +145,17 @@ export class SessionView {
     }
   }
 
+  // The row of a call being written appears after two seconds and then keeps count once a second.
+  watchWriting() {
+    if (this.writingTimer) return;
+    const written = [...this.partials.values()].filter(isWriting); if (!written.length) return;
+    const wait = Math.min(...written.map(p => p.row ? 1000 : Math.max(0, p.at + WRITING_AFTER_MS - this.now())));
+    this.writingTimer = setTimeout(() => {
+      this.writingTimer = null; const plan = this.runtime?.permissionMode === 'plan';
+      for (const p of this.partials.values()) if (isWriting(p) && this.now() - p.at >= WRITING_AFTER_MS) p.row = presentWriting(p, { plan });
+      this.changed(); this.watchWriting();
+    }, wait); this.writingTimer.unref?.();
+  }
   // Only differences are sent, at most every FLUSH_MS.
   changed() { this.flushTimer ??= setTimeout(() => { this.flushTimer = null; this.flushNow(); }, FLUSH_MS); }
   flushNow() {
@@ -151,7 +163,7 @@ export class SessionView {
     const busy = this.busy(), waitingFor = this.permissions.values().next().value?.toolUseId ?? null, stamp = `${this.version}:${busy}:${waitingFor}`;
     // While text streams in, the finished part is not worked out again.
     if (this.finished?.stamp !== stamp) this.finished = { stamp, items: presentMessages(this.messages, { busy, waitingFor }).map(item => ({ item, text: JSON.stringify(item) })) };
-    const entries = [...this.finished.items, ...[...this.partials.values()].map(presentPartial).filter(Boolean).map(item => ({ item, text: null }))];
+    const entries = [...this.finished.items, ...[...this.partials.values()].map(p => p.row ?? presentPartial(p)).filter(Boolean).map(item => ({ item, text: item.t === 'text' ? null : JSON.stringify(item) }))];
     const set = [], append = [], order = entries.map(e => e.item.k), next = new Map();
     for (const entry of entries) {
       const { item } = entry, old = this.sent.get(item.k); next.set(item.k, entry);
@@ -195,7 +207,13 @@ export class SessionView {
       permissions: [...this.permissions.values()].map(p => presentPermission(p, { autoMode: model?.autoMode === true })), canAct: Boolean(this.act), ...this.extra(r),
     };
   }
-  commands() { return this.options.commands; }
+  // What can be typed after a slash. Claude also lists commands meant for its
+  // own servers and removed ones; clearing would end the session being watched.
+  commands() {
+    const own = this.options.commands.some(c => c.builtin !== undefined);
+    return this.options.commands.filter(c => !c.name.startsWith('__') && !NOT_FOR_PHONES.has(c.name) && !/^\(removed\)/i.test(c.description))
+      .map(({ name, description, hint, builtin }) => ({ name, description, hint, ...(own ? { builtin: builtin === true } : {}) })).sort((a, b) => a.name.localeCompare(b.name));
+  }
   async older(cursor) {
     if (!cursor || !Number.isSafeInteger(cursor.offset) || cursor.offset < 0 || cursor.want !== null && typeof cursor.want !== 'string' || !this.file) throw new Error('没有更早的内容。');
     const page = await this.readPageImpl(this.file, { cursor: { offset: cursor.offset, want: cursor.want } });

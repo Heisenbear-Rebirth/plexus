@@ -82,7 +82,7 @@ export class LiveFeed {
       if (Array.isArray(value?.models)) {
         this.models = value.models.slice(0, 40).map(m => ({ value: m.value, name: m.displayName, description: m.description, resolved: m.resolvedModel,
           efforts: m.supportsEffort && Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels : [], autoMode: m.supportsAutoMode === true }));
-        this.commands = (Array.isArray(value.commands) ? value.commands : []).slice(0, 400).map(c => ({ name: c.name, description: String(c.description || '').slice(0, 200), hint: String(c.argumentHint || '').slice(0, 100) }));
+        this.commands = (Array.isArray(value.commands) ? value.commands : []).slice(0, 400).map(c => ({ name: c.name, description: String(c.description || '').slice(0, 200), hint: String(c.argumentHint || '').slice(0, 100), builtin: c.builtin === true }));
         this.emit('options', { models: this.models, commands: this.commands }, false);
       }
       if (this.permissions.has(message.response?.request_id)) this.settlePermission(message.response.request_id);

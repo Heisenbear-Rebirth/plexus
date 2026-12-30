@@ -1,9 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../link/computer_link.dart';
 import '../session_model.dart';
 import 'icons.dart';
 import 'markdown_view.dart';
+import 'motion.dart';
 import 'text_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -89,7 +92,10 @@ class _UserBubbleState extends State<UserBubble> {
               if (command != null) Text(text.isEmpty ? command : '$command $text', style: style.copyWith(fontFamily: monoFont, fontWeight: FontWeight.w600)) else if (text.isNotEmpty) SelectableText(text, maxLines: long && !_open ? 3 : null, style: style, scrollPhysics: const NeverScrollableScrollPhysics()),
               if (long)
                 InkWell(
-                  onTap: () => setState(() => _open = !_open),
+                  onTap: () {
+                    const HoldPlace().dispatch(context);
+                    setState(() => _open = !_open);
+                  },
                   child: Padding(padding: const EdgeInsets.only(top: 4), child: Row(mainAxisSize: MainAxisSize.min, children: [Text(_open ? 'Show less' : 'Show more', style: c.meta), const SizedBox(width: 3), RotatedBox(quarterTurns: _open ? 2 : 0, child: PanelGlyph(PanelIcon.caretDown, size: 12, color: c.quiet, stroke: 1.67))])),
                 ),
             ]),
@@ -133,22 +139,44 @@ class DashedBorder extends CustomPainter {
 
 /// A row on the timeline: the dot, the rail to its neighbours, and the content.
 class _Step extends StatelessWidget {
-  const _Step({required this.above, required this.below, required this.child, this.color, this.hollow, this.ring});
+  const _Step({required this.above, required this.below, required this.child, this.color, this.hollow, this.ring, this.dashed});
   final bool above, below;
-  final Color? color, hollow, ring;
+  final Color? color, hollow, ring, dashed;
   final Widget child;
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    painter: _RailPainter(above: above, below: below, rail: PanelColors.of(context).rail, fill: color, hollow: hollow, ring: ring, center: 5 + MediaQuery.textScalerOf(context).scale(chatSize) * .75),
+  Widget build(BuildContext context) => TweenAnimationBuilder(
+    tween: _MarkTween(end: _Mark(color, hollow, ring, dashed)),
+    duration: const Duration(milliseconds: 220),
     child: Padding(padding: const EdgeInsets.fromLTRB(gutter + 20, 5, gutter, 5), child: child),
+    builder: (context, mark, child) => CustomPaint(painter: _RailPainter(above: above, below: below, rail: PanelColors.of(context).rail, mark: mark, center: 5 + MediaQuery.textScalerOf(context).scale(chatSize) * .75), child: child),
   );
 }
 
+/// The dot of a step. It changes from one state's look to the next's.
+@immutable
+class _Mark {
+  const _Mark(this.fill, this.hollow, this.ring, this.dashed);
+  final Color? fill, hollow, ring, dashed;
+  @override
+  bool operator ==(Object other) => other is _Mark && other.fill == fill && other.hollow == hollow && other.ring == ring && other.dashed == dashed;
+  @override
+  int get hashCode => Object.hash(fill, hollow, ring, dashed);
+}
+
+class _MarkTween extends Tween<_Mark> {
+  _MarkTween({super.end});
+  @override
+  _Mark lerp(double t) {
+    final a = begin!, b = end!;
+    return t >= 1 ? b : _Mark(Color.lerp(a.fill, b.fill, t), Color.lerp(a.hollow, b.hollow, t), Color.lerp(a.ring, b.ring, t), Color.lerp(a.dashed, b.dashed, t));
+  }
+}
+
 class _RailPainter extends CustomPainter {
-  const _RailPainter({required this.above, required this.below, required this.rail, required this.center, this.fill, this.hollow, this.ring});
+  const _RailPainter({required this.above, required this.below, required this.rail, required this.center, required this.mark});
   final bool above, below;
   final Color rail;
-  final Color? fill, hollow, ring;
+  final _Mark mark;
   final double center;
   @override
   void paint(Canvas canvas, Size size) {
@@ -157,13 +185,20 @@ class _RailPainter extends CustomPainter {
     if (above) canvas.drawLine(const Offset(x, 0), Offset(x, center - 10.5), line);
     if (below) canvas.drawLine(Offset(x, center + 10.5), Offset(x, size.height), line);
     final at = Offset(x, center);
-    if (ring != null) canvas.drawCircle(at, 6, Paint()..color = ring!);
-    if (fill != null) canvas.drawCircle(at, 3.5, Paint()..color = fill!);
-    if (hollow != null) canvas.drawCircle(at, 2.9, Paint()..color = hollow!..style = PaintingStyle.stroke..strokeWidth = 1.5);
+    final _Mark(:fill, :hollow, :ring, :dashed) = mark;
+    final stroke = Paint()..style = PaintingStyle.stroke..strokeWidth = 1.5;
+    if (ring != null) canvas.drawCircle(at, 6, Paint()..color = ring);
+    if (fill != null) canvas.drawCircle(at, 3.5, Paint()..color = fill);
+    if (hollow != null) canvas.drawCircle(at, 2.9, stroke..color = hollow);
+    if (dashed != null) {
+      for (var i = 0; i < 5; i++) {
+        canvas.drawArc(Rect.fromCircle(center: at, radius: 3.4), i * 2 * math.pi / 5, math.pi / 5, false, stroke..color = dashed);
+      }
+    }
   }
 
   @override
-  bool shouldRepaint(_RailPainter old) => old.above != above || old.below != below || old.fill != fill || old.hollow != hollow || old.ring != ring || old.center != center || old.rail != rail;
+  bool shouldRepaint(_RailPainter old) => old.above != above || old.below != below || old.mark != mark || old.center != center || old.rail != rail;
 }
 
 class ToolRow extends StatefulWidget {
@@ -180,6 +215,11 @@ class _ToolRowState extends State<ToolRow> {
 
   Json get item => widget.item;
   bool get _folds => item['fold'] == true;
+
+  void _toggle() {
+    const HoldPlace().dispatch(context);
+    setState(() => _open = !_open);
+  }
 
   Future<void> _full() async {
     final messenger = ScaffoldMessenger.of(context);
@@ -202,6 +242,7 @@ class _ToolRowState extends State<ToolRow> {
       'blocked' => (c.warning, null, null),
       'stopped' => (null, c.quiet, null),
       'background' => (null, c.brand, null),
+      'writing' => (null, null, null), // A dashed circle, as long as it is not whole.
       _ => (c.dotRest, null, null),
     };
     final status = _status(c), body = _folds && !_open ? null : _body(c);
@@ -221,9 +262,10 @@ class _ToolRowState extends State<ToolRow> {
       if (_folds) Padding(padding: const EdgeInsets.only(left: 3, top: 5), child: AnimatedRotation(turns: _open ? .25 : 0, duration: const Duration(milliseconds: 120), child: PanelGlyph(PanelIcon.caretRight, size: 12, color: c.quiet, stroke: 1.67))),
     ]);
     return _Step(
-      above: widget.above, below: widget.below, color: fill, hollow: hollow, ring: ring,
+      above: widget.above, below: widget.below, color: fill, hollow: hollow, ring: ring, dashed: state == 'writing' ? c.ink : null,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (_folds) InkWell(onTap: () => setState(() => _open = !_open), child: header) else header,
+        if (_folds) InkWell(onTap: _toggle, child: header) else header,
+        if (item['note'] case final String note) Text(note, style: c.secondary),
         ?body,
       ]),
     );
@@ -337,7 +379,11 @@ class _DiffViewState extends State<DiffView> {
         for (final row in rows.cast<List<dynamic>>()) _line(row, c, numbers),
         if (more > 0 || _all && widget.rows.length > widget.first + 3)
           InkWell(
-            onTap: () => folded ? setState(() => _all = true) : more > 0 ? widget.onMore?.call() : setState(() => _all = false),
+            onTap: () {
+              if (!folded && more > 0) return widget.onMore?.call();
+              const HoldPlace().dispatch(context);
+              setState(() => _all = folded);
+            },
             child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), child: Text(more == 0 ? 'Show less' : more == 1 ? '1 more line' : '$more more lines', style: c.meta)),
           )
         else
@@ -401,7 +447,7 @@ class _CompactedState extends State<_Compacted> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(gutter, 10, gutter, 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        InkWell(onTap: () => setState(() => _open = !_open), child: Row(children: [PanelGlyph(PanelIcon.info, size: 13, color: c.quiet), const SizedBox(width: 7), Flexible(child: Text(widget.item['text'] as String, style: c.secondary)), const SizedBox(width: 3), AnimatedRotation(turns: _open ? .25 : 0, duration: const Duration(milliseconds: 120), child: PanelGlyph(PanelIcon.caretRight, size: 12, color: c.quiet, stroke: 1.67))])),
+        InkWell(onTap: () { const HoldPlace().dispatch(context); setState(() => _open = !_open); }, child: Row(children: [PanelGlyph(PanelIcon.info, size: 13, color: c.quiet), const SizedBox(width: 7), Flexible(child: Text(widget.item['text'] as String, style: c.secondary)), const SizedBox(width: 3), AnimatedRotation(turns: _open ? .25 : 0, duration: const Duration(milliseconds: 120), child: PanelGlyph(PanelIcon.caretRight, size: 12, color: c.quiet, stroke: 1.67))])),
         if (_open) Padding(padding: const EdgeInsets.only(left: 20, top: 6), child: MarkdownView(summary.isEmpty ? 'Conversation was compacted to free up context.' : summary, quiet: true)),
       ]),
     );

@@ -38,7 +38,7 @@ export function briefMessage(message) {
     preview: text.slice(0, PREVIEW_CHARS), textLength: text.length, ...(message.error ? { error: message.error } : {}), ...(message.detail ? { detail: message.detail } : {}) };
 }
 
-const VERSION = '0.10.0';
+const VERSION = '0.11.0';
 
 export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1', defaultDirectory = root, adapters, runtimeFactory, startMonitoring = true, portFallback = false, onShutdown = () => {}, remoteOptions } = {}) {
   if (host !== '127.0.0.1') throw new Error('管理台仅允许监听 127.0.0.1。');
@@ -77,7 +77,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   let remote = null;
   const publish = (event, data) => {
     for (const response of streams) response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    if (event === 'management' || event === 'sessions') remote?.changed();
+    if (event === 'management' || event === 'sessions' || event === 'groups') remote?.changed();
   };
   // Codex messages go through `codex queue`, so the local Codex CLI is all a
   // Codex connection needs; sessions report their own state separately.
@@ -119,7 +119,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   };
   // Remote control is optional: a damaged settings file must not stop Plexus.
   try {
-    remote = await createRemote({ root, version: VERSION, store, service, monitor, controller, publish, samples: () => monitoringSamples(true), options: remoteOptions,
+    remote = await createRemote({ root, version: VERSION, store, service, monitor, controller, publish, groups, samples: () => monitoringSamples(true), options: remoteOptions,
       backgroundWorking: async () => (await readWrapperDirectories(root)).backgroundTasksWorking !== false });
   } catch (error) { store.warnings.push('远程控制不可用：' + error.message); }
   const scope = ids => {
@@ -307,11 +307,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
           return json(response, 200, { cycle: service.publicCycle(cycle) });
         }
         if (url.pathname === '/api/cycles/action') {
-          if (input.action === 'retry') await controller.retry(input.id);
-          else if (input.action === 'restart-current') await controller.restartFromCurrent(input.id);
-          else if (input.action === 'reconcile') await controller.reconcile(input.id);
-          else if (['cancel-release', 'cancel-hold'].includes(input.action)) await controller.cancel(input.id, input.action === 'cancel-release');
-          else throw new Error('未知的维护操作。');
+          await controller.act(input.id, input.action);
           return json(response, 200, { cycle: service.publicCycle(store.cycle(input.id)) });
         }
         if (url.pathname === '/api/messages/resolve') {

@@ -48,6 +48,14 @@ class AppState extends ChangeNotifier {
   PairingCode? pendingCode;
   ComputerLink? link;
   List<Json>? sessions;
+
+  /// Directories, groups and what waits after a restart, as on the computer;
+  /// null while unknown, or when its Plexus is too old to tell.
+  Json? layout;
+
+  /// How the list is arranged: by `state`, `directories` or `groups`.
+  String view = 'state';
+  Set<String> folded = {};
   StreamSubscription<Json>? _events;
   Timer? _pause;
 
@@ -74,6 +82,11 @@ class AppState extends ChangeNotifier {
   Timer? _offline;
 
   bool get signedIn => _token != null;
+  List<Json> _of(String key) => ((layout?[key] as List?) ?? const []).cast<Json>();
+  List<Json> get directories => _of('directories');
+  List<Json> get groups => _of('groups');
+  List<Json> get restarts => _of('restart');
+  Json? restartOf(String session) => restarts.where((r) => r['address'] == 'claude:$session').firstOrNull;
   Computer? get computer => computers.isEmpty ? null : computers[_selected.clamp(0, computers.length - 1)];
 
   Future<void> load() async {
@@ -96,6 +109,8 @@ class AppState extends ChangeNotifier {
     theme = ThemeMode.values.asNameMap()[saved['theme']] ?? ThemeMode.system;
     notify = saved['notify'] == true;
     askedNotify = saved['askedNotify'] == true;
+    view = saved['view'] as String? ?? 'state';
+    folded = {...((saved['folded'] as List?) ?? const []).cast<String>()};
     _mark = await phone.mark();
     phone.listen(check: (reason) async => link?.verify(moved: reason == 'moved'), open: _opened);
     loaded = true;
@@ -108,7 +123,7 @@ class AppState extends ChangeNotifier {
   Future<void> _save() => store.write('plexus', jsonEncode({
     'identity': base64Encode(_identity.private), 'relay': relay?.toString(), 'username': username, 'token': _token,
     'computers': [for (final c in computers) c.toJson()], 'selected': _selected, 'lock': lock, 'theme': theme.name,
-    'notify': notify, 'askedNotify': askedNotify,
+    'notify': notify, 'askedNotify': askedNotify, 'view': view, 'folded': [...folded],
   }));
 
   Future<void> login(Uri address, String name, String password) async {
@@ -176,12 +191,53 @@ class AppState extends ChangeNotifier {
     await _save();
   }
 
+  Future<void> setView(String value) async {
+    view = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> fold(String key, bool shut) async {
+    folded = shut ? {...folded, key} : ({...folded}..remove(key));
+    notifyListeners();
+    await _save();
+  }
+
+  // ——— Groups ———
+  Future<void> _arrange(String op, Json input) async {
+    final current = link;
+    if (current == null || current.state != LinkState.online) throw const LinkException('电脑没有连上，请稍后再试。');
+    final result = await current.ask(op, input);
+    if (link != current) return;
+    layout = result;
+    notifyListeners();
+  }
+
+  Future<void> saveGroup({Json? group, required String name, required List<String> members}) => _arrange('group-save', {'group': group?['id'], 'revision': group?['revision'] ?? 0, 'name': name, 'members': members});
+  Future<void> removeGroup(Json group) => _arrange('group-remove', {'group': group['id'], 'revision': group['revision']});
+  Future<void> decideRestart(List<Json> items, String action) => _arrange('restart', {'bootId': items.first['bootId'], 'action': action, 'items': [for (final item in items) {'id': item['id'], 'revision': item['revision']}]});
+
+  /// Shows a new order at once; the computer's answer has the last word.
+  Future<void> _reorder(List<Json> groups, Future<void> Function() tell) async {
+    layout = {...?layout, 'groups': groups};
+    notifyListeners();
+    try {
+      await tell();
+    } on LinkException {
+      await _arrange('layout', {}).catchError((_) {});
+      rethrow;
+    }
+  }
+
+  Future<void> orderGroups(List<Json> next) => _reorder(next, () => _arrange('group-order', {'ids': [for (final group in next) group['id']]}));
+  Future<void> orderMembers(Json group, List<Json> members) => _reorder([for (final g in groups) g['id'] == group['id'] ? {...g, 'members': members} : g], () => saveGroup(group: group, name: group['name'] as String, members: [for (final m in members) m['address'] as String]));
+
   void _connect() {
     unawaited(_events?.cancel());
     link?.removeListener(_linkChanged);
     link?.dispose();
     link = null;
-    sessions = null;
+    sessions = layout = null;
     _island = [];
     _alerts.clear();
     final target = computer, token = _token, address = relay;
@@ -195,6 +251,9 @@ class AppState extends ChangeNotifier {
       switch (event['ev']) {
         case 'sessions':
           _mergeList(event);
+          notifyListeners();
+        case 'layout':
+          layout = (event['layout'] as Map).cast();
           notifyListeners();
         case 'island':
           _island = (event['sessions'] as List).cast();
@@ -210,7 +269,8 @@ class AppState extends ChangeNotifier {
       ..start();
   }
 
-  /// The computer sends the rows that changed, and the order if it did.
+  /// The computer sends the rows that changed, and the order if it did. Rows
+  /// keep their places while the list is on screen; newcomers come first.
   void _mergeList(Json event) {
     if (event['sessions'] case final List<dynamic> all) {
       sessions = all.cast();
@@ -220,7 +280,8 @@ class AppState extends ChangeNotifier {
     for (final row in ((event['set'] as List?) ?? const []).cast<Json>()) {
       rows[row['id']] = row;
     }
-    final order = (event['order'] as List?) ?? rows.keys;
+    final before = {for (final row in sessions ?? const <Json>[]) row['id']}, there = {...?(event['order'] as List?)};
+    final order = there.isEmpty ? rows.keys : [...there.where((id) => !before.contains(id)), ...before.where(there.contains)];
     sessions = [for (final id in order) ?rows[id]];
   }
 
@@ -340,12 +401,16 @@ class AppState extends ChangeNotifier {
     current.retryNow();
     if (current.state != LinkState.online) return;
     try {
-      final result = await current.ask('sessions', {'differences': true});
+      final result = await current.ask('sessions', {'differences': true, 'all': true});
       if (link != current) return;
       sessions = (result['sessions'] as List).cast();
       notifyListeners();
+      final arrangement = await current.ask('layout');
+      if (link != current) return;
+      layout = arrangement;
+      notifyListeners();
     } on LinkException {
-      // The link reconnects and asks again.
+      // The link reconnects and asks again; or this Plexus does not know groups yet.
     }
   }
 

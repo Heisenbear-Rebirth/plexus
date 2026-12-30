@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { LiveFeed } from '../src/claude-live-feed.mjs';
 import { SessionView } from '../src/remote/session-view.mjs';
 import { PhoneApi } from '../src/remote/phone-api.mjs';
-import { presentMessages, presentPermission, presentLimit, fullText } from '../src/remote/present.mjs';
+import { presentMessages, presentWriting, presentPermission, presentLimit, fullText } from '../src/remote/present.mjs';
 
 const recording = async name => (await readFile(new URL(`./fixtures/claude-live-${name}.jsonl`, import.meta.url), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
 const said = (role, content, extra = {}) => ({ type: role, uuid: randomUUID(), parent: null, at: new Date().toISOString(), message: { role, id: randomUUID(), content }, ...extra });
@@ -34,6 +34,9 @@ test('reads in a row share one line, short silent thoughts are left out, and sys
     said('assistant', [{ type: 'thinking' }], { thinkingMs: 2000 }), said('assistant', [a]), answered(a, 'x'), said('assistant', [b]), answered(b, 'x'), said('assistant', [{ type: 'thinking' }], { thinkingMs: 17200 }), said('assistant', [c]), answered(c, 'no', { error: true }),
     said('user', 'Caveat', { meta: true }), said('user', '<task-notification><status>failed</status><summary>Background command "npm test" failed with exit code 1</summary></task-notification>'), said('user', '[Request interrupted by user]'), said('assistant', [{ type: 'text', text: 'done' }])]);
   assert.deepEqual(items.map(i => [i.t, i.text ?? i.subject]), [['user', 'hello'], ['tool', 'a.ts, b.ts'], ['thinking', 'Thought for 17s'], ['tool', 'c.ts'], ['note', 'Command “npm test” Exit code 1'], ['note', 'Interrupted'], ['text', 'done']]);
+  const under = presentMessages([said('assistant', [a]), answered(a, 'x'), said('assistant', [b])], { busy: true, waitingFor: null }); assert.deepEqual(under.map(i => [i.subject, i.state]), [['a.ts, b.ts', 'running']], 'one under way is in the line already');
+  const reply = (id, content) => said('assistant', [content], { message: { role: 'assistant', id, content: [content] } }), say = text => ({ type: 'text', text });
+  assert.deepEqual(presentMessages([reply('m0', say('cut off before')), said('user', 'q'), reply('m1', { type: 'thinking' }), reply('m1', say('one')), reply('m1', b), reply('m1', say('two'))]).filter(i => i.t === 'text').map(i => i.k.replace(/^[0-9a-f-]{36}$/, 'uuid')), ['uuid', 'm1:1', 'm1:3'], 'the keys texts have while they are written');
   assert.deepEqual(items[0].chips, ['app.js']); assert.ok(!JSON.stringify(items).includes('secret'));
 });
 
@@ -86,6 +89,31 @@ test('a prompt shows as soon as Claude takes it, and history already in the tran
   const old = said('user', 'old'), reply = said('assistant', [{ type: 'text', text: 'hi' }]), again = live([old, reply]);
   again.feed.child({ type: 'user', uuid: old.uuid, timestamp: old.at, message: { role: 'user', content: 'old' } });
   const seen = await again.view.attach(phone); assert.deepEqual(seen.items.map(i => i.text), ['old', 'hi']); again.view.detach(phone);
+});
+
+test('a call that takes long to write shows after two seconds, keeps count, and becomes the call itself', async () => {
+  let now = 1000; const view = new SessionView({ id: 's', now: () => now }), phone = new Mirror(), rows = () => { clearTimeout(view.writingTimer); view.writingTimer = null; view.watchWriting(); return new Promise(done => setTimeout(done, 5)); };
+  view.mode = 'live'; view.phones.add(phone); view.readTail = async () => {}; const write = (name, text, key = 'main:1') => { view.event({ kind: 'block', partial: { key, parent: null, id: 'm', index: 1, type: 'tool_use', toolId: 'call', name, text: '', at: now } }); view.event({ kind: 'delta', key, text }); };
+  write('Write', '{"file_path": "C:\\\\p\\\\src\\\\a.mjs", "content": "one\\ntwo \\\\n not a line\\nthree'); view.flushNow(); assert.deepEqual(phone.list(), [], 'a short one never shows');
+  now += 2000; await rows(); view.flushNow(); assert.deepEqual(phone.list(), [{ k: 'call', t: 'tool', name: 'Write', state: 'writing', subject: 'a.mjs', extra: 'p/src', note: '2 lines so far' }]);
+  const before = phone.log.length; view.event({ kind: 'delta', key: 'main:1', text: '\\n\\n' }); view.flushNow(); assert.equal(phone.log.length, before, 'not with every piece');
+  view.partials.get('main:1').row = null; await rows(); view.flushNow(); assert.equal(phone.list()[0].note, '4 lines so far');
+  view.event({ kind: 'message', message: said('assistant', [call('Write', { file_path: 'C:\\p\\src\\a.mjs', content: 'x' }, 'call')], { message: { role: 'assistant', id: 'm', content: [call('Write', { file_path: 'a.mjs', content: 'x' }, 'call')] } }) }); view.flushNow();
+  assert.deepEqual(phone.list().map(i => [i.k, i.state === 'writing']), [['call', false]]); assert.equal(view.partials.size, 0);
+  for (const [name, text, plan, expected] of [['Bash', '{"command": "ls', false, ['Writing the command…', undefined]], ['Bash', '{"command": "a\\nb', false, ['Writing the command…', '1 line so far']], ['Edit', '{"file_path": "/x/b.ts", "old_string": "a\\nb', false, ['b.ts', 'Writing the change…']],
+    ['Write', '{"file_path": "/x/b.ts", "content": "', true, ['Writing the file…', undefined]], ['Write', '{"file_path": "/x/b.ts", "content": "a\\n', true, ['', '1 line so far']], ['Write', '{"file_pa', false, ['Writing the file…', undefined]]]) {
+    const row = presentWriting({ type: 'tool_use', toolId: 't', name, text }, { plan }); assert.deepEqual([row.subject, row.note], expected, name + text);
+  }
+  write('Grep', '{"pattern": "x'); now += 9000; await rows(); view.flushNow(); assert.equal(phone.list().length, 1, 'other calls show when complete, as in the panel'); view.stop();
+});
+
+test('the command list leaves out what a phone cannot use, and clearing is refused', async () => {
+  const view = new SessionView({ id: 's' }), command = (name, description = '', extra = {}) => ({ name, description, hint: '', ...extra });
+  view.options.commands = [command('usage', '', { builtin: true }), command('__remote-workflow', '', { builtin: true }), command('agents', '(removed) Ask Claude', { builtin: true }), command('clear', '', { builtin: true }), command('apple-design')];
+  assert.deepEqual(view.commands(), [{ name: 'apple-design', description: '', hint: '', builtin: true }, { name: 'usage', description: '', hint: '', builtin: true }].map((c, i) => ({ ...c, builtin: i === 1 })));
+  view.options.commands = [command('usage')]; assert.deepEqual(view.commands(), [{ name: 'usage', description: '', hint: '' }], 'a panel from before does not say which are built in');
+  const a = api(); await a.ask('open', { session: a.id });
+  assert.match((await a.ask('act', { session: a.id, action: 'send', text: ' /clear now' })).error, /在电脑上清空/); assert.equal((await a.ask('act', { session: a.id, action: 'send', text: '/clearly not' })).result.status, 'sent');
 });
 
 test('the cache countdown starts at the request, takes its length from the last write, and stops at a compaction', () => {

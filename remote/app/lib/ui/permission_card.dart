@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,10 +14,13 @@ import 'widgets.dart';
 /// An open request of Claude, with the panel's choices. All of what is being
 /// approved can be read here; nothing is shortened.
 class PermissionCard extends StatefulWidget {
-  const PermissionCard({super.key, required this.card, required this.model, this.waiting = 0});
+  const PermissionCard({super.key, required this.card, required this.model, this.waiting = 0, this.room = double.infinity});
   final Json card;
   final SessionModel model;
   final int waiting;
+
+  /// The height there is, which a keyboard makes much smaller.
+  final double room;
   @override
   State<PermissionCard> createState() => _PermissionCardState();
 }
@@ -65,7 +70,7 @@ class _PermissionCardState extends State<PermissionCard> {
     final c = PanelColors.of(context), kind = card['kind'] as String, dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .66),
+      constraints: BoxConstraints(maxHeight: math.max(200, math.min(MediaQuery.sizeOf(context).height * .66, widget.room - 64))),
       decoration: BoxDecoration(
         color: c.raised,
         borderRadius: BorderRadius.circular(16),
