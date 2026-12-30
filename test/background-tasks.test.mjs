@@ -1,15 +1,22 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ClaudeProtocolState } from '../src/claude-wrapper-state.mjs';
 import { ClaudeRuntime } from '../src/runtime/claude-runtime.mjs';
 import { backgroundTasksTool, claudeInstructions } from '../src/mcp.mjs';
 import { readWrapperDirectories, WrapperDirectorySettings } from '../src/wrapper-directories.mjs';
 import { countsAsWorking } from '../public/background-work.mjs';
+
+// Fixtures stay inside the project and are removed afterwards.
+const project = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const fixtures = join(project, '.plexus', 'test-fixtures');
+const made = [];
+after(async () => { for (const directory of made) await rm(directory, { recursive: true, force: true }); });
+
 
 const started = (task_id, extra = {}) => ({ type: 'system', subtype: 'task_started', task_id, task_type: 'local_bash', ...extra });
 const session = () => { const s = new ClaudeProtocolState(randomUUID()); s.child({ type: 'system', subtype: 'init', model: 'claude-opus-5-5' }); return s; };
@@ -56,6 +63,8 @@ test('an ambient watch is never listed as a background task', () => {
 test('the switch adds the hint to the Claude instructions and the tool; off leaves them plain', () => {
   assert.match(claudeInstructions(true), /若此轮工作未完成则挂一个符合要求的后台任务，否则不要挂任务。/);
   assert.match(claudeInstructions(true), /list 核对/, 'the check prompt is shown with the switch on');
+  assert.match(claudeInstructions(true), /阻止 Plexus 的自动维护（压缩、交接）、额度后的自动继续，以及 Plexus 发起的打断/, 'the agent is told that an open task blocks maintenance');
+  assert.match(claudeInstructions(true), /用 TaskStop 停止它/, 'the agent is told how to end a task it no longer needs');
   assert.doesNotMatch(claudeInstructions(false), /后台任务/);
   assert.match(backgroundTasksTool(true).description, /若此轮工作未完成则挂一个符合要求的后台任务/);
   assert.doesNotMatch(backgroundTasksTool(false).description, /若此轮工作未完成/);
@@ -64,7 +73,9 @@ test('the switch adds the hint to the Claude instructions and the tool; off leav
 });
 
 test('the switch defaults on and is saved without touching the rest of the wrapper config', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'plexus-background-'));
+  const root = join(fixtures, randomUUID());
+  made.push(root);
+  await mkdir(root, { recursive: true });
   assert.notEqual((await readWrapperDirectories(root)).backgroundTasksWorking, false, 'no config file means on');
   const folder = join(root, '.plexus', 'claude-wrapper'), file = join(folder, 'config.json');
   await mkdir(folder, { recursive: true });
@@ -97,7 +108,7 @@ test('the runtime reads and corrects tasks through its own wrapper, with the ins
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
-    const runtime = new ClaudeRuntime(sessionId, { folder: tmpdir() });
+    const runtime = new ClaudeRuntime(sessionId, { folder: fixtures });
     runtime.record = { endpoint: `http://127.0.0.1:${server.address().port}`, token, instanceId };
     assert.deepEqual((await runtime.backgroundTasks()).tasks, [{ id: 'bash1', status: 'running' }]);
     await runtime.correctBackgroundTask({ action: 'dismiss', taskId: 'bash1', reason: '已结束' });

@@ -91,7 +91,7 @@ test('a message shows once, only while fresh, only between two named ends, and n
 });
 
 test('a message event names who wrote to whom, never what', async t => {
-  const { mkdtemp, rm } = await import('node:fs/promises'), { join } = await import('node:path'), { tmpdir } = await import('node:os');
+  const { mkdtemp, rm } = await import('node:fs/promises'), { join } = await import('node:path'), { tmpdir } = await import('./fixtures/temporary-directory.mjs');
   const { startServer } = await import('../src/http-server.mjs');
   const root = await mkdtemp(join(tmpdir(), 'plexus-message-event-'));
   const server = await startServer({ root, port: 0, startMonitoring: false });
