@@ -72,7 +72,7 @@ class _PasswordPageState extends State<PasswordPage> {
         child: ListView(
           padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 24 + MediaQuery.paddingOf(context).bottom),
           children: [
-            Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 20), child: Text('账号“${widget.app.username}”，服务器 ${widget.app.relay?.host}。改好后，电脑和这台手机都用新密码登录。', style: c.body.copyWith(color: c.quiet))),
+            Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 20), child: Text('账号“${widget.app.username}”，服务器 ${widget.app.relay?.host}。已经登录的设备不受影响，以后登录用新密码。', style: c.body.copyWith(color: c.quiet))),
             _field(_current, _currentFocus, '当前密码', _currentError, const [AutofillHints.password], () => _nextFocus.requestFocus(), key: 'current'),
             const SizedBox(height: 12),
             _field(_next, _nextFocus, '新密码', _nextError, const [AutofillHints.newPassword], () => _againFocus.requestFocus(), help: '至少 8 位', key: 'next'),

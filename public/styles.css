@@ -183,12 +183,14 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .dot.quota_limited, .dot.recovery_pending { background: var(--yellow); }
 .dot.initializing, .dot.unknown { background: var(--gray); }
 .dot.disconnected, .dot.offline, .dot.unloaded { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); }
-/* Working sessions breathe; waiting ones ask for attention a little faster. */
+/* A session breathes twice when it starts to work, a little faster when it
+   starts to wait; then its colour says it. An endless pulse on every row would
+   keep the graphics card drawing for as long as the window is open. */
 .dot.running::after, .dot.waiting_permission::after, .dot.waiting_input::after {
   content: ""; position: absolute; inset: -3px; border-radius: 50%; background: currentColor; color: inherit;
-  background: inherit; opacity: 0; animation: breathe 2.4s var(--ease-in-out) infinite;
+  background: inherit; opacity: 0; animation: breathe 1.6s var(--ease-in-out) 2;
 }
-.dot.waiting_permission::after, .dot.waiting_input::after { animation-duration: 1.4s; }
+.dot.waiting_permission::after, .dot.waiting_input::after { animation-duration: 1.2s; animation-iteration-count: 3; }
 @keyframes breathe { 0% { opacity: .45; transform: scale(.6); } 70%, 100% { opacity: 0; transform: scale(1.5); } }
 /* A session's mark: the ring is how full its context is, the dot in the
    middle its state (the colours of the dots above). A reading kept from
@@ -207,9 +209,9 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .session-mark:is(.disconnected, .offline, .unloaded) .ring-core { fill: transparent; stroke: var(--faint); stroke-width: 3.5; }
 .session-mark:is(.running, .waiting_permission, .waiting_input)::after {
   content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%;
-  background: var(--state); opacity: 0; animation: breathe 2.4s var(--ease-in-out) infinite; pointer-events: none;
+  background: var(--state); opacity: 0; animation: breathe 1.6s var(--ease-in-out) 2; pointer-events: none;
 }
-.session-mark:is(.waiting_permission, .waiting_input)::after { animation-duration: 1.4s; }
+.session-mark:is(.waiting_permission, .waiting_input)::after { animation-duration: 1.2s; animation-iteration-count: 3; }
 .usage-number.stale { color: var(--muted); }
 /* The card below already says it; the badge helps on the messages page. */
 .main-pane:has(#overview-panel:not([hidden])) #workspace-badge { display: none; }
@@ -275,8 +277,8 @@ code { font-family: var(--font-mono); font-size: .92em; }
 }
 .icon-button .icon { width: 17px; height: 17px; }
 .icon-button:hover { background: var(--fill-2); color: var(--ink); }
-.filter-button { font-size: .75rem; border-radius: 99px; padding: 3px 10px; margin-right: 2px; color: var(--muted); }
-.filter-button:hover { background: var(--fill-2); color: var(--ink); }
+.filter-button { font-size: .75rem; border-radius: 99px; padding: 3px 10px; margin-right: 2px; color: var(--muted); background: var(--fill-2); }
+.filter-button:hover { background: var(--fill-hover); color: var(--ink); }
 .filter-button[aria-pressed=true] { background: var(--tint); color: var(--accent-ink); }
 .directory-tree { flex: 1; min-height: 0; overflow: auto; padding: 2px 10px 20px; overscroll-behavior: contain; }
 .project-node { margin: 2px 0 10px; }
@@ -371,7 +373,7 @@ code { font-family: var(--font-mono); font-size: .92em; }
   transform-origin: left center; pointer-events: none; transition: transform var(--motion-panel) var(--spring);
 }
 .overview-panel { flex: 1; min-height: 0; overflow: auto; padding: 26px 34px 48px; overscroll-behavior: contain; }
-.overview-panel > #inspector { max-width: 960px; margin: 0 auto; }
+.overview-panel > #inspector { max-width: 960px; margin: 0; }
 
 /* ——— Project overview ——— */
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin: 0 4px 14px; }
@@ -618,6 +620,9 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .detail-meta dd { margin: 0; overflow-wrap: anywhere; color: var(--ink-2); }
 .message-body { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.8 var(--font); max-width: 72ch; padding: 0; margin: 0 0 20px; }
 .detail-note { font-size: .75rem; color: var(--muted); margin-top: 14px; }
+/* Nothing to list, so nothing to pick either. */
+.message-layout.empty-list { grid-template-columns: minmax(0, 1fr); }
+.message-layout.empty-list .message-detail { display: none; }
 .detail-empty { display: grid; align-content: center; justify-items: center; height: 100%; min-height: 180px; color: var(--muted); text-align: center; }
 .detail-empty h3 { margin: 10px 0 4px; font-size: .9375rem; }
 .detail-empty p { font-size: .75rem; }
@@ -626,7 +631,7 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .message-detail > .button.quiet { margin-left: -11px; }
 .detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
 .held-note { color: var(--orange-ink); }
-.held-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 34px 10px; padding: 8px 14px; border-radius: var(--radius); background: var(--orange-tint); color: var(--orange); font-size: .8125rem; flex-shrink: 0; }
+.held-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 34px 10px; padding: 8px 14px; border-radius: var(--radius); background: var(--orange-tint); color: var(--orange-ink); font-size: .8125rem; flex-shrink: 0; }
 .held-bar > span { flex: 1 1 220px; }
 .held-bar[hidden] { display: none; }
 
@@ -714,7 +719,7 @@ dialog[open]::backdrop { opacity: 1; }
 .settings-tree [hidden] { display: none !important; }
 .settings-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; font-size: .8125rem; font-weight: 500; text-align: left; color: var(--ink); transition: background-color var(--motion-fade) ease; }
 .settings-item:hover { background: var(--fill-2); }
-.settings-item[aria-current=true] { background: var(--accent); color: #fff; }
+.settings-item[aria-current=true] { background: var(--accent); color: var(--on-accent); }
 /* With a section picked below it, the section carries the mark; two marks would compete. */
 .settings-tree > li.open:has([aria-selected=true], .settings-child[aria-current=true]) > .settings-item { background: transparent; color: var(--ink); font-weight: 600; }
 .settings-icon { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex-shrink: 0; box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .18); }
@@ -748,11 +753,14 @@ dialog[open]::backdrop { opacity: 1; }
 .settings-child:hover, .settings-children .prompt-tab:hover { background: var(--fill-2); }
 .settings-child[aria-current=true], .settings-children .prompt-tab[aria-selected=true] { color: var(--accent-ink); font-weight: 600; background: var(--tint); }
 .settings-children .prompt-tab:nth-child(4) { margin-top: 8px; }
-.settings-content { overflow: auto; padding: 0 28px 24px; position: relative; }
+.settings-content { overflow: auto; padding: 0 28px 24px; position: relative; overscroll-behavior: contain; }
+.settings-content:has(> #pane-prompts:not([hidden])) { padding-bottom: 0; }
 .settings-content-heading { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 0 12px; margin: 0 -28px; padding-inline: 28px;
   background: color-mix(in srgb, var(--material-strong) 88%, transparent); backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); }
 .settings-content-heading h3 { font: 650 1.25rem/1.3 var(--font-display); margin: 0; }
+.settings-pane { padding-top: 8px; }
 .settings-pane[hidden] { display: none; }
+.settings-note ~ .settings-group { margin-top: 18px; }
 .settings-pane-description { font-size: .8125rem; color: var(--muted); margin: 0 0 16px; line-height: 1.6; }
 .settings-section { margin-bottom: 22px; scroll-margin-top: 64px; }
 .settings-section.dimmed { opacity: .45; }
@@ -821,9 +829,8 @@ a.button { text-decoration: none; }
 #pane-prompts .dialog-footer .spacer { display: none; }
 #pane-prompts .notice { margin-top: 12px; }
 #pane-prompts [hidden] { display: none !important; }
-#prompt-save-status { grid-column: 1 / -1; max-width: none; min-height: 1.5em; font-size: .8125rem; }
-#prompt-discard { grid-column: 1; justify-self: start; }
-#pane-prompts .dialog-footer > [data-close] { grid-column: 2; }
+#prompt-save-status { grid-column: 1; align-self: center; max-width: none; font-size: .8125rem; }
+#prompt-discard { grid-column: 2; }
 #save-prompts { grid-column: 3; }
 
 /* ——— Toast: a dark capsule that rises from the bottom ——— */

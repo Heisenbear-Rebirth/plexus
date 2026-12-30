@@ -24,7 +24,7 @@ const state = { config: null, codex: null, online: true, mode: 'directories', di
   editors: new Map(), cards: new Map(), connectionHelp: null, groupDraft: null, directoryDraft: null, events: null, discoveryReady: false, discoveryError: null };
 const activities = { idle: '空闲', running: '工作中', quota_limited: '等待额度', recovery_pending: '接续暂缓', peer_pending: '等待消息接收', waiting_permission: '等待权限', waiting_input: '等待答复', initializing: '初始化中', unloaded: '未加载', offline: '离线', unknown: '待确认' };
 const delivery = { submitted: '已发送到会话', queued: '等待发送', pending: '发送中', unknown: '需要确认', failed: '发送失败', held: '已保留，未发送', discarded: '已忽略，未发送', receiver_held: '接收端暂存', undelivered: '未送达' };
-const phases = { waiting_client: '等待客户端重连', interrupting: '正在暂停任务', writing_handoff: '保存交付文档', awaiting_handoff_end: '等待交付轮次结束', compacting: '正在压缩', restoring: '加载上文', awaiting_restore_end: '等待恢复轮次结束', needs_attention: '需要处理', user_intervened: '用户已介入', completed: '维护已完成', cancelled: '维护已取消' };
+const phases = { waiting_client: '等待客户端重连', interrupting: '正在暂停任务', writing_handoff: '保存交付文档', awaiting_handoff_end: '等待交付轮次结束', compacting: '正在整理', restoring: '加载上文', awaiting_restore_end: '等待恢复轮次结束', needs_attention: '需要处理', user_intervened: '用户已介入', completed: '维护已完成', cancelled: '维护已取消' };
 const name = s => s.name || '未命名会话';
 const label = s => `${s.client}://${name(s)}:${s.id}`;
 const projects = () => state.mode === 'custom' ? state.groups : state.directories;
@@ -122,7 +122,7 @@ function setTab(tab) {
   const changed=state.tab!==tab;
   state.tab = tab;
   for (const key of ['overview','messages']) { $('tab-'+key).setAttribute('aria-selected',String(key===tab)); $('tab-'+key).tabIndex = key===tab ? 0 : -1; $(key+'-panel').hidden = key!==tab; }
-  if (tab === 'messages') void loadMessages();
+  if (tab === 'messages') { renderMessages(); void loadMessages(); }
   syncTabIndicator();if(changed)revealPanel($(tab==='overview'?'inspector':'messages-panel'));
 }
 // The desktop island opens a session with #session=<address>; a group that
@@ -169,8 +169,8 @@ function renderNavigation() {
   renderAttention();
   const target = $('directory-tree'), scroll = target.scrollTop, tree = el('div'), query = $('session-search').value.trim().toLocaleLowerCase();
   $('mode-directories').setAttribute('aria-pressed',String(state.mode==='directories')); $('mode-custom').setAttribute('aria-pressed',String(state.mode==='custom'));
-  $('navigation-label').textContent = state.mode==='custom' ? '我的分组' : '项目目录';
-  $('add-project').setAttribute('aria-label',state.mode==='custom'?'新建自定义项目':'添加目录'); $('add-project').title=state.mode==='custom'?'新建自定义项目':'添加目录';
+  $('navigation-label').textContent = state.mode==='custom' ? '分组' : '项目目录';
+  $('add-project').setAttribute('aria-label',state.mode==='custom'?'新建分组':'添加目录'); $('add-project').title=state.mode==='custom'?'新建分组':'添加目录';
   $('connected-only').setAttribute('aria-pressed',String(state.connectedOnly));
   let rendered = 0;
   for (const project of projects()) {
@@ -225,14 +225,14 @@ function renderWorkspace() {
   if(state.workspaceKey===contextKey){if(session)refreshCards();else renderProjectOverview();return;}
   state.workspaceKey=contextKey;state.cards.clear(); $('inspector').replaceChildren();$('workspace-actions').replaceChildren();
   $('project-crumb').textContent=project?projectName(project):'协作空间';$('session-crumb').textContent=session?name(session):'';
-  $('workspace-kicker').textContent=session?clientName(session.client):state.mode==='custom'?'自定义项目':'目录项目';$('workspace-badge').hidden=!session;
+  $('workspace-kicker').textContent=session?clientName(session.client):state.mode==='custom'?'分组':'目录项目';$('workspace-badge').hidden=!session;
   $('workspace-title').textContent=session?name(session):project?projectName(project):state.mode==='custom'?'创建你的协作分组':'让会话井然有序';
   $('workspace-title').title=$('workspace-title').textContent;
   $('workspace-subtitle').textContent=session?session.cwd:project?state.mode==='custom'?'跨目录组合会话，专注当前协作。':project.path:'先添加目录，再挑选需要一起工作的会话。';
   $('workspace-subtitle').title=$('workspace-subtitle').textContent;
   $('tab-overview').textContent=session?'会话设置':'项目概览';
   if(!project){
-    const empty=el('div','empty welcome');const symbol=el('span','empty-symbol');symbol.append(icon(state.mode==='custom'?'group':'folder'));empty.append(symbol,el('h3','',state.mode==='custom'?'为一个目标，组织几个会话':'从一个项目开始'),el('p','',state.mode==='custom'?'从已发现的会话中自由选择成员，给这次协作一个名字。':'添加工作目录，查看原生会话的连接、上下文和通信。'),button(state.mode==='custom'?'新建自定义项目':'添加目录','button primary',()=>state.mode==='custom'?openGroup():openDirectory()));
+    const empty=el('div','empty welcome');const symbol=el('span','empty-symbol');symbol.append(icon(state.mode==='custom'?'group':'folder'));empty.append(symbol,el('h3','',state.mode==='custom'?'为一个目标，组织几个会话':'从一个项目开始'),el('p','',state.mode==='custom'?'从已发现的会话中自由选择成员，给这次协作一个名字。':'添加工作目录，查看原生会话的连接、上下文和通信。'),button(state.mode==='custom'?'新建分组':'添加目录','button primary',()=>state.mode==='custom'?openGroup():openDirectory()));
     if(state.mode==='custom')empty.append(button('添加会话来源目录','button',()=>openDirectory()));
     $('inspector').append(empty);return;
   }
@@ -243,7 +243,7 @@ function renderWorkspace() {
   }else{
     $('workspace-actions').append(iconButton('gear',state.mode==='custom'?'编辑分组':'项目设置','button quiet',()=>state.mode==='custom'?openGroup(project):openDirectory(project)));
     if(state.mode==='directories'){
-      $('workspace-actions').append(iconButton('group','创建协作分组','button quiet',()=>openGroup(null,null,projectMembers(project,state.sessions))));
+      $('workspace-actions').append(iconButton('group','新建分组','button quiet',()=>openGroup(null,null,projectMembers(project,state.sessions))));
     }
     renderProjectOverview();
   }
@@ -252,7 +252,7 @@ function renderProjectOverview() {
   const project=currentProject();if(!project||state.selectedAddress)return;
   const list=members(), shown=list.filter(s=>!state.connectedOnly||connected(s)), target=$('inspector'),panel=el('div');
   const heading=el('div','section-heading'),facts=el('p','overview-facts');
-  for(const [caption,value,kind]of [['个会话',list.length,''],['已连接',list.filter(connected).length,'connected'],['工作中',list.filter(s=>shownState(s)==='running').length,'running'],['等你处理',list.filter(s=>['waiting_permission','waiting_input'].includes(shownState(s))).length,'waiting_input']]){if(!value&&kind!=='connected')continue;const fact=el('span','fact');if(kind)fact.append(el('span','dot '+kind));fact.append(el('strong','',String(value)),el('span','',caption));facts.append(fact);}
+  for(const [caption,value,kind]of [['个会话',list.length,''],['已连接',list.filter(connected).length,'connected'],['工作中',list.filter(s=>shownState(s)==='running').length,'running'],['等你处理',list.filter(needsUser).length,'waiting_input']]){if(!value&&kind!=='connected')continue;const fact=el('span','fact');if(kind)fact.append(el('span','dot '+kind));fact.append(el('strong','',String(value)),el('span','',caption));facts.append(fact);}
   heading.append(facts);panel.append(heading);
   const cards=el('div','member-grid');
   for(const session of shown){
@@ -280,7 +280,7 @@ function editor(session){
     refreshCards();
   });value.saver.revision=session.policy?.revision||0;state.editors.set(key,value);return value;
 }
-function commit(session){const value=editor(session);value.editing=false;if(!validThresholds(Number(value.draft.softPercent),Number(value.draft.hardPercent))){value.status='error';value.error='阈值须满足 0 < 空闲阈值 < 强停阈值 < 100。';refreshCards();return;}value.draft.softPercent=Number(value.draft.softPercent);value.draft.hardPercent=Number(value.draft.hardPercent);value.dirty=false;void value.saver.save(value.draft);refreshCards();}
+function commit(session){const value=editor(session);value.editing=false;if(!validThresholds(Number(value.draft.softPercent),Number(value.draft.hardPercent))){value.status='error';value.error='“空闲时整理”要小于“优先整理”，都在 0 到 100 之间。';refreshCards();return;}value.draft.softPercent=Number(value.draft.softPercent);value.draft.hardPercent=Number(value.draft.hardPercent);value.dirty=false;void value.saver.save(value.draft);refreshCards();}
 function buildCard(session){
   const key=addressOf(session),value=editor(session),card=el('section','session-card');card.dataset.address=key;
   const summary=el('div','session-summary');
@@ -318,7 +318,7 @@ function buildCard(session){
     target.disabled=true;target.dataset.busy='1';try{await post('/api/cycles/start',{address:key});await loadMonitoring();toast('已开始整理上下文');}catch(error){toast(error.message);}finally{delete target.dataset.busy;refreshCards();}});
   start.hidden=!['claude','codex','opencode'].includes(session.client);
   const app=opensIn(session),open=app?button('在 '+app.name+' 中打开','button quiet',()=>openInClient(session)):null;
-  if(open)actions.append(open);actions.append(start);
+  actions.append(start);if(open)actions.append(open);
   actions.append(button('查看连接','button quiet',()=>showConnectionHelp(session.client,state.directories.find(d=>d.id===session.directoryIds?.[0])?.id)),button('更新状态','button quiet',async e=>{const target=e.currentTarget;target.disabled=true;try{await refreshMaintenanceView();await post('/api/runtime',{address:key,native:true});await loadMonitoring();}catch(error){toast(error.message);}finally{target.disabled=false;}}));
   if(session.missing)actions.lastChild.disabled=true;
   extra.append(cycle,actions);const hero=el('div','session-hero'),foot=el('div','session-foot');foot.append(info,freshness,identity);hero.append(summary,extra,foot);card.append(hero,controls);state.cards.set(key,{badge:$('workspace-badge'),amount,tokens,model,meter,ring,freshness,toggle,fields,saveStatus,validation,retry,cycle,thresholdSettings,thresholdSummary,contextTitle,contextHint,start,open,signature:null});return card;
@@ -451,7 +451,8 @@ for(const action of ['release','discard'])$('held-'+action).addEventListener('cl
 function renderMessages(){renderHeldBar();const addresses=visible(),query=$('message-search').value.trim().toLocaleLowerCase(),filter=$('message-status').value;
   const searched=query===state.messageSearch;
   const messages=state.messages.filter(m=>messageMatches(m,addresses)&&(filter==='all'||m.status===filter)&&(searched||!query||[m.text??m.preview??'',label(m.from),label(m.to)].some(t=>t.toLocaleLowerCase().includes(query))));
-  const list=el('ul');$('message-count').textContent=messages.length+(state.messagesMore?'+':'');$('message-empty').hidden=messages.length>0;const emptySymbol=el('span','empty-symbol');emptySymbol.append(icon('message'));$('message-empty').replaceChildren(emptySymbol,el('h3','','暂无通信记录'),el('p','',addresses.size?'这里展示当前会话或项目的发送与接收记录。':'在左侧选择项目或会话。'));
+  const list=el('ul');$('message-count').textContent=messages.length+(state.messagesMore?'+':'');$('message-empty').hidden=messages.length>0;const emptySymbol=el('span','empty-symbol');emptySymbol.append(icon('message'));const narrowed=Boolean(query)||filter!=='all';document.querySelector('.message-layout').classList.toggle('empty-list',!messages.length);$('message-empty').replaceChildren(emptySymbol,el('h3','',narrowed?'没有匹配的通信':'暂无通信记录'),el('p','',!addresses.size?'在左侧选择项目或会话。':narrowed?'换个关键词，或看全部状态。':'会话之间互发消息后，会显示在这里。'));
+  if(narrowed&&!messages.length)$('message-empty').append(button('清除筛选','button',()=>{$('message-search').value='';$('message-status').value='all';state.messageLimit=MESSAGE_PAGE;renderMessages();void loadMessages();}));
   for(const message of messages){const li=el('li'),row=button('','message-row',()=>{const changed=state.selectedMessage!==message.id;state.selectedMessage=message.id;renderMessages();if(changed)revealPanel($('message-detail'));});li.dataset.renderKey=message.id;row.setAttribute('aria-pressed',String(state.selectedMessage===message.id));row.setAttribute('aria-label',name(message.from)+' → '+name(message.to));const top=el('div','message-row-top');top.append(route(message),el('time','',shortTime(message.createdAt)));row.append(top,el('p','message-preview',message.text??message.preview??''));if(message.status!=='submitted')row.append(statusBadge(message.status));li.append(row);list.append(li);}
   // Older messages come on request, a page at a time.
   if(state.messagesMore&&messages.length){const li=el('li','message-more');li.dataset.renderKey='more';li.append(button('显示更早的通信','text-button',()=>{state.messageLimit+=MESSAGE_PAGE;state.messageQuery=null;void loadMessages();}));list.append(li);}
@@ -495,7 +496,7 @@ async function checkServiceHealth(){
   finally{healthBusy=false;}
 }
 function openDirectory(directory){state.directoryDraft=directory?{...directory}:null;$('directory-title').textContent=directory?'项目设置':'添加目录';$('directory').value=directory?.path||'';$('directory').readOnly=Boolean(directory);$('directory-label').value=directory?.label===directory?.path?'':directory?.label||'';$('recursive').setAttribute('aria-checked',String(directory?.recursive===true));$('directory-control').setAttribute('aria-checked',String(directory?directory.claudeControlEnabled===true:true));$('directory-control-row').hidden=false;$('remove-directory').hidden=!directory;setError('directory-error');$('directory-dialog').showModal();}
-function openGroup(group,session,initial=[]){state.groupDraft={id:group?.id,revision:group?.revision||0,members:new Map((group?.members||initial).map(s=>[addressOf(s),s]))};if(session)state.groupDraft.members.set(addressOf(session),session);$('group-title').textContent=group?'编辑自定义项目':'新建自定义项目';$('group-name').value=group?.name||'';$('member-search').value='';$('delete-group').hidden=!group;setError('group-error');renderMemberPicker();$('group-dialog').showModal();}
+function openGroup(group,session,initial=[]){state.groupDraft={id:group?.id,revision:group?.revision||0,members:new Map((group?.members||initial).map(s=>[addressOf(s),s]))};if(session)state.groupDraft.members.set(addressOf(session),session);$('group-title').textContent=group?'编辑分组':'新建分组';$('group-name').value=group?.name||'';$('member-search').value='';$('delete-group').hidden=!group;setError('group-error');renderMemberPicker();$('group-dialog').showModal();}
 function renderMemberPicker(){const draft=state.groupDraft;if(!draft)return;const available=new Map(state.sessions.map(s=>[addressOf(s),s]));for(const[address,s]of draft.members)if(!available.has(address))available.set(address,s);const query=$('member-search').value.trim().toLocaleLowerCase(),focused=document.activeElement?.closest('.member-choice')?.dataset.address,scroll=$('member-list').scrollTop;$('member-list').replaceChildren();let count=0;
   for(const[address,s]of available){if(!matchesSearch(s,query))continue;count++;const picked=draft.members.has(address),choice=button('','member-choice',()=>{if(draft.members.has(address))draft.members.delete(address);else draft.members.set(address,s);renderMemberPicker();});choice.setAttribute('aria-pressed',String(picked));choice.setAttribute('aria-label','选择 '+name(s)+' · '+clientName(s.client));choice.dataset.address=address;const info=el('span','member-choice-info'),title=el('span');title.append(el('strong','',name(s)),el('span','session-client',clientName(s.client)));info.append(title,el('small','',s.cwd||s.id));const mark=el('span','selection-mark');mark.append(icon(picked?'check':'plus'));choice.append(info,mark);$('member-list').append(choice);}
   if(!count)$('member-list').append(el('p','nav-empty',state.sessions.length?'没有匹配的会话':'请先在目录模式添加会话来源目录。'));$('member-count').textContent='已选 '+draft.members.size;
@@ -508,8 +509,8 @@ for(const id of ['recursive','directory-control'])$(id).addEventListener('click'
 $('directory-form').addEventListener('submit',async e=>{e.preventDefault();const save=$('save-directory');save.disabled=true;setError('directory-error');try{const result=await post('/api/directories',{path:$('directory').value.trim(),label:$('directory-label').value.trim(),recursive:$('recursive').getAttribute('aria-checked')==='true'});state.directories=result.directories;
   const saved=result.directories.find(d=>d.id===result.directory.id);if(saved&&($('directory-control').getAttribute('aria-checked')==='true')!==saved.claudeControlEnabled)await post('/api/directories/claude-control',{id:result.directory.id,enabled:$('directory-control').getAttribute('aria-checked')==='true'});
   $('directory-dialog').close();if(state.mode==='directories')state.picks.directories=result.directory.id;await loadSessions(true);toast('项目已保存');}catch(error){setError('directory-error',error.message);}finally{save.disabled=false;}});
-$('remove-directory').addEventListener('click',async()=>{const d=state.directoryDraft;if(!d||!await confirmRemoval('移除这个目录？','会话、通信历史和自定义分组成员会保留。'))return;try{await post('/api/directories/remove',{id:d.id});$('directory-dialog').close();await loadSessions(true);}catch(error){setError('directory-error',error.message);}});
-$('group-form').addEventListener('submit',async e=>{e.preventDefault();const draft=state.groupDraft;if(!draft)return;$('save-group').disabled=true;setError('group-error');try{const result=await post('/api/groups',{id:draft.id,name:$('group-name').value.trim(),members:[...draft.members.keys()],expectedRevision:draft.revision});state.groups=result.groups;$('group-dialog').close();state.mode='custom';state.picks.custom=result.group.id;state.selectedAddress=null;adoptProjects();remember();renderNavigation();renderWorkspace();updateScope();toast('自定义项目已保存');}catch(error){setError('group-error',error.message);}finally{$('save-group').disabled=false;}});
+$('remove-directory').addEventListener('click',async()=>{const d=state.directoryDraft;if(!d||!await confirmRemoval('移除这个目录？','会话、通信历史和分组成员会保留。'))return;try{await post('/api/directories/remove',{id:d.id});$('directory-dialog').close();await loadSessions(true);}catch(error){setError('directory-error',error.message);}});
+$('group-form').addEventListener('submit',async e=>{e.preventDefault();const draft=state.groupDraft;if(!draft)return;$('save-group').disabled=true;setError('group-error');try{const result=await post('/api/groups',{id:draft.id,name:$('group-name').value.trim(),members:[...draft.members.keys()],expectedRevision:draft.revision});state.groups=result.groups;$('group-dialog').close();state.mode='custom';state.picks.custom=result.group.id;state.selectedAddress=null;adoptProjects();remember();renderNavigation();renderWorkspace();updateScope();toast('分组已保存');}catch(error){setError('group-error',error.message);}finally{$('save-group').disabled=false;}});
 $('delete-group').addEventListener('click',async()=>{const draft=state.groupDraft;if(!draft?.id||!await confirmRemoval('删除这个分组？','仅移除分组，会话、设置和通信历史会保留。'))return;try{const result=await post('/api/groups/remove',{id:draft.id,expectedRevision:draft.revision});state.groups=result.groups;$('group-dialog').close();ensureSelection();remember();renderNavigation();renderWorkspace();updateScope();}catch(error){setError('group-error',error.message);}});
 $('member-search').addEventListener('input',renderMemberPicker);
 attachGlassSegmented(document.querySelector('.mode-switch'));// ——— Custom groups: remove a member, long-press to reorder ———

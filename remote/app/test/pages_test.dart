@@ -130,7 +130,7 @@ void main() {
     open = true;
     await tester.tap(find.text('解锁'));
     await settle(tester);
-    final order = [for (final title in ['需要你处理', '工作中', '空闲', '没有打开']) tester.getTopLeft(find.text(title)).dy];
+    final order = [for (final title in ['等你处理', '工作中', '空闲', '没有打开']) tester.getTopLeft(find.text(title)).dy];
     expect(order, [...order]..sort());
     await shot(tester, 'home');
     await state.setTheme(ThemeMode.light);
@@ -261,7 +261,7 @@ void main() {
     await settle(tester);
     await shot(tester, 'plexus');
     expect(find.byType(PlexusSheet), findsOneWidget);
-    await tester.tap(find.text('立即压缩'));
+    await tester.tap(find.text('立即整理上下文'));
     await settle(tester);
     expect(link.calls.last.$1, 'compact');
     link.dispose();

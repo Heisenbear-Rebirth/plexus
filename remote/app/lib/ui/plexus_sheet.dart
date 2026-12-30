@@ -47,7 +47,7 @@ class _PlexusSheetState extends State<PlexusSheet> {
             SizedBox.square(
               dimension: 84,
               child: Stack(alignment: Alignment.center, children: [
-                TweenAnimationBuilder(tween: Tween(begin: 0.0, end: percent ?? 0), duration: const Duration(milliseconds: 700), curve: easeOut, builder: (_, value, _) => ContextRing(size: 84, percent: value, color: (percent ?? 0) >= 85 ? c.warning : c.plexus, track: c.ink.withValues(alpha: .12))),
+                TweenAnimationBuilder(tween: Tween(begin: 0.0, end: percent ?? 0), duration: const Duration(milliseconds: 700), curve: easeOut, builder: (_, value, _) => ContextRing(size: 84, percent: value, color: (percent ?? 0) >= (s['threshold'] as num? ?? 80) ? c.attention : c.plexus, track: c.ink.withValues(alpha: .12))),
                 Text(percent == null ? '—' : '${percent.round()}%', style: c.body.copyWith(fontSize: 19, fontWeight: FontWeight.w600, color: c.strong, letterSpacing: -.3)),
               ]),
             ),
@@ -65,14 +65,14 @@ class _PlexusSheetState extends State<PlexusSheet> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: gutter),
           child: cycle == null
-              ? PrimaryButton('立即压缩', busy: _busy, onTap: online ? () => _run('compact') : null)
-              : OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))), onPressed: _busy ? null : () => _run('stop-compact'), child: const Text('停止压缩')),
+              ? PrimaryButton('立即整理上下文', busy: _busy, onTap: online ? () => _run('compact') : null)
+              : OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))), onPressed: _busy ? null : () => _run('stop-compact'), child: const Text('停止整理')),
         ),
         if (_error == null) const SizedBox(height: 16) else Padding(padding: const EdgeInsets.fromLTRB(28, 10, 28, 12), child: Text(_error!, style: c.secondary.copyWith(color: c.errorText))),
         Group(
-          note: background > 0 ? '有 $background 个后台任务在运行，结束后才能压缩。' : '压缩前会先让 Claude 写好交接，压缩后自动接着工作。',
+          note: background > 0 ? '有 $background 个后台任务在运行，结束后才能整理。' : '整理前会先让 Claude 写好交接，整理后自动接着工作。',
           children: [
-            GroupRow(title: '自动压缩', detail: '上下文快满时自动进行', trailing: Switch(value: s['autoCompact'] == true, onChanged: _busy || !online ? null : (on) => _run('auto-compact', {'enabled': on}))),
+            GroupRow(title: '自动管理', detail: '保存进度、整理上下文并接续任务', onTap: _busy || !online ? null : () => _run('auto-compact', {'enabled': s['autoCompact'] != true}), trailing: Switch(value: s['autoCompact'] == true, onChanged: _busy || !online ? null : (on) => _run('auto-compact', {'enabled': on}))),
             if (waiting > 0) GroupRow(title: '等待送达的消息', trailing: Text('$waiting', style: c.body.copyWith(color: c.quiet))),
           ],
         ),

@@ -61,7 +61,7 @@ class _ComposerState extends State<Composer> {
     if (mounted) setState(() {});
   }
 
-  void _tell(String message) => notify(ScaffoldMessenger.of(context), message);
+  void _tell(String message) => notify(ScaffoldMessenger.of(context), message, above: 116);
 
   Future<void> _send() async {
     final text = widget.text.text;

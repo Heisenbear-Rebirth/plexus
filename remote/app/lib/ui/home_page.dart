@@ -118,7 +118,7 @@ class _HomePageState extends State<HomePage> {
     final (Color tone, String text) = switch (link.state) {
       LinkState.online => (c.success, '已连接'),
       LinkState.connecting => (c.warning, '正在连接…'),
-      LinkState.computerOffline => (c.dotRest, '不在线'),
+      LinkState.computerOffline => (c.dotRest, app.sessions == null ? '不在线' : '不在线，以下是断开前的状态'),
       _ => (c.error, '已断开'),
     };
     return Padding(
@@ -127,7 +127,7 @@ class _HomePageState extends State<HomePage> {
         AnimatedContainer(duration: const Duration(milliseconds: 240), width: 8, height: 8, decoration: BoxDecoration(color: tone, shape: BoxShape.circle)),
         const SizedBox(width: 8),
         Flexible(child: Text('${app.computer!.name} · $text', style: c.secondary, overflow: TextOverflow.ellipsis)),
-        if (app.computers.length > 1) Pressable(label: '切换电脑', onTap: _switch, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6), child: Text('切换', style: c.secondary.copyWith(color: c.plexus)))),
+        if (app.computers.length > 1) Pressable(label: '切换电脑', onTap: _switch, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13), child: Text('切换', style: c.body.copyWith(color: c.plexus)))),
       ]),
     );
   }
@@ -143,7 +143,7 @@ class _HomePageState extends State<HomePage> {
     final q = _filter.trim().toLowerCase(), found = sessions.where((s) => q.isEmpty || '${s['name']} ${s['folder']}'.toLowerCase().contains(q)).toList();
     List<Json> of(Set<String> states) => found.where((s) => states.contains(s['state'])).toList();
     final offline = of({'offline'}), shown = _all || q.isNotEmpty ? offline : offline.take(5).toList();
-    final groups = [('需要你处理', of({'waiting'})), ('工作中', of({'working'})), ('空闲', of({'idle'})), ('等待额度恢复', of({'limited'})), ('没有打开', shown)].where((g) => g.$2.isNotEmpty);
+    final groups = [('等你处理', of({'waiting'})), ('工作中', of({'working'})), ('空闲', of({'idle'})), ('等待额度恢复', of({'limited'})), ('没有打开', shown)].where((g) => g.$2.isNotEmpty);
     if (sessions.isEmpty) return [SliverFillRemaining(hasScrollBody: false, child: Center(child: Text('还没有 Claude 会话。', style: c.body.copyWith(color: c.quiet))))];
     return [
       if (sessions.length > 8)
@@ -157,7 +157,7 @@ class _HomePageState extends State<HomePage> {
       for (final (title, list) in groups)
         SliverToBoxAdapter(
           child: Group(title: title, children: [
-            for (final session in list) SessionRow(key: ValueKey(session['id']), session: session, onTap: () => _open(session)),
+            for (final session in list) SessionRow(key: ValueKey(session['id']), session: session, live: link.state == LinkState.online || link.state == LinkState.connecting, onTap: () => _open(session)),
             if (title == '没有打开' && shown.length < offline.length) GroupRow(title: '显示全部 ${offline.length} 个', color: c.plexus, onTap: () => setState(() => _all = true)),
           ]),
         ),
@@ -187,8 +187,11 @@ class _HomePageState extends State<HomePage> {
 }
 
 class SessionRow extends StatelessWidget {
-  const SessionRow({super.key, required this.session, required this.onTap});
+  const SessionRow({super.key, required this.session, required this.onTap, this.live = true});
   final Json session;
+
+  /// False when this is only what was last known.
+  final bool live;
   final VoidCallback onTap;
 
   static String ago(String? at) {
@@ -203,7 +206,7 @@ class SessionRow extends StatelessWidget {
     final c = PanelColors.of(context), state = session['state'] as String, percent = (session['percent'] as num?)?.toDouble();
     final sign = switch (state) {
       'waiting' => Container(width: 10, height: 10, decoration: BoxDecoration(color: c.attention, shape: BoxShape.circle, boxShadow: [BoxShadow(color: c.attention.withValues(alpha: .3), spreadRadius: 3.5)])),
-      'working' => WorkingDots(color: c.working, size: 18),
+      'working' => WorkingDots(color: c.working, size: 18, still: !live),
       'limited' => PanelGlyph(PanelIcon.warning, size: 16, color: c.warning),
       _ => Container(width: 8, height: 8, decoration: BoxDecoration(shape: BoxShape.circle, color: state == 'idle' ? c.success : null, border: state == 'idle' ? null : Border.all(color: c.dotRest, width: 1.5))),
     };
@@ -211,21 +214,25 @@ class SessionRow extends StatelessWidget {
       onTap: onTap,
       scale: 1,
       radius: 0,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
-        child: Row(children: [
-          SizedBox(width: 30, child: Align(alignment: Alignment.centerLeft, child: sign)),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(session['name'] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: c.body.copyWith(fontSize: 16, height: 1.35, fontWeight: FontWeight.w500, color: c.strong)),
-              const SizedBox(height: 1),
-              Text([session['folder'], if (session['maintaining'] == true) '正在整理上下文' else if (state == 'waiting') '等你确认或回答' else ago(session['updatedAt'] as String?)].where((t) => '$t'.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: c.secondary),
-            ]),
-          ),
-          if (percent != null) Padding(padding: const EdgeInsets.only(left: 10), child: Semantics(label: '上下文 ${percent.round()}%', child: ContextRing(percent: percent, size: 20, color: percent >= 85 ? c.warning : c.plexus, track: c.ink.withValues(alpha: .13)))),
-          const SizedBox(width: 6),
-          PanelGlyph(PanelIcon.caretRight, size: 14, color: c.quiet.withValues(alpha: .6)),
-        ]),
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 200),
+        opacity: live ? 1 : .5,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+          child: Row(children: [
+            SizedBox(width: 30, child: Align(alignment: Alignment.centerLeft, child: sign)),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(session['name'] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: c.body.copyWith(fontSize: 16, height: 1.35, fontWeight: FontWeight.w500, color: c.strong)),
+                const SizedBox(height: 1),
+                Text([session['folder'], if (session['maintaining'] == true) '正在整理上下文' else if (session['stopped'] == true) '整理上下文没有完成' else if (state == 'waiting') '等你确认或回答' else ago(session['updatedAt'] as String?)].where((t) => '$t'.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: c.secondary),
+              ]),
+            ),
+            if (percent != null) Padding(padding: const EdgeInsets.only(left: 10), child: Semantics(label: '上下文 ${percent.round()}%', child: ContextRing(percent: percent, size: 20, color: percent >= (session['threshold'] as num? ?? 80) ? c.attention : c.plexus, track: c.ink.withValues(alpha: .13)))),
+            const SizedBox(width: 6),
+            PanelGlyph(PanelIcon.caretRight, size: 14, color: c.quiet.withValues(alpha: .6)),
+          ]),
+        ),
       ),
     );
   }

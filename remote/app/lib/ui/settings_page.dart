@@ -45,7 +45,7 @@ class SettingsPage extends StatelessWidget {
       title: '通知',
       note: on ? '会话在工作时，状态会留在通知栏${phone?.pinned == true ? '和状态栏' : ''}。' : null,
       children: [
-        Builder(builder: (context) => GroupRow(title: '接收通知', detail: app.noticesUnsupported ? '电脑上的 Plexus 版本较旧，更新后才能发送通知' : '等你处理、完成一轮、整理上下文、会话互发消息', trailing: Switch(value: on, onChanged: (on) => _setNotify(context, on)))),
+        Builder(builder: (context) => GroupRow(title: '接收通知', onTap: () => _setNotify(context, !on), detail: app.noticesUnsupported ? '电脑上的 Plexus 版本较旧，更新后才能发送通知' : '等你处理、完成一轮、整理上下文、会话互发消息', trailing: Switch(value: on, onChanged: (on) => _setNotify(context, on)))),
         // Only what needs fixing is listed; everything else is as it should be.
         if (on && phone?.allowed == false) fix('系统里关闭了通知', '点这里重新允许', 'notifications'),
         if (on && phone?.allowed == true && phone?.pinned == false) fix('状态栏里没有显示', '在系统里允许 Plexus 使用“实时更新”', 'pinned'),
@@ -68,7 +68,7 @@ class SettingsPage extends StatelessWidget {
             GroupRow(title: '配对另一台电脑', color: c.plexus, onTap: () { Navigator.of(context).pop(); onScan(); }),
           ]),
           _notices(c),
-          Group(title: '安全', children: [GroupRow(title: '应用锁', detail: '打开应用时验证指纹、面容或锁屏密码', trailing: Switch(value: app.lock, onChanged: (on) => _setLock(context, on)))]),
+          Group(title: '安全', children: [GroupRow(title: '应用锁', detail: '打开应用时验证指纹、面容或锁屏密码', onTap: () => _setLock(context, !app.lock), trailing: Switch(value: app.lock, onChanged: (on) => _setLock(context, on)))]),
           Group(title: '外观', children: [Padding(padding: const EdgeInsets.all(5), child: Choice(options: const {ThemeMode.system: '跟随系统', ThemeMode.light: '浅色', ThemeMode.dark: '深色'}, value: app.theme, onChanged: app.setTheme))]),
           Group(title: '账号', children: [
             GroupRow(title: app.username ?? '', detail: app.relay?.host),

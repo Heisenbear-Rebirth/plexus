@@ -69,7 +69,7 @@ export function attachGlassSegmented(group) {
     lens.replaceChildren(...buttons().map(button => {
       const label = doc.createElement('span'); label.className = 'seg-lens-label'; label.textContent = button.textContent;
       const style = getComputedStyle(button); label.style.font = style.font; label.style.letterSpacing = style.letterSpacing;
-      label.style.left = button.offsetLeft + 'px'; label.style.top = button.offsetTop + 'px';
+      label.style.left = button.offsetLeft + 'px'; label.style.top = '0px'; // The thumb already sits at the buttons' top.
       label.style.width = button.offsetWidth + 'px'; label.style.height = button.offsetHeight + 'px';
       return label;
     }));

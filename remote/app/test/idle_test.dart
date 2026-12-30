@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'fake_link.dart';
 import 'pages_test.dart' show openSession, settle;
 
 /// Frames drawn in five seconds while nothing happens.

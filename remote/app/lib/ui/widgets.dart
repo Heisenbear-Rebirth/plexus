@@ -222,10 +222,10 @@ class _DotsPainter extends CustomPainter {
   bool shouldRepaint(_DotsPainter old) => old.step != step || old.color != color;
 }
 
-/// A short notice above the message box, so it never covers the controls.
-void notify(ScaffoldMessengerState messenger, String text) => messenger
+/// A short notice at the bottom, `above` whatever has its controls there.
+void notify(ScaffoldMessengerState messenger, String text, {double above = 12}) => messenger
   ..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(text, maxLines: 3, overflow: TextOverflow.ellipsis), margin: const EdgeInsets.fromLTRB(16, 0, 16, 116), duration: const Duration(seconds: 3)));
+  ..showSnackBar(SnackBar(content: Text(text, maxLines: 3, overflow: TextOverflow.ellipsis), margin: EdgeInsets.fromLTRB(16, 0, 16, above), duration: const Duration(seconds: 3)));
 
 Future<T?> showPanelSheet<T>(BuildContext context, WidgetBuilder builder) => showModalBottomSheet<T>(
   context: context,

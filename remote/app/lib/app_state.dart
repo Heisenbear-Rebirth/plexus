@@ -212,7 +212,10 @@ class AppState extends ChangeNotifier {
 
   /// The computer sends the rows that changed, and the order if it did.
   void _mergeList(Json event) {
-    if (event['sessions'] case final List<dynamic> all) return sessions = all.cast();
+    if (event['sessions'] case final List<dynamic> all) {
+      sessions = all.cast();
+      return;
+    }
     final rows = {for (final row in sessions ?? const <Json>[]) row['id']: row};
     for (final row in ((event['set'] as List?) ?? const []).cast<Json>()) {
       rows[row['id']] = row;
