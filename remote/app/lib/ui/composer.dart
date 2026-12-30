@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../link/computer_link.dart';
 import '../session_model.dart';
+import 'beat.dart';
 import 'icons.dart';
 import 'theme.dart';
 import 'transcript.dart';
@@ -36,7 +37,6 @@ class Composer extends StatefulWidget {
 
 class _ComposerState extends State<Composer> {
   final FocusNode _focus = FocusNode();
-  Timer? _clock;
   bool _sending = false;
 
   SessionModel get model => widget.model;
@@ -47,14 +47,12 @@ class _ComposerState extends State<Composer> {
     widget.text.text = _drafts[model.id] ?? '';
     widget.text.addListener(_changed);
     _focus.addListener(_changed);
-    _clock = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
   }
 
   @override
   void dispose() {
     widget.text.removeListener(_changed);
     _focus.dispose();
-    _clock?.cancel();
     super.dispose();
   }
 
@@ -139,7 +137,7 @@ class _ComposerState extends State<Composer> {
             GlyphButton(PanelIcon.slash, label: 'Show command menu', extent: 36, onTap: ready ? _commands : null),
             _context(c),
             Expanded(child: Align(alignment: Alignment.centerLeft, child: _modelPill(c))),
-            _cache(c),
+            OnBeat(beat: Beat.slow, builder: (_) => _cache(c)),
             GlyphButton(modes[mode]?.$3 ?? PanelIcon.hand, label: modes[mode]?.$1 ?? 'Mode', extent: 36, color: mode == 'default' || mode == null ? c.quiet : tone, onTap: ready ? _pickMode : null),
             const SizedBox(width: 4),
             _action(c, tone, mode, stops: stops, enabled: ready && (stops || !empty)),

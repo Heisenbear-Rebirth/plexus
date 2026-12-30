@@ -35,7 +35,32 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     final code = app.pendingCode;
     if (code != null) WidgetsBinding.instance.addPostFrameCallback((_) => _pair(code));
+    app.addListener(_requested);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _requested());
   }
+
+  @override
+  void dispose() {
+    app.removeListener(_requested);
+    super.dispose();
+  }
+
+  /// A notification was tapped: its session goes on top of the list, whatever was open.
+  void _requested() {
+    final id = app.openRequest, link = app.link;
+    if (id == null || link == null || !mounted) return;
+    final known = app.sessions?.where((s) => s['id'] == id).firstOrNull;
+    if (known == null && app.sessions == null && link.state != LinkState.computerOffline) return; // The list is on its way.
+    app.openRequest = null;
+    if (app.viewing == id || known == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      _open(known);
+    });
+  }
+
+  void _open(Json session) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SessionPage(link: app.link!, session: session, app: app)));
 
   Future<void> _scan() async {
     final code = await Navigator.of(context).push(MaterialPageRoute<PairingCode>(builder: (_) => const ScanPage()));
@@ -75,6 +100,8 @@ class _HomePageState extends State<HomePage> {
             flexibleSpace: FlexibleSpaceBar(expandedTitleScale: 1.7, titlePadding: const EdgeInsetsDirectional.only(start: 20, bottom: 14), title: Text('会话', style: c.body.copyWith(fontSize: 19, height: 1.2, fontWeight: FontWeight.w700, letterSpacing: -.3, color: c.strong))),
           ),
           SliverToBoxAdapter(child: _computer(c, link)),
+          // Asked once, when there is something to be told about.
+          if (!app.notify && !app.askedNotify && !app.noticesUnsupported && link.state == LinkState.online && (sessions?.isNotEmpty ?? false)) SliverToBoxAdapter(child: _AskToNotify(app: app)),
           if (link.state == LinkState.rejected)
             SliverToBoxAdapter(child: _Notice(text: '这台电脑已移除本手机，需要重新扫码配对。', action: '扫码配对', onTap: _scan))
           else if (sessions == null)
@@ -130,7 +157,7 @@ class _HomePageState extends State<HomePage> {
       for (final (title, list) in groups)
         SliverToBoxAdapter(
           child: Group(title: title, children: [
-            for (final session in list) SessionRow(key: ValueKey(session['id']), session: session, onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SessionPage(link: link, session: session)))),
+            for (final session in list) SessionRow(key: ValueKey(session['id']), session: session, onTap: () => _open(session)),
             if (title == '没有打开' && shown.length < offline.length) GroupRow(title: '显示全部 ${offline.length} 个', color: c.plexus, onTap: () => setState(() => _all = true)),
           ]),
         ),
@@ -175,8 +202,8 @@ class SessionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PanelColors.of(context), state = session['state'] as String, percent = (session['percent'] as num?)?.toDouble();
     final sign = switch (state) {
-      'waiting' => Container(width: 10, height: 10, decoration: BoxDecoration(color: c.waiting, shape: BoxShape.circle, boxShadow: [BoxShadow(color: c.waiting.withValues(alpha: .3), spreadRadius: 3.5)])),
-      'working' => WorkingDots(color: c.brand, size: 18),
+      'waiting' => Container(width: 10, height: 10, decoration: BoxDecoration(color: c.attention, shape: BoxShape.circle, boxShadow: [BoxShadow(color: c.attention.withValues(alpha: .3), spreadRadius: 3.5)])),
+      'working' => WorkingDots(color: c.working, size: 18),
       'limited' => PanelGlyph(PanelIcon.warning, size: 16, color: c.warning),
       _ => Container(width: 8, height: 8, decoration: BoxDecoration(shape: BoxShape.circle, color: state == 'idle' ? c.success : null, border: state == 'idle' ? null : Border.all(color: c.dotRest, width: 1.5))),
     };
@@ -192,12 +219,43 @@ class SessionRow extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(session['name'] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: c.body.copyWith(fontSize: 16, height: 1.35, fontWeight: FontWeight.w500, color: c.strong)),
               const SizedBox(height: 1),
-              Text([session['folder'], if (session['maintaining'] == true) '正在整理上下文' else ago(session['updatedAt'] as String?)].where((t) => '$t'.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: c.secondary),
+              Text([session['folder'], if (session['maintaining'] == true) '正在整理上下文' else if (state == 'waiting') '等你确认或回答' else ago(session['updatedAt'] as String?)].where((t) => '$t'.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: c.secondary),
             ]),
           ),
           if (percent != null) Padding(padding: const EdgeInsets.only(left: 10), child: Semantics(label: '上下文 ${percent.round()}%', child: ContextRing(percent: percent, size: 20, color: percent >= 85 ? c.warning : c.plexus, track: c.ink.withValues(alpha: .13)))),
           const SizedBox(width: 6),
           PanelGlyph(PanelIcon.caretRight, size: 14, color: c.quiet.withValues(alpha: .6)),
+        ]),
+      ),
+    );
+  }
+}
+
+class _AskToNotify extends StatelessWidget {
+  const _AskToNotify({required this.app});
+  final AppState app;
+
+  Future<void> _allow(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    notify(messenger, await app.setNotify(true) ? '已开启通知' : '系统没有允许通知，可以在“设置 → 通知”里再打开');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PanelColors.of(context), quiet = TextButton.styleFrom(minimumSize: const Size(64, 48), foregroundColor: c.quiet);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(gutter, 16, gutter, 0),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(18, 16, 10, 6),
+        decoration: BoxDecoration(color: c.plexus.withValues(alpha: .1), borderRadius: BorderRadius.circular(16)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('离开应用时也知道进展', style: c.body.copyWith(fontSize: 16, fontWeight: FontWeight.w600, color: c.strong)),
+          const SizedBox(height: 2),
+          Padding(padding: const EdgeInsets.only(right: 8), child: Text('会话等你处理或完成一轮时通知你。工作期间，状态会留在通知栏。', style: c.body.copyWith(color: c.ink))),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            TextButton(style: quiet, onPressed: app.skipNotify, child: const Text('暂不')),
+            TextButton(style: quiet.copyWith(foregroundColor: WidgetStatePropertyAll(c.plexus)), onPressed: () => _allow(context), child: const Text('开启通知', style: TextStyle(fontWeight: FontWeight.w600))),
+          ]),
         ]),
       ),
     );

@@ -24,6 +24,9 @@ abstract class RelaySocket {
   Stream<Uint8List> get frames;
   int? get closeCode;
   void add(Uint8List frame);
+
+  /// How often to test the connection from this side; null for never.
+  set pingInterval(Duration? every);
   Future<void> close();
 }
 
@@ -37,15 +40,15 @@ class _IoSocket implements RelaySocket {
   @override
   void add(Uint8List frame) => _socket.add(frame);
   @override
+  set pingInterval(Duration? every) => _socket.pingInterval = every;
+  @override
   Future<void> close() => _socket.close();
 }
 
 Future<RelaySocket> openRelaySocket(Uri relay, String token, String computer) async {
   final uri = relay.replace(scheme: relay.scheme == 'http' ? 'ws' : 'wss', path: '/api/client', queryParameters: {'id': computer});
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-  final socket = await WebSocket.connect(uri.toString(), headers: {'Authorization': 'Bearer $token'}, customClient: client);
-  socket.pingInterval = const Duration(seconds: 25);
-  return _IoSocket(socket);
+  return _IoSocket(await WebSocket.connect(uri.toString(), headers: {'Authorization': 'Bearer $token'}, customClient: client));
 }
 
 /// Pairs with the computer whose code was scanned. Returns it with the secret
@@ -112,6 +115,19 @@ class ComputerLink extends ChangeNotifier {
   int _next = 0, _attempt = 0, _generation = 0;
   bool _active = false;
 
+  /// While the app is not on screen the connection only waits for alerts:
+  /// nothing else is asked for, and the relay alone keeps it alive.
+  bool get resting => _resting;
+  bool _resting = false;
+  set resting(bool value) {
+    if (_resting == value || state == LinkState.closed) return;
+    _resting = value;
+    _socket?.pingInterval = _pings;
+    notifyListeners();
+  }
+
+  Duration? get _pings => _resting ? null : const Duration(seconds: 25);
+
   void _set(LinkState next) {
     if (state == next || state == LinkState.closed) return;
     state = next;
@@ -132,6 +148,25 @@ class ComputerLink extends ChangeNotifier {
     _retry?.cancel();
     _drop();
     _set(LinkState.connecting);
+  }
+
+  /// Makes sure that the connection still works, and replaces it if not.
+  /// After `moved` to another network the old one certainly does not.
+  Future<void> verify({bool moved = false}) async {
+    if (!_active) return;
+    if (state == LinkState.online && !moved) {
+      try {
+        await ask('about').timeout(const Duration(seconds: 12));
+        return;
+      } on LinkException {
+        // It was lost while waiting; _dial tries again.
+      } on TimeoutException {
+        // Silent: start over below.
+      }
+      if (!_active) return;
+    }
+    if (state == LinkState.online) _set(LinkState.connecting);
+    retryNow();
   }
 
   /// Tries again at once, for example when the user asks.
@@ -163,7 +198,7 @@ class ComputerLink extends ChangeNotifier {
     try {
       final socket = await _open(relay, token, computer.id);
       if (generation != _generation) return unawaited(socket.close());
-      _socket = socket;
+      _socket = socket..pingInterval = _pings;
       final handshake = Initiator(local: identity, remote: computer.key);
       Timer? limit = Timer(const Duration(seconds: 15), () => unawaited(socket.close()));
       socket.add(handshake.start(utf8.encode('{"v":1}')));
@@ -207,7 +242,8 @@ class ComputerLink extends ChangeNotifier {
     if (code == 4003 || code == 401) return _set(LinkState.signedOut);
     if (refused) return _set(LinkState.rejected);
     _set(code == 4001 || code == 404 ? LinkState.computerOffline : LinkState.connecting);
-    final wait = retryBase * min(30, pow(2, _attempt++).toInt());
+    // A computer that is switched off overnight must not empty the phone's battery.
+    final wait = retryBase * min(_resting ? 300 : 30, pow(2, min(_attempt++, 9)).toInt());
     _retry = Timer(wait * (0.75 + Random().nextDouble() * 0.5), () => unawaited(_dial()));
   }
 

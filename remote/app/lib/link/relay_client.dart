@@ -25,6 +25,13 @@ class RelayClient {
     await _send('POST', '/api/logout', const {}, token);
   }
 
+  /// The current password proves that it is the owner. The relay keeps only a
+  /// digest of the new one; nothing is stored here.
+  Future<void> changePassword(String token, {required String current, required String next, required bool signOutOthers}) async {
+    _requireSecureTransport();
+    await _send('POST', '/api/password', {'current': current, 'next': next, 'signOutOthers': signOutOthers}, token);
+  }
+
   void _requireSecureTransport() {
     final loopback = baseUrl.host == 'localhost' || baseUrl.host == '127.0.0.1';
     if (baseUrl.scheme != 'https' && !(loopback && baseUrl.scheme == 'http')) {

@@ -86,11 +86,12 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   // show it; pages reload the record itself.
   const party = s => s ? { client: s.client, name: s.name || '未命名会话', address: s.address || null } : null;
   const service = new PlexusService({ store, root, adapters, runtimeFactory, onMessage: (id) => {
-    if (!streams.size) return;
+    if (!streams.size && !remote) return;
     let message = null; try { message = store.getMessage(id); } catch { /* the id alone still tells pages to reload */ }
     const data = message ? { id, status: message.status, createdAt: message.createdAt, from: party(message.from), to: party(message.to),
       ...(message.source?.kind === 'session-hook' ? { external: true } : {}) } : { id };
     for (const response of streams) response.write(`event: message\ndata: ${JSON.stringify(data)}\n\n`);
+    if (message) remote?.message(data);
   } });
   const monitor = new ContextMonitor({ store, service, runtimeFactory, onUpdate: session => publish('management', { client: session.client, id: session.id }),
     onSessions: () => publish('sessions', {}) });
@@ -102,9 +103,23 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   const groups = new ProjectGroups(store);
   const prompts = new PromptSettings(root);
   const directoryRecords = async () => { const config = await readWrapperDirectories(root); return store.directories().map(d => ({ ...d, claudeControlEnabled: wrapperEnabledFor(config, d.path) })); };
+  // What the pages know of each session. The island shows only sessions that
+  // are open somewhere (or a Codex CLI turn on record), without the closed rest.
+  const monitoringSamples = island => {
+    const policies = new Map(store.policies().map(p => [sessionKey(p.session), p])), active = new Map(store.activeCycles().map(c => [sessionKey(c.session), c]));
+    const last = store.lastCycles(), queues = store.queueStates(), consents = store.restartConfirmation.statuses();
+    const snapshots = island ? store.snapshotList().filter(s => s.runtime?.connected || s.session?.live || s.runtime?.quota
+      || (s.session?.client === 'codex' && s.usage?.recordedTurnState === 'task_started')) : store.snapshotList();
+    return snapshots.map(snapshot => {
+      const key = sessionKey(snapshot.session), queueState = queues.get(key) || {};
+      return { ...snapshot, policy: policies.get(key) || null, restartConsent: consents.get(key) || null,
+        cycle: service.publicCycle(active.get(key)), lastCycle: service.publicCycle(last.get(key)),
+        queueCount: Object.values(queueState).reduce((sum, n) => sum + n, 0), queueState };
+    });
+  };
   // Remote control is optional: a damaged settings file must not stop Plexus.
   try {
-    remote = await createRemote({ root, version: VERSION, store, service, monitor, controller, publish, options: remoteOptions,
+    remote = await createRemote({ root, version: VERSION, store, service, monitor, controller, publish, samples: () => monitoringSamples(true), options: remoteOptions,
       backgroundWorking: async () => (await readWrapperDirectories(root)).backgroundTasksWorking !== false });
   } catch (error) { store.warnings.push('远程控制不可用：' + error.message); }
   const scope = ids => {
@@ -194,19 +209,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         return json(response, 200, { group, groups: groups.list() });
       }
       if (request.method === 'GET' && url.pathname === '/api/monitoring') {
-        const policies = new Map(store.policies().map(p => [sessionKey(p.session), p])), active = new Map(store.activeCycles().map(c => [sessionKey(c.session), c]));
-        const last = store.lastCycles(), queues = store.queueStates(), consents = store.restartConfirmation.statuses();
-        // The island shows only sessions that are open somewhere (or a Codex CLI
-        // turn on record); `scope=island` leaves out the closed rest.
-        const island = url.searchParams.get('scope') === 'island';
-        const snapshots = island ? store.snapshotList().filter(s => s.runtime?.connected || s.session?.live || s.runtime?.quota
-          || (s.session?.client === 'codex' && s.usage?.recordedTurnState === 'task_started')) : store.snapshotList();
-        return json(response, 200, { bootId: store.restartConfirmation.bootId, restartConfirmations: store.restartConfirmation.list(), sessions: snapshots.map(snapshot => {
-          const key = sessionKey(snapshot.session), queueState = queues.get(key) || {};
-          return { ...snapshot, policy: policies.get(key) || null, restartConsent: consents.get(key) || null,
-            cycle: service.publicCycle(active.get(key)), lastCycle: service.publicCycle(last.get(key)),
-            queueCount: Object.values(queueState).reduce((sum, n) => sum + n, 0), queueState };
-        }) });
+        return json(response, 200, { bootId: store.restartConfirmation.bootId, restartConfirmations: store.restartConfirmation.list(), sessions: monitoringSamples(url.searchParams.get('scope') === 'island') });
       }
       if (request.method === 'POST' && ['/api/restart-confirmation', '/api/directories', '/api/directories/remove', '/api/directories/claude-control', '/api/claude-peer-inbound', '/api/claude-background-working', '/api/session-hook', '/api/policies', '/api/runtime', '/api/cycles/action', '/api/cycles/start', '/api/messages/resolve', '/api/queue/release', '/api/queue/discard', '/api/grok/setup', '/api/antigravity/setup'].includes(url.pathname)) {
         if (!equal(request.headers['x-plexus-ui'], csrfToken)) return json(response, 403, { error: '请从本地管理页面操作。' });

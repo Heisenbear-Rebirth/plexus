@@ -112,6 +112,13 @@ test('removing a phone or switching remote control off ends its connection at on
   assert.deepEqual(reopened.identity.public, s.store.identity.public);
 });
 
+test('the same phone connecting again takes the place of its earlier connection', async t => {
+  const s = await setup(t), known = await s.pair(), other = await s.pair('Tablet');
+  const join = async k => { const p = s.relay.phone({ key: k.key, local: k.local, secret: k.secret }); await p.until(x => x.secure, 'handshake'); p.say({ id: 1, op: 'hi' }); await p.until(x => x.inbox.length, 'answer'); return p; };
+  const first = await join(known), tablet = await join(other), second = await join(known);
+  assert.ok(first.cut, 'a connection the network dropped does not use up a place'); assert.ok(!tablet.cut && !second.cut); assert.equal(s.served.filter(x => !x.closed).length, 2);
+});
+
 test('signing in: https only, clear errors, and an ended login is not retried forever', async t => {
   const s = await setup(t, { signIn: false });
   for (const bad of ['http://relay.example.com', 'ftp://x', 'https://user:pw@x.com', 'https://x.com/?a=1', '::']) assert.throws(() => relayAddress(bad), undefined, bad);

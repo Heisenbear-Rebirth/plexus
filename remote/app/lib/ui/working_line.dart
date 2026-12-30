@@ -1,9 +1,9 @@
-import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 
 import '../session_model.dart';
+import 'beat.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -30,36 +30,51 @@ class WorkingLine extends StatefulWidget {
 class _WorkingLineState extends State<WorkingLine> {
   static final Random _random = Random();
   String _verb = verbs[_random.nextInt(verbs.length)];
-  Timer? _next, _tick;
-  int _changes = 0;
+  int _changes = 0, _due = 2;
+  final Stopwatch _since = Stopwatch()..start();
   double _shown = 0;
+  Beat? _beat;
+
+  double get _target => ((widget.model.status['thinking'] as Map?)?['tokens'] as num?)?.toDouble() ?? 0;
+
+  // Seconds are enough, except while the token count runs up to a new estimate.
+  void _listen() {
+    final next = !TickerMode.of(context) ? null : _shown < _target ? Beat.tenth : Beat.second;
+    if (next == _beat) return;
+    _beat?.removeListener(_step);
+    _beat = next?..addListener(_step);
+  }
 
   @override
-  void initState() {
-    super.initState();
-    _schedule();
-    _tick = Timer.periodic(const Duration(milliseconds: 100), (timer) => _step(timer.tick));
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _listen();
   }
 
-  void _schedule() {
-    _next = Timer(Duration(seconds: const [2, 3][min(_changes, 1)] + (_changes > 1 ? 2 : 0)), () {
-      _changes++;
-      if (widget.model.status['thinking'] == null) setState(() => _verb = verbs[_random.nextInt(verbs.length)]);
-      _schedule();
+  @override
+  void didUpdateWidget(WorkingLine old) {
+    super.didUpdateWidget(old);
+    _listen();
+  }
+
+  void _step() {
+    final target = _target;
+    setState(() {
+      // Counts up to each new estimate instead of jumping to it.
+      _shown = target < _shown ? target : min(target, _shown + max(1, (target - _shown) / 10));
+      if (_since.elapsed.inSeconds >= _due) {
+        // Another word after 2, 3, then every 5 seconds.
+        _since.reset();
+        _due = ++_changes > 1 ? 5 : 3;
+        if (widget.model.status['thinking'] == null) _verb = verbs[_random.nextInt(verbs.length)];
+      }
     });
-  }
-
-  // Counts up to each new estimate instead of jumping to it.
-  void _step(int tick) {
-    final target = ((widget.model.status['thinking'] as Map?)?['tokens'] as num?)?.toDouble() ?? 0, before = _shown.floor();
-    _shown = target < _shown ? target : min(target, _shown + max(1, (target - _shown) / 10));
-    if (_shown.floor() != before || tick % 10 == 0) setState(() {});
+    _listen();
   }
 
   @override
   void dispose() {
-    _next?.cancel();
-    _tick?.cancel();
+    _beat?.removeListener(_step);
     super.dispose();
   }
 

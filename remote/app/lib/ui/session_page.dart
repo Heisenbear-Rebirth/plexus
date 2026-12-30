@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_state.dart';
 import '../link/computer_link.dart';
 import '../session_model.dart';
 import 'composer.dart';
@@ -14,9 +15,10 @@ import 'widgets.dart';
 import 'working_line.dart';
 
 class SessionPage extends StatefulWidget {
-  const SessionPage({super.key, required this.link, required this.session});
+  const SessionPage({super.key, required this.link, required this.session, this.app});
   final ComputerLink link;
   final Json session;
+  final AppState? app;
   @override
   State<SessionPage> createState() => _SessionPageState();
 }
@@ -34,10 +36,12 @@ class _SessionPageState extends State<SessionPage> {
   void initState() {
     super.initState();
     _model.addListener(_changed);
+    widget.app?.nowViewing(_model.id);
   }
 
   @override
   void dispose() {
+    if (widget.app?.viewing == _model.id) widget.app?.nowViewing(null);
     _model.removeListener(_changed);
     _model.dispose();
     _scroll.dispose();

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'beat.dart';
 import 'icons.dart';
 import 'theme.dart';
 
@@ -155,67 +156,70 @@ class GroupRow extends StatelessWidget {
   }
 }
 
+/// A few choices next to each other, one of them taken. The mark slides over.
+class Choice<T> extends StatelessWidget {
+  const Choice({super.key, required this.options, required this.value, required this.onChanged});
+  final Map<T, String> options;
+  final T value;
+  final ValueChanged<T> onChanged;
+  @override
+  Widget build(BuildContext context) {
+    final c = PanelColors.of(context), keys = options.keys.toList(), at = keys.indexOf(value), dark = Theme.of(context).brightness == Brightness.dark;
+    return SizedBox(
+      height: 44,
+      child: Stack(children: [
+        AnimatedAlign(
+          alignment: Alignment(keys.length < 2 ? 0 : -1 + 2 * at / (keys.length - 1), 0),
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 260),
+          curve: easeOut,
+          child: FractionallySizedBox(widthFactor: 1 / keys.length, heightFactor: 1, child: DecoratedBox(decoration: BoxDecoration(color: dark ? c.fillHover : Colors.white, borderRadius: BorderRadius.circular(11), boxShadow: dark ? null : const [BoxShadow(color: Color(0x1A000000), blurRadius: 6, offset: Offset(0, 1))]))),
+        ),
+        Row(children: [
+          for (final key in keys)
+            Expanded(
+              child: Semantics(
+                inMutuallyExclusiveGroup: true,
+                selected: key == value,
+                child: Pressable(onTap: () => onChanged(key), radius: 11, highlight: false, child: Center(child: Text(options[key]!, style: c.body.copyWith(fontWeight: key == value ? FontWeight.w600 : FontWeight.w400, color: key == value ? c.strong : c.quiet)))),
+              ),
+            ),
+        ]),
+      ]),
+    );
+  }
+}
+
 /// The panel's three pulsing dots.
-class WorkingDots extends StatefulWidget {
+class WorkingDots extends StatelessWidget {
   const WorkingDots({super.key, required this.color, this.size = 14, this.still = false});
   final Color color;
   final double size;
   final bool still;
-  @override
-  State<WorkingDots> createState() => _WorkingDotsState();
-}
 
-class _WorkingDotsState extends State<WorkingDots> with SingleTickerProviderStateMixin {
-  late final AnimationController _step = AnimationController(vsync: this, duration: const Duration(milliseconds: 1440));
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _run();
+  Widget build(BuildContext context) {
+    CustomPaint dots([int? step]) => CustomPaint(size: Size.square(size), painter: _DotsPainter(step, color));
+    return RepaintBoundary(child: still || MediaQuery.disableAnimationsOf(context) ? dots() : OnBeat(beat: Beat.dots, builder: (_) => dots(Beat.dots.count % 10)));
   }
-
-  @override
-  void didUpdateWidget(WorkingDots old) {
-    super.didUpdateWidget(old);
-    _run();
-  }
-
-  void _run() {
-    final still = widget.still || MediaQuery.disableAnimationsOf(context);
-    if (still) {
-      _step.stop();
-    } else if (!_step.isAnimating) {
-      _step.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _step.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => CustomPaint(size: Size.square(widget.size), painter: _DotsPainter(_step, widget.color, widget.still || MediaQuery.disableAnimationsOf(context)));
 }
 
 class _DotsPainter extends CustomPainter {
-  _DotsPainter(this.step, this.color, this.still) : super(repaint: step);
-  final Animation<double> step;
+  const _DotsPainter(this.step, this.color);
+
+  /// One of the ten steps of a loop; null stands still.
+  final int? step;
   final Color color;
-  final bool still;
   @override
   void paint(Canvas canvas, Size size) {
     canvas.scale(size.width / 12);
-    final paint = Paint()..color = color;
+    final paint = Paint()..color = color, at = step;
     for (var i = 0; i < 3; i++) {
-      // The panel redraws ten times per loop.
-      final at = (step.value * 10).floor() / 10;
-      canvas.drawCircle(Offset(still ? const [1.3, 6.0, 10.7][i] : 2 + 4.0 * i, 6), still ? const [1.2, 2.5, 1.2][i] : 1.35 + .45 * math.cos(2 * math.pi * (at - i / 4)), paint);
+      canvas.drawCircle(Offset(at == null ? const [1.3, 6.0, 10.7][i] : 2 + 4.0 * i, 6), at == null ? const [1.2, 2.5, 1.2][i] : 1.35 + .45 * math.cos(2 * math.pi * (at / 10 - i / 4)), paint);
     }
   }
 
   @override
-  bool shouldRepaint(_DotsPainter old) => old.color != color || old.still != still;
+  bool shouldRepaint(_DotsPainter old) => old.step != step || old.color != color;
 }
 
 /// A short notice above the message box, so it never covers the controls.

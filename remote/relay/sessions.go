@@ -99,6 +99,20 @@ func (s *sessionStore) touch(digest string) {
 	_ = s.save() // The login stays valid until its old date if this fails.
 }
 
+// renew keeps one login valid after the account's credential changed.
+func (s *sessionStore) renew(digest, credential string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.records[digest]
+	if !ok || record.Credential == credential {
+		return nil
+	}
+	record.Credential = credential
+	s.records[digest] = record
+	s.prune()
+	return s.save()
+}
+
 func (s *sessionStore) revoke(digest string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

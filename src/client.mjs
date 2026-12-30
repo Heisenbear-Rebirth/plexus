@@ -1,4 +1,6 @@
-import { readFile } from 'node:fs/promises';
+// Read synchronously: the first asynchronous read starts Node's four file
+// threads, 32 MB of committed memory in every session's MCP process.
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 export async function sendViaManager(root, payload) {
   return requestManager(root, '/api/send', payload);
@@ -35,7 +37,7 @@ export async function notifyViaManager(root, { key, text, source }) {
 }
 async function requestManager(root, endpoint, payload, bearer) {
   let connection;
-  try { connection = JSON.parse(await readFile(join(root, '.plexus', 'connection.json'), 'utf8')); }
+  try { connection = JSON.parse(readFileSync(join(root, '.plexus', 'connection.json'), 'utf8')); }
   catch { throw new Error('管理台尚未启动。请在 Codex 会话的终端运行 node bin/plexus.mjs serve。'); }
   const url = new URL(connection.url);
   if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') throw new Error('通信服务必须是本机地址。');

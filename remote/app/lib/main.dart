@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_state.dart';
+import 'phone.dart';
 import 'ui/home_page.dart';
 import 'ui/lock_gate.dart';
 import 'ui/login_page.dart';
@@ -9,20 +10,10 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final app = AppState(store: DeviceSecretStore(), phoneName: await _phoneName());
+  final phone = Phone();
+  final app = AppState(store: DeviceSecretStore(), phone: phone, phoneName: await phone.name());
   await app.load();
   runApp(PlexusApp(app: app));
-}
-
-/// The model name, so the computer can tell its phones apart.
-Future<String> _phoneName() async {
-  try {
-    return await const MethodChannel('dev.plexus/phone').invokeMethod<String>('name') ?? '手机';
-  } on PlatformException {
-    return '手机';
-  } on MissingPluginException {
-    return '手机';
-  }
 }
 
 class PlexusApp extends StatelessWidget {

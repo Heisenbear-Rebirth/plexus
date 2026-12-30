@@ -10,6 +10,8 @@ document.addEventListener('readystatechange', mark);
 ipcRenderer.on('plexus:open-session', (_event, address) => {
   if (typeof address === 'string') location.hash = '#session=' + encodeURIComponent(address);
 });
+// Brings a session up in its own app, as a click in the island does.
+contextBridge.exposeInMainWorld('plexusOpenClient', address => ipcRenderer.invoke('main:open-client', String(address)));
 let openSettings = null, pendingPane = null;
 ipcRenderer.on('plexus:open-settings', (_event, pane) => {
   const value = typeof pane === 'string' ? pane : 'island';

@@ -32,7 +32,7 @@ export function setupPromptEditor({ request, post, toast }) {
     try {
       validatePromptValues(draft); error(saveIssue);
       $('save-prompts').disabled = saving || !changed();
-      status(saving ? '保存中…' : changed() ? '有未保存修改 · 关闭后保留草稿' : '已保存 · 第 ' + data.revision + ' 版');
+      status(saving ? '保存中…' : changed() ? '有未保存修改 · 关闭后保留草稿' : '已保存');
     } catch (e) { error(e.message); $('save-prompts').disabled = true; status('请修正提示词'); }
     $('prompt-discard').hidden = !changed(); $('prompt-discard').disabled = saving;
     $('prompt-undo').hidden = !undoSnapshot; $('prompt-undo').disabled = saving;
@@ -135,5 +135,5 @@ export function setupPromptEditor({ request, post, toast }) {
     } catch (e) { saveIssue = e.message + ' 草稿已保留。'; toast('保存未完成，草稿已保留'); }
     finally { saving = false; if (dialog.open) { $('prompt-editor-body').disabled = false; preview(); } }
   });
-  return { load };
+  return { load, unsaved: () => changed() || saving };
 }

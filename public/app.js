@@ -5,6 +5,7 @@ import { setupRestartConfirmation } from './restart-confirmation.mjs';
 import { setupPeerSettings } from './peer-settings.mjs';
 import { mountRemote } from './remote-pane.mjs';
 import { countsAsWorking, setupBackgroundSettings } from './background-work.mjs';
+import { clientApp } from './island-state.mjs';
 import { setupSessionHook } from './session-hook.mjs';
 import { setupMotion, revealPanel, syncTabIndicator } from './ui-state.mjs';
 import { createContextRing, updateContextRing, fillContextRing, countTo, retarget } from './context-ring.mjs';
@@ -136,6 +137,24 @@ function matchesSearch(s, query) { return !query || [name(s),s.id,s.cwd,clientNa
 // last reading before it closed, dimmed, if there is no current one), with
 // the session's state as the dot in the middle.
 const shownState=s=>connected(s)?activity(s):'disconnected';
+// Waits for the user: a question or a permission in the session, or a maintenance that stopped on a problem.
+const needsUser=s=>!s.missing&&(['waiting_permission','waiting_input'].includes(shownState(s))||s.cycle?.state==='needs_attention');
+// The desktop app can bring the session up where it is answered, as the island does.
+const opensIn=s=>window.plexusOpenClient&&!s.missing?clientApp(s):null;
+async function openInClient(session){if(await window.plexusOpenClient(addressOf(session))===false)toast('没能打开，请在原来的窗口里处理。');}
+// Whatever the tree shows, those who wait for the user stand above it, from every project.
+function renderAttention(){
+  const target=$('attention'),waiting=state.sessions.filter(needsUser),panel=el('div');target.hidden=!waiting.length;
+  if(waiting.length){
+    const title=el('h2','attention-title','等你处理');title.append(el('span','count',String(waiting.length)));panel.append(title);
+    for(const session of waiting){
+      const project=state.directories.find(d=>session.directoryIds?.includes(d.id)),row=button('','session-link attention-row',()=>{if(state.mode!=='directories')setMode('directories');if(project)selectProject(project,addressOf(session));});
+      row.dataset.renderKey='attention:'+addressOf(session);row.title=name(session)+'\n'+session.cwd;
+      row.append(sessionMark(session),el('span','session-title',name(session)),el('span','session-client',session.cycle?.state==='needs_attention'?'整理中断':activities[activity(session)]));panel.append(row);
+    }
+  }
+  reconcileChildren(target,panel.childNodes);
+}
 function sessionMark(session){
   const state=shownState(session),view=usageView(session.monitoring),mark=el('span','session-mark '+state);
   const policy=session.policy,fallback={softPercent:50,hardPercent:80,...state.config?.policyDefaults?.[session.client]};
@@ -147,6 +166,7 @@ function sessionMark(session){
 }
 function renderNavigation() {
   if (state.reordering) return; // a lifted row is being dragged; redraw when it lands
+  renderAttention();
   const target = $('directory-tree'), scroll = target.scrollTop, tree = el('div'), query = $('session-search').value.trim().toLocaleLowerCase();
   $('mode-directories').setAttribute('aria-pressed',String(state.mode==='directories')); $('mode-custom').setAttribute('aria-pressed',String(state.mode==='custom'));
   $('navigation-label').textContent = state.mode==='custom' ? '我的分组' : '项目目录';
@@ -223,7 +243,7 @@ function renderWorkspace() {
   }else{
     $('workspace-actions').append(iconButton('gear',state.mode==='custom'?'编辑分组':'项目设置','button quiet',()=>state.mode==='custom'?openGroup(project):openDirectory(project)));
     if(state.mode==='directories'){
-      $('workspace-actions').append(button('创建协作分组','button primary',()=>openGroup(null,null,projectMembers(project,state.sessions))));
+      $('workspace-actions').append(iconButton('group','创建协作分组','button quiet',()=>openGroup(null,null,projectMembers(project,state.sessions))));
     }
     renderProjectOverview();
   }
@@ -297,10 +317,11 @@ function buildCard(session){
     if(s.monitoring?.runtime?.activity==='running'&&!await confirmRemoval('现在整理上下文？','这个会话正在工作。会先暂停当前任务、让它保存进度，整理完再接着做。','暂停并整理'))return;
     target.disabled=true;target.dataset.busy='1';try{await post('/api/cycles/start',{address:key});await loadMonitoring();toast('已开始整理上下文');}catch(error){toast(error.message);}finally{delete target.dataset.busy;refreshCards();}});
   start.hidden=!['claude','codex','opencode'].includes(session.client);
-  actions.append(start);
+  const app=opensIn(session),open=app?button('在 '+app.name+' 中打开','button quiet',()=>openInClient(session)):null;
+  if(open)actions.append(open);actions.append(start);
   actions.append(button('查看连接','button quiet',()=>showConnectionHelp(session.client,state.directories.find(d=>d.id===session.directoryIds?.[0])?.id)),button('更新状态','button quiet',async e=>{const target=e.currentTarget;target.disabled=true;try{await refreshMaintenanceView();await post('/api/runtime',{address:key,native:true});await loadMonitoring();}catch(error){toast(error.message);}finally{target.disabled=false;}}));
   if(session.missing)actions.lastChild.disabled=true;
-  extra.append(cycle,actions);const hero=el('div','session-hero'),foot=el('div','session-foot');foot.append(info,freshness,identity);hero.append(summary,extra,foot);card.append(hero,controls);state.cards.set(key,{badge:$('workspace-badge'),amount,tokens,model,meter,ring,freshness,toggle,fields,saveStatus,validation,retry,cycle,thresholdSettings,thresholdSummary,contextTitle,contextHint,start,signature:null});return card;
+  extra.append(cycle,actions);const hero=el('div','session-hero'),foot=el('div','session-foot');foot.append(info,freshness,identity);hero.append(summary,extra,foot);card.append(hero,controls);state.cards.set(key,{badge:$('workspace-badge'),amount,tokens,model,meter,ring,freshness,toggle,fields,saveStatus,validation,retry,cycle,thresholdSettings,thresholdSummary,contextTitle,contextHint,start,open,signature:null});return card;
 }
 function refreshCards(){
   for(const [key,card]of state.cards){const session=members().find(s=>addressOf(s)===key);if(!session)continue;const value=editor(session),view=usageView(session.monitoring),u=view.usage,r=session.monitoring?.runtime,a=activity(session),p=view.percent;
@@ -319,6 +340,9 @@ function refreshCards(){
     setText(card.saveStatus,({saved:'已保存',saving:'保存中…',editing:'编辑中',error:'保存失败'})[value.status]||'');card.saveStatus.className='save-status '+value.status;card.validation.hidden=!value.error;setText(card.validation,value.error||'');card.retry.hidden=value.status!=='error';
     setText(card.thresholdSummary,'空闲 '+value.draft.softPercent+'% · 优先 '+value.draft.hardPercent+'%');
     if(!card.start.dataset.busy){card.start.disabled=Boolean(session.missing||session.cycle||!r?.connected||['waiting_permission','waiting_input'].includes(r?.activity));card.start.title=session.cycle?'正在维护':!r?.connected?'会话未连接':'';}
+    // One main action: answering comes first, and nothing can be compacted before that.
+    const waits=['waiting_permission','waiting_input'].includes(a);card.start.hidden=waits||!['claude','codex','opencode'].includes(session.client);
+    if(card.open)card.open.className='button '+(waits||card.start.hidden?'primary':'quiet');
     if(value.error&&!validThresholds(Number(value.draft.softPercent),Number(value.draft.hardPercent)))card.thresholdSettings.open=true;
     const q=session.monitoring?.quotaRecovery,c=session.cycle,signature=JSON.stringify([c,session.lastCycle,session.queueCount,session.queueState,session.monitoring?.restartConsent,q,r?.quota,r?.accountQuota,r?.quotaRestart,r?.peerDelivery,r?.pendingPeerMessages,r?.requiresReopen,r?.activity,r?.connected,r?.model,r?.effort,r?.permissionMode,r?.selectionPending,r?.selectionRead,r?.capabilities?.automaticMaintenance,r?.busy,session.policy,session.live,session.entrypoint,session.controlAccess?.directoryEnabled]);if(signature===card.signature)continue;card.signature=signature;const panel=el('div');
     const quota=quotaView(session),peer=peerDeliveryView(session);
@@ -338,7 +362,7 @@ function refreshCards(){
       if(attach){panel.append(el('p','cycle-title attach-'+attach.kind,attach.title),el('p','cycle-reason',attach.reason));if(session.queueCount)panel.append(el('p','last-cycle',session.queueCount+' 条消息等待发送。'));}
       else{
       const title=!r?.connected?'等待原会话连接':blocked?'自动管理暂未就绪':activities[a]||'正在核对会话状态';
-      const reason=!r?.connected?'打开原会话后可重新读取状态。':a==='waiting_permission'||a==='waiting_input'?'请在原会话中处理确认，完成后会继续。':blocked?contextState?.detail||session.monitoring?.decision?.reason||'当前原生状态尚不支持自动管理，请先核对原会话。':a==='unknown'?'正在核对原生状态，确认就绪后再继续自动管理。':autoCompressEnabled(session.policy)?'自动管理已开启，会按当前设置整理上下文并检测额度恢复。':'自动管理未开启，可在下方设置中开启。';
+      const reason=!r?.connected?'打开原会话后可重新读取状态。':a==='waiting_permission'||a==='waiting_input'?(opensIn(session)?'它在等你确认或回答，处理后会继续。':'请在原会话中处理确认，完成后会继续。'):blocked?contextState?.detail||session.monitoring?.decision?.reason||'当前原生状态尚不支持自动管理，请先核对原会话。':a==='unknown'?'正在核对原生状态，确认就绪后再继续自动管理。':autoCompressEnabled(session.policy)?'自动管理已开启，会按当前设置整理上下文并检测额度恢复。':'自动管理未开启，可在下方设置中开启。';
       panel.append(el('p','cycle-title',title),el('p','cycle-reason',reason));
       if(session.queueCount)panel.append(el('p','last-cycle',session.queueCount+' 条消息等待发送。'));
       }
@@ -369,7 +393,7 @@ function refreshCards(){
 function adoptProjects(){for(const mode of ['directories','custom'])for(const p of mode==='custom'?state.groups:state.directories){const key=mode+':'+p.id;if(!state.known.has(key)){state.known.add(key);state.expanded.add(key);}}ensureSelection();}
 async function loadGroups(){try{const result=await request('/api/groups');if(JSON.stringify(result.groups)!==JSON.stringify(state.groups))applyGroups(result.groups);}catch(error){toast(error.message);}}
 async function loadSessions(force=false){
-  if(state.discoveryBusy||state.closed)return;state.discoveryBusy=true;
+  if(state.discoveryBusy||state.closed||document.hidden&&force!==true)return;state.discoveryBusy=true;
   try{
     const [dirs,groups]=await Promise.all([request('/api/directories'),request('/api/groups')]);
     // Periodic and announced refreshes reuse the service's recent scan; an explicit refresh scans again.
@@ -387,7 +411,7 @@ const restartConfirmation = setupRestartConfirmation({ post, toast, confirm: con
 const peerSettings = setupPeerSettings({ request, post, toast, getConfig: () => state.config, getSessions: () => state.sessions });
 const backgroundSettings = setupBackgroundSettings({ request, post, toast, getConfig: () => state.config });
 const sessionHook = setupSessionHook({ post, toast, copy, getConfig: () => state.config });
-async function loadMonitoring(){if(state.closed||monitoringBusy)return;monitoringBusy=true;const restartRevision=restartConfirmation.revision();try{const result=await request('/api/monitoring',{signal:AbortSignal.timeout(8000)});if(state.closed)return;setServiceOnline(true);for(const sample of result.sessions){const s=state.sessions.find(s=>addressOf(s)===addressOf(sample.session));if(!s)continue;if((sample.policy?.revision||0)<(s.policy?.revision||0))sample.policy=s.policy;Object.assign(s,{monitoring:sample,policy:sample.policy,cycle:sample.cycle,lastCycle:sample.lastCycle,queueCount:sample.queueCount,queueState:sample.queueState});const value=state.editors.get(addressOf(s));if(value&&!value.editing&&!value.saver.running&&value.status!=='error'){value.draft=effective(s);value.saver.revision=s.policy?.revision||0;}}
+async function loadMonitoring(){if(state.closed||monitoringBusy||document.hidden)return;monitoringBusy=true;const restartRevision=restartConfirmation.revision();try{const result=await request('/api/monitoring',{signal:AbortSignal.timeout(8000)});if(state.closed)return;setServiceOnline(true);for(const sample of result.sessions){const s=state.sessions.find(s=>addressOf(s)===addressOf(sample.session));if(!s)continue;if((sample.policy?.revision||0)<(s.policy?.revision||0))sample.policy=s.policy;Object.assign(s,{monitoring:sample,policy:sample.policy,cycle:sample.cycle,lastCycle:sample.lastCycle,queueCount:sample.queueCount,queueState:sample.queueState});const value=state.editors.get(addressOf(s));if(value&&!value.editing&&!value.saver.running&&value.status!=='error'){value.draft=effective(s);value.saver.revision=s.policy?.revision||0;}}
     if(result.bootId && result.bootId!==state.config.bootId){const config=await request('/api/config');await refreshMaintenanceView(config.bootId);state.config=config;}
     restartConfirmation.update(result,restartRevision);
     refreshCards();peerSettings.refresh();const navSig=JSON.stringify(state.sessions.map(s=>[addressOf(s),activity(s),connected(s)]));if(navSig!==state.navSig){state.navSig=navSig;renderNavigation();updateScope();}if(!state.selectedAddress)renderProjectOverview();if(state.connectionHelp)renderConnectionHelp();
@@ -432,7 +456,10 @@ function renderMessages(){renderHeldBar();const addresses=visible(),query=$('mes
   // Older messages come on request, a page at a time.
   if(state.messagesMore&&messages.length){const li=el('li','message-more');li.dataset.renderKey='more';li.append(button('显示更早的通信','text-button',()=>{state.messageLimit+=MESSAGE_PAGE;state.messageQuery=null;void loadMessages();}));list.append(li);}
   reconcileChildren($('message-list'),list.childNodes);
-  const selected=messages.find(m=>m.id===state.selectedMessage);if(!selected)state.selectedMessage=null;renderDetail(selected);
+  // Side by side, the newest one is open already; on a narrow page opening hides the list, so that waits for a click.
+  if(!messages.some(m=>m.id===state.selectedMessage))state.selectedMessage=state.tab==='messages'&&matchMedia('(min-width:761px)').matches?messages[0]?.id??null:null;
+  for(const row of $('message-list').querySelectorAll('.message-row'))row.setAttribute('aria-pressed',String(row.parentElement.dataset.renderKey===state.selectedMessage));
+  renderDetail(messages.find(m=>m.id===state.selectedMessage));
 }
 async function loadMessages(){const id=++state.messageRequest,addresses=[...visible()];if(!addresses.length){state.messages=[];state.heldIds=[];state.messagesMore=false;state.messageQuery=null;renderMessages();return;}
   // Repeat the last revision for the same query; the service then answers "unchanged" without the list.
@@ -548,6 +575,10 @@ document.addEventListener('keydown',e=>{
 let discoverTimer,monitorTimer,messageTimer,eventMonitorTimer,eventMessageTimer,eventSessionsTimer;
 function connectEvents(){state.events=new EventSource('/api/events');state.events.addEventListener('remote',()=>{if(settingsPane==='remote')void remotePane?.refresh();});state.events.addEventListener('open',()=>{eventStreamOnline=true;setServiceOnline(true);void loadCodex();void loadMonitoring();void loadGroups();});state.events.addEventListener('error',()=>{eventStreamOnline=false;setServiceOnline(state.online);void checkServiceHealth();});state.events.addEventListener('groups',()=>void loadGroups());state.events.addEventListener('management',()=>{if(!eventMonitorTimer)eventMonitorTimer=setTimeout(()=>{eventMonitorTimer=null;void loadMonitoring();},200);});state.events.addEventListener('message',()=>{clearTimeout(eventMessageTimer);eventMessageTimer=setTimeout(loadMessages,200);});state.events.addEventListener('sessions',()=>{clearTimeout(eventSessionsTimer);eventSessionsTimer=setTimeout(()=>void loadSessions(),300);});}
 window.addEventListener('pagehide',()=>{state.closed=true;state.events?.close();for(const t of [discoverTimer,monitorTimer,messageTimer,eventMonitorTimer,eventMessageTimer,eventSessionsTimer])clearTimeout(t);});
+// Nothing is read while the page is not on screen; it catches up when it is back.
+document.addEventListener('visibilitychange',()=>{if(document.hidden||!state.config)return;void loadMonitoring();void loadSessions();if(state.tab==='messages')void loadMessages();});
+// The desktop app lets a page that was left in the tray go, unless something here is not saved yet.
+window.plexusUnsaved=()=>Boolean(document.querySelector('dialog[open]'))||promptEditor.unsaved()||[...state.editors.values()].some(e=>e.dirty||e.saver.running||e.status==='error');
 try{
   // Page preferences saved before the rename to Plexus move to the new keys once.
   try{for(const name of ['workspace-v2','connected-only-v1','pending-session-operation-v1']){const old=localStorage.getItem('cooperation-'+name);if(old!==null&&localStorage.getItem('plexus-'+name)===null)localStorage.setItem('plexus-'+name,old);localStorage.removeItem('cooperation-'+name);}}catch{}
@@ -566,8 +597,8 @@ let islandPane = null, updatesPane = null, remotePane = null, settingsPane = nul
 for (const node of document.querySelectorAll('#settings-tree [data-desktop-only]')) node.hidden = !islandBridge;
 for (const node of document.querySelectorAll('#settings-tree [data-updates-only]')) node.hidden = !updatesBridge;
 function renderAbout() { $('about-root').textContent = state.config?.installationDirectory ? 'Plexus 目录：' + state.config.installationDirectory : ''; }
-function showSettings(pane = islandBridge ? 'island' : 'prompts', section = null) {
-  if ((pane === 'island' && !islandBridge) || (pane === 'updates' && !updatesBridge) || !PANE_TITLES[pane]) pane = 'prompts';
+function showSettings(pane = islandBridge ? 'island' : 'remote', section = null) {
+  if ((pane === 'island' && !islandBridge) || (pane === 'updates' && !updatesBridge) || !PANE_TITLES[pane]) pane = 'remote';
   const dialog = $('settings-dialog'); if (!dialog.open) dialog.showModal();
   if (pane !== settingsPane) {
     settingsPane = pane;

@@ -39,6 +39,11 @@ class PanelColors extends ThemeExtension<PanelColors> {
     failedPill: Color(0x26AD0707), neutralPill: Color(0x26171717), scrim: Color(0x80000000), plexus: Color(0xFF0A8A7B), onPlexus: Color(0xFFFFFFFF),
   );
 
+  /// On Plexus's own pages a state has the colour it has on the computer:
+  /// orange needs the user, blue works, green is idle.
+  Color get attention => ground == dark.ground ? const Color(0xFFFF9F43) : const Color(0xFFD97706);
+  Color get working => waiting;
+
   static PanelColors of(BuildContext context) => Theme.of(context).extension<PanelColors>()!;
 
   @override

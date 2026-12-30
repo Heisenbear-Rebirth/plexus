@@ -46,6 +46,17 @@ export class RemoteHost {
     this.store.relay = { url: address, username: body.username, token: body.token };
     await this.store.save(); this.restart();
   }
+  // The current password goes to the relay once and is not kept here.
+  async changePassword({ current, next, signOutOthers }) {
+    const relay = this.store.relay; if (!relay) throw new Error('还没有登录服务器。');
+    if (typeof current !== 'string' || !current || typeof next !== 'string' || !next) throw new Error('请输入当前密码和新密码。');
+    let response, body;
+    try {
+      response = await this.fetchImpl(relay.url + '/api/password', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${relay.token}` }, body: JSON.stringify({ current, next, signOutOthers: signOutOthers === true }), redirect: 'error', signal: AbortSignal.timeout(20000) });
+      body = await response.json();
+    } catch { throw new Error('连不上服务器，请稍后再试。'); }
+    if (!response.ok) throw new Error(response.status === 404 ? '服务器版本较旧，还不能修改密码。' : typeof body?.error === 'string' ? body.error : '修改失败。');
+  }
   async logout() {
     const relay = this.store.relay;
     this.cancelPairing();
@@ -170,6 +181,8 @@ export class RemoteHost {
           entry.secure.send({ ev: 'paired', secret: device.secret, device: device.id }); this.onChange();
         }).catch(() => this.end(entry.channel));
       }
+      // A phone holds one connection; an earlier one that has not timed out yet is over.
+      for (const other of [...this.channels.values()]) if (other !== entry && other.stage === 'open' && other.device?.id === entry.device.id) this.end(other.channel);
       entry.stage = 'open'; entry.device.lastSeenAt = new Date(this.now()).toISOString(); void this.store.save().catch(() => {});
       entry.phone = this.connect({ device: { id: entry.device.id, name: entry.device.name }, address: entry.address, close: () => this.end(entry.channel),
         send: value => { if (this.channels.get(entry.channel) === entry) entry.secure.send(value); } });

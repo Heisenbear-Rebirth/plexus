@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	passwordMin = 12
+	passwordMin = 8
 	passwordMax = 256
 )
 
@@ -30,7 +30,7 @@ type userRecord struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
-// userStore holds the accounts. Only the command line writes the file; the
+// userStore holds the accounts. The command line writes the file too; the
 // running relay notices the change and reads it again.
 type userStore struct {
 	file string
@@ -112,7 +112,11 @@ func (s *userStore) change(edit func(map[string]userRecord) error) error {
 	if err := edit(s.users); err != nil {
 		return err
 	}
-	return writeJSON(s.file, map[string]any{"users": s.users})
+	if err := writeJSON(s.file, map[string]any{"users": s.users}); err != nil {
+		s.users = nil // Not saved, so not true: read the file again.
+		return err
+	}
+	return nil
 }
 
 func (s *userStore) add(name, password string) error {
@@ -138,6 +142,27 @@ func (s *userStore) setPassword(name, password string) error {
 	}
 	return s.edit(name, func(user *userRecord) { user.Hash, user.Credential = hashPassword(password), newToken() })
 }
+
+// replacePassword is setPassword for the account's owner, who proved the
+// current password against `checked`. It returns the credential that logins of
+// the account need from now on; it changes only if they are to end.
+func (s *userStore) replacePassword(name, checked, hash string, endLogins bool) (credential string, err error) {
+	err = s.change(func(users map[string]userRecord) error {
+		user, exists := users[name]
+		if !exists || user.Hash != checked {
+			return errPasswordMoved
+		}
+		if user.Hash = hash; endLogins {
+			user.Credential = newToken()
+		}
+		user.UpdatedAt = time.Now().UTC()
+		users[name], credential = user, user.Credential
+		return nil
+	})
+	return credential, err
+}
+
+var errPasswordMoved = errors.New("密码刚刚在别处改过，请重新登录。")
 
 // endLogins keeps the password and ends every login of the account.
 func (s *userStore) endLogins(name string) error {
@@ -168,8 +193,7 @@ func (s *userStore) remove(name string) error {
 }
 
 func checkNewPassword(password string) error {
-	length := utf8.RuneCountInString(password)
-	if length < passwordMin {
+	if utf8.RuneCountInString(password) < passwordMin {
 		return fmt.Errorf("密码至少 %d 位。", passwordMin)
 	}
 	if len(password) > passwordMax {
@@ -187,7 +211,8 @@ func writeJSON(file string, value any) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	temporary := file + ".tmp"
+	// Named per process: the command line may write at the same moment.
+	temporary := fmt.Sprintf("%s.%d.tmp", file, os.Getpid())
 	if err := os.WriteFile(temporary, append(data, '\n'), 0o600); err != nil {
 		return err
 	}

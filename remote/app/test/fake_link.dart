@@ -6,6 +6,7 @@ import 'package:plexus_remote/app_state.dart';
 import 'package:plexus_remote/link/computer_link.dart';
 import 'package:plexus_remote/link/noise.dart';
 import 'package:plexus_remote/link/pairing.dart';
+import 'package:plexus_remote/phone.dart';
 import 'package:plexus_remote/session_model.dart';
 
 const String sessionId = '11111111-1111-4111-8111-111111111111';
@@ -17,6 +18,59 @@ class MemoryStore implements SecretStore {
   Future<String?> read(String key) async => values[key];
   @override
   Future<void> write(String key, String? value) async => value == null ? values.remove(key) : values[key] = value;
+}
+
+/// A phone that records what it is asked to show.
+class FakePhone extends Phone {
+  FakePhone({this.allow = true});
+  bool allow, running = false;
+  Json? shown;
+  final List<Json> alerts = [];
+  final List<String?> cancelled = [];
+  String? marked, tapped;
+  int lives = 0;
+  late Future<void> Function(String) check;
+  late Future<void> Function() onOpen;
+  @override
+  void listen({required Future<void> Function(String reason) check, required Future<void> Function() open}) {
+    this.check = check;
+    onOpen = open;
+  }
+
+  @override
+  Future<String> name() async => 'Pixel';
+  @override
+  Future<PhoneStatus?> status() async => PhoneStatus(allowed: allow, pinned: true, unrestricted: true);
+  @override
+  Future<bool> askNotifications() async => allow;
+  @override
+  Future<void> openSettings(String page) async {}
+  @override
+  Future<void> service(bool on) async => running = on;
+  @override
+  Future<void> live(Map<String, Object?> content) async {
+    lives++;
+    shown = content;
+  }
+
+  @override
+  Future<void> alert(Map<String, Object?> content) async {
+    alerts.add(content);
+    marked = content['mark'] as String?;
+  }
+
+  @override
+  Future<void> cancel([String? address]) async => cancelled.add(address);
+  @override
+  Future<String?> mark() async => marked;
+  @override
+  Future<void> keepMark(String? mark) async => marked = mark;
+  @override
+  Future<String?> opened() async {
+    final session = tapped;
+    tapped = null;
+    return session;
+  }
 }
 
 Computer testComputer([String name = 'DESKTOP']) => Computer(name: name, key: KeyPair.generate().public, secret: randomBytes(32));
@@ -34,6 +88,11 @@ class FakeLink extends ComputerLink {
   final List<(String, Json)> calls = [];
   LinkException? failure;
 
+  /// What the computer answers to `alerts`; null for one that does not know it.
+  Json? alerts = {'mark': 'r:0', 'missed': <Json>[], 'island': <Json>[]};
+  List<Json> listed = [];
+  List<String> get asked => [for (final (op, _) in calls) op];
+
   static Json get baseStatus => {
     'mode': 'live', 'busy': false, 'canAct': true, 'turnStartedAt': null, 'thinking': null, 'compacting': false, 'retry': null, 'limit': null, 'backgroundTasks': 0, 'model': 'claude-opus-5-6', 'modelName': 'Opus 5.6', 'effort': 'high',
     'efforts': ['low', 'medium', 'high', 'xhigh', 'max'], 'models': [{'value': 'default', 'name': 'Default (recommended)', 'description': 'Opus 5.6', 'current': true}, {'value': 'sonnet', 'name': 'Sonnet 5.6', 'description': 'Everyday tasks', 'current': false}],
@@ -42,11 +101,13 @@ class FakeLink extends ComputerLink {
   };
 
   @override
-  void start() {}
+  void start() => notifyListeners();
   @override
   void retryNow() {}
   @override
   void pause() {}
+  @override
+  Future<void> verify({bool moved = false}) async => calls.add(('verify', {'moved': moved}));
 
   void patch(Json change) => deliver({'ev': 'view', 'session': sessionId, ...change});
   void set(Json change) => patch({'status': status = {...status, ...change}});
@@ -56,10 +117,13 @@ class FakeLink extends ComputerLink {
   Future<Json> ask(String op, [Map<String, Object?> input = const {}]) async {
     calls.add((op, input));
     if (failure != null && op == 'act') throw failure!;
+    if (op == 'alerts' && alerts == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     return switch (op) {
       'open' => {'items': items, 'cursor': null, 'status': status, 'now': DateTime.now().millisecondsSinceEpoch},
       'commands' => {'commands': [{'name': 'compact', 'description': 'Free up context', 'hint': ''}, {'name': 'review', 'description': 'Review the changes', 'hint': ''}]},
       'detail' => {'in': 'npm test', 'out': List.generate(24, (i) => 'line $i').join('\n')},
+      'alerts' => alerts!,
+      'sessions' => {'sessions': listed},
       _ => <String, dynamic>{},
     };
   }

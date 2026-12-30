@@ -89,6 +89,8 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 		}
 		r.endLogins()
 		reply(w, http.StatusOK, map[string]bool{"ok": true})
+	case "POST /api/password":
+		r.changePassword(w, request, address, username, digest)
 	case "GET /api/hosts":
 		r.sessions.touch(digest)
 		reply(w, http.StatusOK, map[string]any{"username": username, "hosts": r.hub.hosts(username)})
@@ -187,6 +189,76 @@ func (r *relay) login(w http.ResponseWriter, request *http.Request, address stri
 		}
 		reply(w, http.StatusOK, map[string]any{"token": token, "username": name, "expiresAt": expires})
 	}
+}
+
+// changePassword needs the login and the current password. A wrong current
+// password counts like a failed login, so a stolen login cannot be used to guess.
+func (r *relay) changePassword(w http.ResponseWriter, request *http.Request, address, username, digest string) {
+	var input struct {
+		Current       string `json:"current"`
+		Next          string `json:"next"`
+		SignOutOthers bool   `json:"signOutOthers"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, request.Body, 4096))
+	if err := decoder.Decode(&input); err != nil || input.Current == "" || len(input.Current) > passwordMax {
+		reply(w, http.StatusBadRequest, map[string]string{"error": "请输入当前密码和新密码。"})
+		return
+	}
+	if err := checkNewPassword(input.Next); err != nil {
+		reply(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if input.Next == input.Current {
+		reply(w, http.StatusBadRequest, map[string]string{"error": "新密码和当前密码相同。"})
+		return
+	}
+	if !r.enter(address) {
+		refuse(w, 2*time.Second)
+		return
+	}
+	defer r.leave(address)
+
+	correct, wait, checked, hash := false, time.Duration(0), "", ""
+	ctx, cancel := context.WithTimeout(request.Context(), 10*time.Second)
+	defer cancel()
+	err := r.work.do(ctx, func() {
+		if wait = max(r.guard.banned(address), r.guard.locked(username)); wait > 0 {
+			return
+		}
+		user, exists := r.users.get(username)
+		if correct = exists && verifyPassword(input.Current, user.Hash); correct {
+			checked, hash = user.Hash, hashPassword(input.Next)
+		} else {
+			r.guard.failLogin(address, username)
+		}
+	})
+	switch {
+	case err != nil:
+		w.Header().Set("Retry-After", "5")
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": errBusy.Error()})
+		return
+	case wait > 0:
+		refuse(w, wait)
+		return
+	case !correct: // Not 401, which would say that the login itself is over.
+		reply(w, http.StatusForbidden, map[string]string{"error": "当前密码不正确。"})
+		return
+	}
+	credential, err := r.users.replacePassword(username, checked, hash, input.SignOutOthers)
+	if errors.Is(err, errPasswordMoved) {
+		reply(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		reply(w, http.StatusInternalServerError, map[string]string{"error": "服务器内部错误，密码没有改动。"})
+		return
+	}
+	if r.sessions.renew(digest, credential) != nil {
+		reply(w, http.StatusInternalServerError, map[string]string{"error": "密码已改，但登录没有保存成功，请用新密码重新登录。"})
+		return
+	}
+	r.endLogins()
+	reply(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // enter allows two logins at a time from one address, so a single address

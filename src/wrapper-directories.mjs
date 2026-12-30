@@ -1,4 +1,5 @@
 import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeDirectory, containsDirectory } from './directory-service.mjs';
 
@@ -11,7 +12,8 @@ function scopes(config) {
 }
 
 export async function readWrapperDirectories(root) {
-  try { const config = JSON.parse(await readFile(join(root, '.plexus', 'claude-wrapper', 'config.json'), 'utf8'));
+  // Small, and read by every MCP process: see client.mjs.
+  try { const config = JSON.parse(readFileSync(join(root, '.plexus', 'claude-wrapper', 'config.json'), 'utf8'));
     return { enabled: config.enabled === true, directories: Array.isArray(config.directories) ? config.directories.filter(d => typeof d === 'string') : [],
       peerCrossModeAccept: config.peerCrossModeAccept === true,
       backgroundTasksWorking: config.backgroundTasksWorking !== false,

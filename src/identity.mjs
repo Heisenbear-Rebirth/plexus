@@ -1,4 +1,4 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { readdirSync, readFileSync } from 'node:fs'; // Synchronous for the reason given in client.mjs.
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { execFile } from 'node:child_process';
@@ -25,12 +25,12 @@ export async function detectSender({ client, metadata = {} } = {}) {
   const ancestors = await processAncestors();
   const directory = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'sessions');
   let files;
-  try { files = await readdir(directory); } catch { throw new Error('没有找到当前 Claude 会话的身份。请从 Claude 的工具进程启动此命令。'); }
+  try { files = readdirSync(directory); } catch { throw new Error('没有找到当前 Claude 会话的身份。请从 Claude 的工具进程启动此命令。'); }
   for (const pid of ancestors) {
     const filename = `${pid}.json`;
     if (!files.includes(filename)) continue;
     try {
-      const record = JSON.parse(await readFile(join(directory, filename), 'utf8'));
+      const record = JSON.parse(readFileSync(join(directory, filename), 'utf8'));
       if (record.pid === pid && record.sessionId) return { client: 'claude', id: record.sessionId };
     } catch { /* A session can end while its process tree is inspected. */ }
   }

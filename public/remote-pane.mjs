@@ -36,9 +36,34 @@ export function mountRemote(container, { request, post, toast, confirm }) {
     const input = make('input', 'text-input'); input.type = type; input.name = name; input.placeholder = hint; input.required = true; input.autocomplete = name === 'password' ? 'current-password' : 'off'; input.spellcheck = false;
     const caption = make('label', 'field-label', label); caption.append(input); fields[name] = input; form.append(caption);
   }
+  // A message under the field it is about; the same place holds the hint before.
+  const hinted = (input, hint) => { const node = make('span', 'field-hint', hint); node.id = 'remote-hint-' + input.name; input.setAttribute('aria-describedby', node.id); input.parentElement.append(node);
+    return text => { node.textContent = text || hint; node.className = 'field-hint' + (text ? ' error' : ''); if (text) { input.setAttribute('aria-invalid', 'true'); input.focus(); } else input.removeAttribute('aria-invalid'); }; };
   const signIn = make('button', 'button primary', '登录'); signIn.type = 'submit'; const actions = make('div', 'remote-actions'); actions.append(signIn); form.append(actions);
-  const signedIn = make('div', 'settings-group'), account = row('服务器', '', button('退出登录', 'button', () => run({ action: 'logout' }, '已退出服务器'))); signedIn.append(account.node);
-  server.append(make('h4', 'settings-section-title', '服务器'), form, signedIn);
+  const signedIn = make('div', 'settings-group'), account = row('', '', make('div', 'remote-account')); signedIn.append(account.node);
+  const change = button('修改密码', 'button quiet', () => openPassword(true)); account.node.lastChild.append(change, button('退出登录', 'button quiet', () => run({ action: 'logout' }, '已退出服务器')));
+  // Changing the password of the server account.
+  const password = make('form', 'settings-group remote-login'), secrets = {}, say = {}; password.hidden = true;
+  for (const [name, label, hint, fill] of [['current', '当前密码', '', 'current-password'], ['next', '新密码', '至少 8 位', 'new-password'], ['again', '再输入一次新密码', '', 'new-password']]) {
+    const input = make('input', 'text-input'); input.type = 'password'; input.name = name; input.autocomplete = fill;
+    const caption = make('label', 'field-label', label); caption.append(input); secrets[name] = input; say[name] = hinted(input, hint); password.append(caption);
+    input.addEventListener('input', () => say[name](''));
+  }
+  const others = make('button', 'switch'); others.type = 'button'; others.setAttribute('role', 'switch'); others.setAttribute('aria-checked', 'false'); others.setAttribute('aria-label', '让其他设备重新登录');
+  others.addEventListener('click', () => others.setAttribute('aria-checked', String(others.getAttribute('aria-checked') !== 'true')));
+  const savePassword = make('button', 'button primary', '修改密码'), passwordActions = make('div', 'remote-actions'); savePassword.type = 'submit';
+  passwordActions.append(button('取消', 'button quiet', () => openPassword(false)), savePassword); password.append(row('让其他设备重新登录', '怀疑密码泄露时打开。手机要用新密码重新登录。', others).node, passwordActions);
+  function openPassword(open) { password.hidden = !open; change.hidden = open; if (open) { secrets.current.focus(); savePassword.scrollIntoView({ block: 'nearest' }); } else { password.reset(); others.setAttribute('aria-checked', 'false'); for (const show of Object.values(say)) show(''); change.focus(); } }
+  password.addEventListener('submit', async event => {
+    event.preventDefault(); for (const show of Object.values(say)) show('');
+    if (!secrets.current.value) return say.current('请输入当前密码');
+    if ([...secrets.next.value].length < 8) return say.next('至少 8 位');
+    if (secrets.next.value === secrets.current.value) return say.next('和当前密码相同');
+    if (secrets.again.value !== secrets.next.value) return say.again('两次输入不一致');
+    if (await run({ action: 'password', current: secrets.current.value, next: secrets.next.value, signOutOthers: others.getAttribute('aria-checked') === 'true' }, '密码已修改')) openPassword(false);
+    else if (/当前密码/.test(error.textContent)) { say.current(error.textContent); fail(''); }
+  });
+  server.append(make('h4', 'settings-section-title', '服务器'), form, signedIn, password);
 
   const list = make('div', 'settings-group'), add = button('配对新手机', 'button', () => pair());
   devices.append(make('h4', 'settings-section-title', '手机'), list, pairing);
@@ -71,8 +96,9 @@ export function mountRemote(container, { request, post, toast, confirm }) {
     const view = describeRemote(status); top.detail.textContent = view.text; top.detail.className = view.tone ? 'remote-' + view.tone : '';
     toggle.setAttribute('aria-checked', String(status.enabled)); toggle.disabled = busy;
     form.hidden = Boolean(status.relay); signedIn.hidden = !status.relay; server.hidden = devices.hidden = !status.enabled;
-    if (status.relay) account.detail.textContent = `${status.relay.url.replace(/^https:\/\//, '')} · ${status.relay.username}`;
+    if (status.relay) { account.node.querySelector('strong').textContent = status.relay.url.replace(/^https:\/\//, ''); account.detail.textContent = '账号 ' + status.relay.username; }
     if (!status.pairing) code = null;
+    savePassword.disabled = busy; if (!status.relay) password.hidden = true;
     signIn.disabled = busy; add.disabled = busy || status.state !== 'online';
     list.replaceChildren(...status.devices.map(d => row(d.name, d.online ? '正在使用' : d.lastSeenAt ? `上次使用：${when(d.lastSeenAt)}` : `${when(d.addedAt)} 配对，还没有使用过`, button('移除', 'button danger', async () => {
       if (await confirm('移除“' + d.name + '”？', '它会立即断开，之后需要重新扫码才能连接。', '移除')) await run({ action: 'remove-device', id: d.id }, '已移除'); })).node),

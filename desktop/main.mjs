@@ -26,7 +26,7 @@ const ISLAND = { width: 880, height: 1000 };
 // The installer writes the same Run value when the user picks start at sign-in.
 const LOGIN = { name: 'Plexus', args: ['--hidden'] };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const hidden = process.argv.includes('--hidden');
+const hidden = process.argv.includes('--hidden'), REST_MS = Number(process.env.PLEXUS_REST_MS) || 5 * 60_000;
 
 // From source the repository is the Plexus root and app data stays inside it.
 // A packaged app keeps its own copy of Plexus in a stable per-user folder, so
@@ -146,19 +146,34 @@ function createMain() {
   });
   guard(mainWindow.webContents);
   mainWindow.on('close', event => { if (!quitting) { event.preventDefault(); mainWindow.hide(); } });
-  mainWindow.on('hide', () => sendPreview()); mainWindow.on('show', () => sendPreview());
-  mainWindow.once('ready-to-show', () => { if (!hidden) mainWindow.show(); });
+  mainWindow.on('hide', () => { sendPreview(); restMain(); }); mainWindow.on('show', () => { clearTimeout(restTimer); sendPreview(); });
+  mainWindow.once('ready-to-show', () => mainWindow.show());
   void mainWindow.loadURL(base);
+}
+// A window left in the tray is let go after a while: its page keeps about
+// 80 MB otherwise. The page remembers what was open, and one with something
+// unsaved is kept.
+let restTimer = null;
+function restMain() {
+  clearTimeout(restTimer);
+  restTimer = setTimeout(async () => {
+    if (!mainAlive() || mainWindow.isVisible() || quitting) return;
+    const keep = await mainWindow.webContents.executeJavaScript('typeof plexusUnsaved === "function" ? plexusUnsaved() : true').catch(() => true);
+    if (!mainAlive() || mainWindow.isVisible()) return;
+    if (keep) restMain(); else { mainWindow.destroy(); mainWindow = null; }
+  }, REST_MS);
 }
 function showMain(address = null, notice = null) {
   if (!mainWindow || mainWindow.isDestroyed()) createMain();
   if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show(); mainWindow.focus();
-  if (address && ADDRESS.test(address)) mainWindow.webContents.send('plexus:open-session', address);
-  if (notice) {
-    const send = () => mainWindow.webContents.send('plexus:notice', notice);
-    if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send); else send();
-  }
+  // A new window shows itself once it has something to show.
+  if (mainWindow.webContents.getURL()) { mainWindow.show(); mainWindow.focus(); }
+  if (address && ADDRESS.test(address)) tellMain('plexus:open-session', address);
+  if (notice) tellMain('plexus:notice', notice);
+}
+function tellMain(channel, value) {
+  const { webContents } = mainWindow, send = () => webContents.send(channel, value);
+  if (webContents.isLoading()) webContents.once('did-finish-load', send); else send();
 }
 // ——— Island docking ———
 // Top centre by default, like the iPhone island. A dock the user chose is kept
@@ -274,27 +289,29 @@ ipcMain.on('island:interactive', (event, value) => {
   if (event.sender === islandWindow?.webContents) islandWindow.setIgnoreMouseEvents(value !== true, { forward: true });
 });
 ipcMain.on('island:open-session', (event, address) => { if (event.sender === islandWindow?.webContents && ADDRESS.test(address)) showMain(address); });
-ipcMain.on('island:open-client', (event, address) => { if (event.sender === islandWindow?.webContents && ADDRESS.test(address)) void openClient(address); });
+ipcMain.on('island:open-client', (event, address) => { if (event.sender === islandWindow?.webContents && ADDRESS.test(address)) void openClient(address, islandWindow); });
+ipcMain.handle('main:open-client', (event, address) => fromMain(event) && ADDRESS.test(address) ? openClient(address, mainWindow) : null);
 ipcMain.on('island:open-main', event => { if (event.sender === islandWindow?.webContents) showMain(); });
 
 // ——— Opening a session in its own app ———
 // The service works out what to open, and open-client.mjs checks it. Windows
 // lets only the app in front, or one it starts, bring another app forward: the
-// island, which the user has just clicked, takes the front for a moment so
-// that the app it starts can take it over. If nothing opens, Plexus shows the
-// session instead.
-function holdFront() {
-  const win = islandWindow;
+// window the user has just clicked holds the front (the island takes it for a
+// moment) so that the app it starts can take it over. If nothing opens, Plexus
+// shows the session instead.
+function holdFront(win) {
   if (!win || win.isDestroyed()) return { held: false, wait: async () => false, release() {} };
   let left = false, wake = null;
   const onBlur = () => { left = true; wake?.(true); };
-  win.setFocusable(true); win.focus();
+  const island = win === islandWindow;
+  if (island) win.setFocusable(true);
+  win.focus();
   const held = win.isFocused();
   win.on('blur', onBlur);
   return {
     held,
     wait: ms => left ? Promise.resolve(true) : new Promise(resolve => { wake = resolve; setTimeout(() => resolve(left), ms); }),
-    release() { win.removeListener('blur', onBlur); if (!win.isDestroyed()) win.setFocusable(false); },
+    release() { win.removeListener('blur', onBlur); if (island && !win.isDestroyed()) win.setFocusable(false); },
   };
 }
 // Starts the app registered for a link scheme; a running app hands the
@@ -309,18 +326,20 @@ async function launchApp(scheme, args) {
   });
 }
 let opening = false;
-async function openClient(address) {
-  if (opening) return;
+async function openClient(address, from) {
+  if (opening) return null;
   opening = true;
-  const front = holdFront();
+  const front = holdFront(from);
   let plan = null;
   try {
     plan = await serviceCall(await connection(root), '/api/sessions/open-client', { address }, 8000);
     const steps = checkPlan(plan, { exists: existsSync });
-    if (steps && await runPlan(steps, { launch: launchApp, openUrl: url => shell.openExternal(url), front })) return;
+    if (steps && await runPlan(steps, { launch: launchApp, openUrl: url => shell.openExternal(url), front })) return true;
   } finally { front.release(); opening = false; }
   const reason = plan?.reason || (plan?.app ? `没能打开 ${plan.app}。` : '');
+  if (from === mainWindow) { if (reason) tellMain('plexus:notice', reason); return false; }
   showMain(address, reason ? reason.replace(/。$/, '') + '，已改在 Plexus 中显示。' : null);
+  return false;
 }
 // Dragging moves the window with the pointer; the page has already turned the
 // pill horizontal and floating. Bounds, not position, keep the size exact on
@@ -442,9 +461,7 @@ function sendPreview() {
 }
 // All settings live in one place: the Settings sheet of the main window.
 function showSettings(pane = 'island') {
-  showMain();
-  const send = () => mainWindow.webContents.send('plexus:open-settings', pane);
-  if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send); else send();
+  showMain(); tellMain('plexus:open-settings', pane);
 }
 const fromMain = event => Boolean(mainAlive() && event.sender === mainWindow.webContents);
 ipcMain.handle('island-settings:get', event => fromMain(event) ? { settings: appearance(), glass: glassStatus, visible: settings.island } : null);
@@ -559,9 +576,9 @@ else {
     await setupUpdates();
     tray = new Tray(join(here, 'build', 'tray.png')); tray.setToolTip('Plexus'); tray.on('click', () => showMain());
     buildTray();
-    createMain();
+    if (!hidden) createMain();
     // The installer starts the new version with --updated.
-    if (process.argv.includes('--updated')) mainWindow.webContents.once('did-finish-load', () => mainWindow.webContents.send('plexus:notice', `Plexus 已更新到 ${app.getVersion()}`));
+    if (process.argv.includes('--updated')) showMain(null, `Plexus 已更新到 ${app.getVersion()}`);
     if (settings.island) createIsland();
     if (pendingShow) showMain();
     nativeTheme.on('updated', () => {

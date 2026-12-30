@@ -36,6 +36,8 @@ export class RemoteStore {
     const device = { id: randomUUID(), name, publicKey: key, secret: secret.toString('base64'), addedAt: new Date().toISOString(), lastSeenAt: null };
     this.devices.push(device); await this.save(); return device;
   }
+  // Whether a phone asks for notifications, also while it is out of reach.
+  async setAlerts(id, on) { const device = this.devices.find(d => d.id === id); if (device && Boolean(device.alerts) !== on) { device.alerts = on; await this.save(); } }
   async removeDevice(id) {
     const count = this.devices.length; this.devices = this.devices.filter(d => d.id !== id);
     if (this.devices.length !== count) await this.save();

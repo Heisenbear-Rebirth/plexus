@@ -20,7 +20,8 @@ const (
 	maxFrame          = 65535 + 64  // one encrypted message
 	clientBacklog     = 1024 * 1024 // bytes waiting for a slow phone
 	writeTimeout      = 15 * time.Second
-	pingInterval      = 40 * time.Second
+	hostPing          = 45 * time.Second // the computer waits 80 s for a sign of life
+	clientPing        = 4 * time.Minute  // each one wakes a sleeping phone; mobile networks drop a connection silent for longer
 	pingTimeout       = 20 * time.Second
 	hostsPerAccount   = 4
 	clientsPerAccount = 16
@@ -173,7 +174,7 @@ func (h *hub) serveHost(ctx context.Context, conn *websocket.Conn, username, id,
 		conn.CloseNow()
 	}()
 
-	go keepAlive(ctx, cancel, conn)
+	go keepAlive(ctx, cancel, conn, hostPing)
 	conn.SetReadLimit(maxFrame + 4)
 	buffer := make([]byte, 0, 4096)
 	for {
@@ -248,7 +249,7 @@ func (h *hub) serveClient(ctx context.Context, conn *websocket.Conn, username, i
 		_ = target.sendControl(closing, map[string]any{"type": "close", "channel": me.channel})
 	}()
 
-	go keepAlive(ctx, cancel, conn)
+	go keepAlive(ctx, cancel, conn, clientPing)
 	go me.writeLoop(ctx)
 	conn.SetReadLimit(maxFrame)
 	buffer := make([]byte, 4, 4096)
@@ -433,8 +434,8 @@ func readFrame(ctx context.Context, conn *websocket.Conn, buffer []byte) (websoc
 	}
 }
 
-func keepAlive(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn) {
-	ticker := time.NewTicker(pingInterval)
+func keepAlive(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, every time.Duration) {
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		select {

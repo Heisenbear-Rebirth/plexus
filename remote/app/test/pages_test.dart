@@ -56,21 +56,23 @@ class FakeRelay extends RelayClient {
 
 AppState app(MemoryStore store) => AppState(store: store, clientFactory: (uri) => FakeRelay(uri, 'right password'), open: (_, _, _) => Future.error(const SocketException('offline')));
 
-void main() {
-  setUpAll(() async {
-    if (shots == null) return;
-    Future<void> font(String family, List<String> files) async {
-      final loader = FontLoader(family);
-      for (final file in files) {
-        if (File(file).existsSync()) loader.addFont(Future.value(ByteData.sublistView(File(file).readAsBytesSync())));
-      }
-      await loader.load();
+Future<void> loadFonts() async {
+  if (shots == null) return;
+  Future<void> font(String family, List<String> files) async {
+    final loader = FontLoader(family);
+    for (final file in files) {
+      if (File(file).existsSync()) loader.addFont(Future.value(ByteData.sublistView(File(file).readAsBytesSync())));
     }
+    await loader.load();
+  }
 
-    await font('Roboto', ['C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/msyhbd.ttc']);
-    await font('monospace', ['C:/Windows/Fonts/consola.ttf', 'C:/Windows/Fonts/consolab.ttf']);
-    await font('MaterialIcons', ['${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf']);
-  });
+  await font('Roboto', ['C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/msyhbd.ttc']);
+  await font('monospace', ['C:/Windows/Fonts/consola.ttf', 'C:/Windows/Fonts/consolab.ttf']);
+  await font('MaterialIcons', ['${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf']);
+}
+
+void main() {
+  setUpAll(loadFonts);
   setUp(() {
     final view = TestWidgetsFlutterBinding.instance.platformDispatcher.views.first;
     view.physicalSize = const Size(412 * 2, 892 * 2);

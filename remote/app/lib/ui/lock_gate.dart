@@ -42,7 +42,17 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (_locked) WidgetsBinding.instance.addPostFrameCallback((_) => _ask());
+    // A focused text field keeps its cursor blinking, also where nobody sees it.
+    widget.app.onRest = () => FocusManager.instance.primaryFocus?.unfocus();
+    if (_locked) WidgetsBinding.instance.addPostFrameCallback((_) => _askOnScreen());
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) widget.app.foreground();
+  }
+
+  /// The app may have been started for its background work, with nobody there to ask.
+  bool _pending = false;
+  void _askOnScreen() {
+    _pending = WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+    if (!_pending) _ask();
   }
 
   @override
@@ -62,6 +72,9 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
       widget.app.foreground();
       if (!_locked && !_asking && widget.app.lock && widget.app.signedIn && away > _grace) {
         setState(() => _locked = true);
+        _ask();
+      } else if (_locked && _pending) {
+        _pending = false;
         _ask();
       }
     }

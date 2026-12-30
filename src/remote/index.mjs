@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import { RemoteStore } from './remote-store.mjs';
 import { RemoteHost } from './remote-host.mjs';
 import { PhoneApi } from './phone-api.mjs';
+import { Alerts } from './alerts.mjs';
 import { REMOTE_MODES } from '../claude-remote-actions.mjs';
 import { ClaudeRuntime } from '../runtime/claude-runtime.mjs';
 import { countsAsWorking } from '../../public/background-work.mjs';
@@ -34,7 +35,7 @@ export async function openLive(id, makeRuntime = session => new ClaudeRuntime(se
 }
 
 // Joins remote control to the running Plexus service.
-export async function createRemote({ root, version, store, service, monitor, controller, publish, backgroundWorking = async () => true, options = {} }) {
+export async function createRemote({ root, version, store, service, monitor, controller, publish, samples = () => [], backgroundWorking = async () => true, options = {} }) {
   const settings = await new RemoteStore(join(root, '.plexus', 'remote')).load();
   const snapshots = () => store.snapshotList().filter(s => s.session?.client === 'claude');
   const state = (s, counted) => {
@@ -53,8 +54,10 @@ export async function createRemote({ root, version, store, service, monitor, con
   };
   const find = id => { const found = snapshots().find(s => s.session.id === id)?.session; if (!found) throw new Error('找不到这个会话。'); return found; };
   const record = (type, device, session) => settings.audit({ type, device: device.id, session }).catch(() => {});
+  const alerts = new Alerts({ samples, backgroundWorking, wanted: () => settings.enabled && settings.devices.some(d => d.alerts), onAlert: alert => api.alert(alert), onClosed: alert => api.alertClosed(alert), onIsland: rows => api.island(rows) });
   const api = new PhoneApi({
     sessions,
+    alerts: { since: mark => alerts.since(mark), mark: n => alerts.mark(n), want: async (device, on) => { await settings.setAlerts(device.id, on); if (on && !alerts.states) await alerts.check(); } },
     about: () => ({ computer: host.name, plexus: version, modes: REMOTE_MODES }),
     open: id => ({ transcript: async () => (await service.adapters.claude.find(id))?.transcriptPath ?? null, statImpl: async file => (await stat(file)).size,
       connect: options.openLive ? () => options.openLive(id) : () => openLive(id),
@@ -68,12 +71,12 @@ export async function createRemote({ root, version, store, service, monitor, con
   });
   const host = new RemoteHost({ store: settings, version, connect: phone => api.connect(phone), onChange: () => publish('remote', {}), ...options.host });
   const perform = {
-    enable: () => host.setEnabled(true), disable: () => host.setEnabled(false), login: ({ url, username, password }) => host.login({ url, username, password }), logout: () => host.logout(),
+    enable: () => host.setEnabled(true), disable: () => host.setEnabled(false), login: ({ url, username, password }) => host.login({ url, username, password }), logout: () => host.logout(), password: input => host.changePassword(input),
     pair: async () => ({ pairing: await host.startPairing() }), 'cancel-pairing': () => host.cancelPairing(), 'remove-device': ({ id }) => host.removeDevice(id),
   };
   return {
     status: () => host.status(),
     async perform({ action, ...input }) { if (!Object.hasOwn(perform, action)) throw new Error('不支持的远程控制操作。'); const result = await perform[action](input); return { ...(result?.pairing ? result : {}), remote: host.status() }; },
-    start: () => host.start(), changed: () => api.changed(), close() { api.close(); host.close(); }, host, api,
+    start: () => host.start(), changed() { api.changed(); alerts.changed(); }, message: event => alerts.message(event), close() { alerts.close(); api.close(); host.close(); }, host, api, alerts,
   };
 }

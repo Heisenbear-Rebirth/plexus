@@ -47,15 +47,19 @@ class SessionModel extends ChangeNotifier {
   /// The computer's clock, which its times refer to.
   DateTime get now => DateTime.now().add(_clock);
   bool get busy => status['busy'] == true;
-  bool get canAct => status['canAct'] == true && link.state == LinkState.online;
+  bool get canAct => status['canAct'] == true && link.state == LinkState.online && _opened;
   List<Json> list(String key) => ((status[key] as List?) ?? const []).cast<Json>();
 
   void _linkChanged() {
-    if (link.state == LinkState.online && !_opened) {
+    if (link.state != LinkState.online) {
+      _opened = false;
+    } else if (link.resting && _opened) {
+      // Nobody is looking: the computer need not follow the session for us.
+      _opened = false;
+      unawaited(link.ask('close', {'session': id}).then((_) {}, onError: (_) {}));
+    } else if (!link.resting && !_opened) {
       _opened = true;
       unawaited(_open());
-    } else if (link.state != LinkState.online) {
-      _opened = false;
     }
     if (!_disposed) notifyListeners();
   }
@@ -143,7 +147,7 @@ class SessionModel extends ChangeNotifier {
     _disposed = true;
     link.removeListener(_linkChanged);
     unawaited(_events.cancel());
-    if (link.state == LinkState.online) unawaited(link.ask('close', {'session': id}).then((_) {}, onError: (_) {}));
+    if (link.state == LinkState.online && _opened) unawaited(link.ask('close', {'session': id}).then((_) {}, onError: (_) {}));
     super.dispose();
   }
 }

@@ -8,6 +8,8 @@ import 'link/computer_link.dart';
 import 'link/noise.dart';
 import 'link/pairing.dart';
 import 'link/relay_client.dart';
+import 'notices.dart';
+import 'phone.dart';
 import 'session_model.dart';
 
 /// Where secrets are kept. On Android the values are encrypted with a key that
@@ -26,11 +28,13 @@ class DeviceSecretStore implements SecretStore {
 }
 
 class AppState extends ChangeNotifier {
-  AppState({required this.store, this.clientFactory = RelayClient.new, this.open = openRelaySocket, this.phoneName = '手机'});
+  AppState({required this.store, this.clientFactory = RelayClient.new, this.open = openRelaySocket, this.makeLink = ComputerLink.new, Phone? phone, this.phoneName = '手机'}) : phone = phone ?? Phone();
 
   final SecretStore store;
   final RelayClient Function(Uri) clientFactory;
   final SocketOpener open;
+  final ComputerLink Function({required Uri relay, required String token, required Computer computer, required KeyPair identity, SocketOpener open}) makeLink;
+  final Phone phone;
   final String phoneName;
 
   bool loaded = false;
@@ -46,6 +50,28 @@ class AppState extends ChangeNotifier {
   List<Json>? sessions;
   StreamSubscription<Json>? _events;
   Timer? _pause;
+
+  /// Whether this phone is told what the sessions do while the app is away.
+  bool notify = false;
+  bool askedNotify = false;
+  PhoneStatus? phoneStatus;
+
+  /// The computer's Plexus is older than notifications.
+  bool noticesUnsupported = false;
+
+  /// Runs when the app has been away long enough to put everything to rest.
+  void Function()? onRest;
+
+  /// The session on screen, which needs no notification about itself.
+  String? viewing;
+
+  /// A session to open, from a tapped notification.
+  String? openRequest;
+  bool _onScreen = false;
+  List<Json> _island = [];
+  String? _mark, _lastLive;
+  final Map<String, int> _alerts = {};
+  Timer? _offline;
 
   bool get signedIn => _token != null;
   Computer? get computer => computers.isEmpty ? null : computers[_selected.clamp(0, computers.length - 1)];
@@ -68,15 +94,21 @@ class AppState extends ChangeNotifier {
     _selected = saved['selected'] as int? ?? 0;
     lock = saved['lock'] as bool? ?? true;
     theme = ThemeMode.values.asNameMap()[saved['theme']] ?? ThemeMode.system;
+    notify = saved['notify'] == true;
+    askedNotify = saved['askedNotify'] == true;
+    _mark = await phone.mark();
+    phone.listen(check: (reason) async => link?.verify(moved: reason == 'moved'), open: _opened);
     loaded = true;
     if (saved['identity'] == null) await _save();
     _connect();
+    await _opened();
     notifyListeners();
   }
 
   Future<void> _save() => store.write('plexus', jsonEncode({
     'identity': base64Encode(_identity.private), 'relay': relay?.toString(), 'username': username, 'token': _token,
     'computers': [for (final c in computers) c.toJson()], 'selected': _selected, 'lock': lock, 'theme': theme.name,
+    'notify': notify, 'askedNotify': askedNotify,
   }));
 
   Future<void> login(Uri address, String name, String password) async {
@@ -102,6 +134,9 @@ class AppState extends ChangeNotifier {
     // The login also ends on the server; if that fails it expires by itself.
     if (token != null && address != null) await clientFactory(address).logout(token).catchError((_) {});
   }
+
+  Future<void> changePassword({required String current, required String next, required bool signOutOthers}) =>
+      clientFactory(relay!).changePassword(_token!, current: current, next: next, signOutOthers: signOutOthers);
 
   Future<void> addComputer(PairingCode code) async {
     if (code.relay.host != relay?.host || code.username != username) throw LinkException('这个配对码属于 ${code.relay.host} 上的“${code.username}”，请先用那个账号登录。');
@@ -147,31 +182,151 @@ class AppState extends ChangeNotifier {
     link?.dispose();
     link = null;
     sessions = null;
+    _island = [];
+    _alerts.clear();
     final target = computer, token = _token, address = relay;
-    if (target == null || token == null || address == null) return;
-    final next = link = ComputerLink(relay: address, token: token, computer: target, identity: _identity, open: open)..addListener(_linkChanged);
+    _service();
+    if (target == null || token == null || address == null) {
+      unawaited(phone.cancel());
+      return;
+    }
+    final next = link = makeLink(relay: address, token: token, computer: target, identity: _identity, open: open)..addListener(_linkChanged);
     _events = next.events.listen((event) {
-      if (event['ev'] != 'sessions') return;
-      sessions = (event['sessions'] as List).cast();
-      notifyListeners();
+      switch (event['ev']) {
+        case 'sessions':
+          _mergeList(event);
+          notifyListeners();
+        case 'island':
+          _island = (event['sessions'] as List).cast();
+          _showLive();
+        case 'alert':
+          _raise(event['alert'] as Json, event['mark'] as String);
+        case 'alert-closed':
+          if (_alerts[event['address']] == event['n']) unawaited(phone.cancel(event['address'] as String));
+      }
     });
-    next.start();
+    next
+      ..resting = !_onScreen && notify
+      ..start();
   }
 
+  /// The computer sends the rows that changed, and the order if it did.
+  void _mergeList(Json event) {
+    if (event['sessions'] case final List<dynamic> all) return sessions = all.cast();
+    final rows = {for (final row in sessions ?? const <Json>[]) row['id']: row};
+    for (final row in ((event['set'] as List?) ?? const []).cast<Json>()) {
+      rows[row['id']] = row;
+    }
+    final order = (event['order'] as List?) ?? rows.keys;
+    sessions = [for (final id in order) ?rows[id]];
+  }
+
+  // ——— Notifications ———
+  void _service() {
+    final on = notify && signedIn && computer != null;
+    _lastLive = null;
+    unawaited(phone.service(on));
+    if (on) _showLive();
+  }
+
+  void _showLive() {
+    final target = computer;
+    if (!notify || target == null) return;
+    final content = liveNotice(state: link?.state ?? LinkState.connecting, computer: target.name, sessions: _island), text = jsonEncode(content);
+    if (text == _lastLive) return;
+    _lastLive = text;
+    unawaited(phone.live(content));
+  }
+
+  void _raise(Json alert, String mark) {
+    _mark = mark;
+    final address = alert['address'] as String;
+    if (_onScreen && viewing != null && viewing == sessionOf(address)) return unawaited(phone.keepMark(mark));
+    _alerts[address] = alert['n'] as int;
+    unawaited(phone.alert(alertNotice(alert, mark)));
+  }
+
+  /// Tells the computer whether to send alerts, and shows what was missed.
+  Future<void> _subscribe() async {
+    final current = link;
+    if (current == null) return;
+    try {
+      final result = await current.ask('alerts', {'on': notify, if (notify && _mark != null) 'mark': _mark});
+      if (link != current) return;
+      if (notify) {
+        final mark = result['mark'] as String;
+        for (final alert in (result['missed'] as List).cast<Json>()) {
+          _raise(alert, mark);
+        }
+        _mark = mark;
+        _island = (result['island'] as List).cast();
+        unawaited(phone.keepMark(mark));
+        _showLive();
+      }
+      noticesUnsupported = false;
+    } on LinkException {
+      noticesUnsupported = notify && current.state == LinkState.online;
+    }
+    notifyListeners();
+  }
+
+  /// Returns whether it is now as wanted; the system may not allow it.
+  Future<bool> setNotify(bool on) async {
+    askedNotify = true;
+    final allowed = !on || await phone.askNotifications();
+    notify = on && allowed;
+    if (!notify) unawaited(phone.cancel());
+    await _save();
+    _service();
+    if (link?.state == LinkState.online) unawaited(_subscribe());
+    await refreshPhone();
+    return notify == on;
+  }
+
+  Future<void> skipNotify() async {
+    askedNotify = true;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> refreshPhone() async {
+    phoneStatus = await phone.status();
+    notifyListeners();
+  }
+
+  Future<void> _opened() async {
+    final session = await phone.opened();
+    if (session == null) return;
+    openRequest = session;
+    notifyListeners();
+  }
+
+  void nowViewing(String? session) {
+    viewing = session;
+    if (session != null) unawaited(phone.cancel('claude:$session'));
+  }
+
+  bool _wasOnline = false;
   void _linkChanged() {
     final current = link;
     if (current == null) return;
+    _offline?.cancel();
     if (current.state == LinkState.online) {
-      unawaited(refresh());
+      if (!_wasOnline) unawaited(_subscribe());
+      if (_onScreen) unawaited(refresh());
       final name = current.computerName, target = computer;
       if (name != null && target != null && name != target.name) {
         computers = [for (final c in computers) c.id == target.id ? c.renamed(name) : c];
         unawaited(_save());
       }
     }
+    _wasOnline = current.state == LinkState.online;
+    // A short interruption is nobody's business.
+    if (!_wasOnline) _offline = Timer(const Duration(seconds: 20), _showLive);
     if (current.state == LinkState.signedOut && _token != null) {
       _token = null;
       unawaited(_save());
+      _service();
     }
     notifyListeners();
   }
@@ -182,7 +337,7 @@ class AppState extends ChangeNotifier {
     current.retryNow();
     if (current.state != LinkState.online) return;
     try {
-      final result = await current.ask('sessions');
+      final result = await current.ask('sessions', {'differences': true});
       if (link != current) return;
       sessions = (result['sessions'] as List).cast();
       notifyListeners();
@@ -191,19 +346,35 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// A short look at another app keeps the connection; a longer one ends it.
-  void background() => _pause ??= Timer(const Duration(seconds: 45), () => link?.pause());
+  /// A short look at another app changes nothing. After that the connection
+  /// waits for alerts only, or ends if this phone wants none.
+  void background() {
+    _onScreen = false;
+    _pause ??= Timer(const Duration(seconds: 20), () {
+      final current = link;
+      onRest?.call();
+      if (!notify) return current?.pause();
+      current?.resting = true;
+      if (current?.state == LinkState.online) unawaited(current!.ask('rest').then((_) {}, onError: (_) {}));
+    });
+  }
+
   void foreground() {
+    _onScreen = true;
     _pause?.cancel();
     _pause = null;
     link
-      ?..start()
+      ?..resting = false
+      ..start()
       ..retryNow();
+    unawaited(refresh());
+    unawaited(refreshPhone());
   }
 
   @override
   void dispose() {
     _pause?.cancel();
+    _offline?.cancel();
     unawaited(_events?.cancel());
     link?.dispose();
     super.dispose();

@@ -1,22 +1,41 @@
 package dev.plexus.plexus_remote
 
-import android.os.Build
-import android.provider.Settings
+import android.content.Intent
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterFragmentActivity
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.plugin.common.MethodChannel
 
 // A FragmentActivity, because the system's unlock dialog needs one.
 class MainActivity : FlutterFragmentActivity() {
-    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
-        // The name shown in the computer's list of phones.
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.plexus/phone").setMethodCallHandler { call, result ->
-            if (call.method == "name") {
-                result.success(Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL)
-            } else {
-                result.notImplemented()
-            }
-        }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        PlexusEngine.get(this)
+        PhoneBridge.activity = this
+        Notices.prepare(this)
+        if (savedInstanceState == null) PhoneBridge.opened = intent.getStringExtra("session")
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun getCachedEngineId() = PlexusEngine.ID
+    override fun shouldDestroyEngineWithHost() = false
+
+    override fun onStart() {
+        super.onStart()
+        Notices.appOpened()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        PhoneBridge.opened = intent.getStringExtra("session") ?: return
+        PhoneBridge.tell("open")
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == PhoneBridge.ASK_NOTIFICATIONS) PhoneBridge.answered(this)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (PhoneBridge.activity === this) PhoneBridge.activity = null
+        if (isFinishing && !LinkService.running) PlexusEngine.release()
     }
 }

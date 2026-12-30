@@ -67,7 +67,7 @@ func manageUsers(args []string, directory string, in io.Reader, out io.Writer) e
 	}
 	command, name := args[0], ""
 	if len(args) > 1 {
-		name = args[1]
+		name = strings.ToLower(args[1]) // As logins read it.
 	}
 	if command != "list" && name == "" {
 		return errors.New("缺少用户名。")
