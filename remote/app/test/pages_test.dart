@@ -83,7 +83,14 @@ void main() {
     await tester.pumpWidget(RepaintBoundary(key: const Key('shot'), child: PlexusApp(app: state, authenticate: (_) async => true)));
     await settle(tester);
     await shot(tester, 'login');
+    final key = base64Url.encode(List.filled(32, 7)).replaceAll('=', '');
+    await tester.enterText(find.byKey(const Key('server')), 'plexus1:${base64Url.encode(utf8.encode(jsonEncode({'r': 'https://home.example.com', 'u': 'bob', 'k': key, 'p': 'x', 's': key})))}');
+    await settle(tester);
+    expect(find.text('登录并配对'), findsOneWidget);
+    expect(find.text('home.example.com'), findsOneWidget);
     await tester.enterText(find.byKey(const Key('server')), 'relay.example.com');
+    await settle(tester);
+    expect(state.pendingCode, isNull, reason: 'typing another server gives up the scanned code');
     await tester.enterText(find.byKey(const Key('name')), 'Alice');
     await tester.enterText(find.byKey(const Key('password')), 'wrong');
     await tester.tap(find.text('登录'));

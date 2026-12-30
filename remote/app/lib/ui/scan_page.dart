@@ -16,7 +16,7 @@ class ScanPage extends StatefulWidget {
 
 class _ScanPageState extends State<ScanPage> {
   final MobileScannerController _camera = MobileScannerController(formats: const [BarcodeFormat.qrCode]);
-  bool _done = false;
+  bool _done = false, _noCamera = false;
   String? _error;
   Timer? _clear;
 
@@ -49,8 +49,11 @@ class _ScanPageState extends State<ScanPage> {
       extendBodyBehindAppBar: true,
       appBar: AppBar(backgroundColor: Colors.transparent, foregroundColor: ink, systemOverlayStyle: SystemUiOverlayStyle.light),
       body: Stack(fit: StackFit.expand, children: [
-        MobileScanner(controller: _camera, onDetect: (capture) => _use(capture.barcodes.firstOrNull?.rawValue), errorBuilder: (context, error) => const Center(child: Padding(padding: EdgeInsets.all(40), child: Text('无法使用相机。请在系统设置里允许 Plexus 使用相机，或粘贴配对码。', textAlign: TextAlign.center, style: TextStyle(color: ink, fontSize: 16, height: 1.5))))),
-        const IgnorePointer(child: CustomPaint(painter: _FramePainter())),
+        MobileScanner(controller: _camera, onDetect: (capture) => _use(capture.barcodes.firstOrNull?.rawValue), errorBuilder: (context, error) {
+          if (!_noCamera) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => _noCamera = true) : null);
+          return const Center(child: Padding(padding: EdgeInsets.all(40), child: Text('无法使用相机。请在系统设置里允许 Plexus 使用相机，或粘贴配对码。', textAlign: TextAlign.center, style: TextStyle(color: ink, fontSize: 16, height: 1.5))));
+        }),
+        if (!_noCamera) const IgnorePointer(child: CustomPaint(painter: _FramePainter())),
         SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(32, 0, 32, 32),

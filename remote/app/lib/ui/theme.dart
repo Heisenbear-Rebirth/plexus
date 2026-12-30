@@ -10,13 +10,15 @@ class PanelColors extends ThemeExtension<PanelColors> {
     required this.controlBorder, required this.link, required this.brand, required this.accent, required this.success, required this.error, required this.errorText,
     required this.warning, required this.waiting, required this.button, required this.buttonText, required this.bubble, required this.inlineCode, required this.inlineCodeFill,
     required this.dotRest, required this.addedFill, required this.removedFill, required this.addedText, required this.removedText, required this.bypass, required this.failedPill,
-    required this.neutralPill, required this.scrim,
+    required this.neutralPill, required this.scrim, required this.plexus, required this.onPlexus,
   });
 
   final Color ground, ink, strong, quiet, raised, well, wellBorder, hairline, hairlineStrong, divider, rail, fill, fillControl, fillHover, controlBorder, link, brand, accent,
       success, error, errorText, warning, waiting, button, buttonText, bubble, inlineCode, inlineCodeFill, dotRest, addedFill, removedFill, addedText, removedText, bypass,
-      failedPill, neutralPill, scrim;
+      failedPill, neutralPill, scrim, plexus, onPlexus;
 
+  // Plexus's own colour is for its own pages and actions; Claude's orange is
+  // for the conversation, as in the panel.
   static const Color sendFill = Color(0xFFC6613F);
   static const Color sendIcon = Color(0xFFFAF9F5);
 
@@ -26,7 +28,7 @@ class PanelColors extends ThemeExtension<PanelColors> {
     controlBorder: Color(0xBF989899), link: Color(0xFF48A0C7), brand: Color(0xFFD97757), accent: Color(0xFF3D97BF), success: Color(0xFF5FB983), error: Color(0xFFF75C66), errorText: Color(0xFFFF7C80),
     warning: Color(0xFFE1C08D), waiting: Color(0xFF609DFF), button: Color(0xFF297AA0), buttonText: Color(0xFFFFFFFF), bubble: Color(0xFF232425), inlineCode: Color(0xFFC9C9C9), inlineCodeFill: Color(0x14BFBFBF),
     dotRest: Color(0xFF686869), addedFill: Color(0x2E42AD68), removedFill: Color(0x23F47067), addedText: Color(0xFF86C79C), removedText: Color(0xFFE09D9C), bypass: Color(0xFFF75C66),
-    failedPill: Color(0x3DF75C66), neutralPill: Color(0x2BBFBFBF), scrim: Color(0x80000000),
+    failedPill: Color(0x3DF75C66), neutralPill: Color(0x2BBFBFBF), scrim: Color(0x80000000), plexus: Color(0xFF2EC4B0), onPlexus: Color(0xFF062B26),
   );
   static const PanelColors light = PanelColors(
     ground: Color(0xFFFFFFFF), ink: Color(0xFF202020), strong: Color(0xFF171717), quiet: Color(0xFF606060), raised: Color(0xFFFFFFFF), well: Color(0x08000000), wellBorder: Color(0x1C202020),
@@ -34,7 +36,7 @@ class PanelColors extends ThemeExtension<PanelColors> {
     controlBorder: Color(0xBF606060), link: Color(0xFF0069CC), brand: Color(0xFFC6613F), accent: Color(0xFF0069CC), success: Color(0xFF2B9459), error: Color(0xFFAD0707), errorText: Color(0xFFAC0506),
     warning: Color(0xFFA87A00), waiting: Color(0xFF246BDD), button: Color(0xFF0069CC), buttonText: Color(0xFFFFFFFF), bubble: Color(0xFFEFEFEF), inlineCode: Color(0xFF1C1C1C), inlineCodeFill: Color(0x14202020),
     dotRest: Color(0xFF8D8D8D), addedFill: Color(0x2464C381), removedFill: Color(0x14FF0000), addedText: Color(0xFF007234), removedText: Color(0xFF980B0B), bypass: Color(0xFFAD002A),
-    failedPill: Color(0x26AD0707), neutralPill: Color(0x26171717), scrim: Color(0x80000000),
+    failedPill: Color(0x26AD0707), neutralPill: Color(0x26171717), scrim: Color(0x80000000), plexus: Color(0xFF0A8A7B), onPlexus: Color(0xFFFFFFFF),
   );
 
   static PanelColors of(BuildContext context) => Theme.of(context).extension<PanelColors>()!;
@@ -67,8 +69,14 @@ ThemeData panelTheme(Brightness brightness) {
     bottomSheetTheme: BottomSheetThemeData(backgroundColor: c.raised, surfaceTintColor: Colors.transparent, modalBarrierColor: c.scrim, showDragHandle: true, dragHandleColor: c.controlBorder),
     dialogTheme: DialogThemeData(backgroundColor: c.raised, surfaceTintColor: Colors.transparent),
     snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, elevation: 3, backgroundColor: c.strong, contentTextStyle: base.textTheme.bodyMedium!.copyWith(fontSize: chatSize, color: c.ground), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+    switchTheme: SwitchThemeData(
+      thumbColor: const WidgetStatePropertyAll(Colors.white),
+      trackColor: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.selected) ? c.plexus : c.ink.withValues(alpha: .2)),
+      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+      thumbIcon: const WidgetStatePropertyAll(Icon(null)), // Keeps the knob the same size in both states.
+    ),
     dividerColor: c.hairline,
-    inputDecorationTheme: InputDecorationTheme(filled: true, fillColor: c.raised, border: border(c.hairlineStrong), enabledBorder: border(c.hairlineStrong), focusedBorder: border(c.brand), hintStyle: TextStyle(color: c.quiet), labelStyle: TextStyle(color: c.quiet)),
+    inputDecorationTheme: InputDecorationTheme(filled: true, fillColor: c.raised, border: border(c.hairlineStrong), enabledBorder: border(c.hairlineStrong), focusedBorder: border(c.plexus), hintStyle: TextStyle(color: c.quiet, letterSpacing: 0), labelStyle: TextStyle(color: c.quiet, letterSpacing: 0)),
     filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 46), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
     outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size(64, 46), foregroundColor: c.ink, side: BorderSide(color: c.hairlineStrong), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
     extensions: [c],
@@ -76,7 +84,7 @@ ThemeData panelTheme(Brightness brightness) {
 }
 
 extension PanelText on PanelColors {
-  TextStyle get body => TextStyle(fontSize: chatSize, height: 1.5, color: ink);
+  TextStyle get body => TextStyle(fontSize: chatSize, height: 1.5, letterSpacing: 0, color: ink);
   TextStyle get secondary => TextStyle(fontSize: secondarySize, height: 1.5, color: quiet, fontFeatures: const [FontFeature.tabularFigures()]);
   TextStyle get meta => TextStyle(fontSize: metaSize, height: 1.45, color: quiet, fontFeatures: const [FontFeature.tabularFigures()]);
   TextStyle get code => TextStyle(fontSize: codeSize, height: 1.5, color: ink, fontFamily: monoFont);

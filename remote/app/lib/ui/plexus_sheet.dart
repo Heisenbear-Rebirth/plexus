@@ -47,7 +47,7 @@ class _PlexusSheetState extends State<PlexusSheet> {
             SizedBox.square(
               dimension: 84,
               child: Stack(alignment: Alignment.center, children: [
-                TweenAnimationBuilder(tween: Tween(begin: 0.0, end: percent ?? 0), duration: const Duration(milliseconds: 700), curve: easeOut, builder: (_, value, _) => ContextRing(size: 84, percent: value, color: (percent ?? 0) >= 85 ? c.error : c.brand, track: c.ink.withValues(alpha: .12))),
+                TweenAnimationBuilder(tween: Tween(begin: 0.0, end: percent ?? 0), duration: const Duration(milliseconds: 700), curve: easeOut, builder: (_, value, _) => ContextRing(size: 84, percent: value, color: (percent ?? 0) >= 85 ? c.warning : c.plexus, track: c.ink.withValues(alpha: .12))),
                 Text(percent == null ? '—' : '${percent.round()}%', style: c.body.copyWith(fontSize: 19, fontWeight: FontWeight.w600, color: c.strong, letterSpacing: -.3)),
               ]),
             ),
@@ -57,7 +57,7 @@ class _PlexusSheetState extends State<PlexusSheet> {
                 Text('上下文', style: c.body.copyWith(fontSize: 19, height: 1.3, fontWeight: FontWeight.w600, color: c.strong)),
                 const SizedBox(height: 2),
                 Text(usage == null ? '会话打开并回复一次后显示用量。' : '已用 ${_count(usage['used'] as num)}，共 ${_count(usage['window'] as num)} tokens', style: c.secondary),
-                if (cycle != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(cycle['title'] as String, style: c.secondary.copyWith(color: c.brand, fontWeight: FontWeight.w500))),
+                if (cycle != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(cycle['title'] as String, style: c.secondary.copyWith(color: c.plexus, fontWeight: FontWeight.w500))),
               ]),
             ),
           ]),
@@ -72,7 +72,7 @@ class _PlexusSheetState extends State<PlexusSheet> {
         Group(
           note: background > 0 ? '有 $background 个后台任务在运行，结束后才能压缩。' : '压缩前会先让 Claude 写好交接，压缩后自动接着工作。',
           children: [
-            GroupRow(title: '自动压缩', detail: '上下文快满时自动进行', trailing: Switch.adaptive(value: s['autoCompact'] == true, activeTrackColor: c.brand, onChanged: _busy || !online ? null : (on) => _run('auto-compact', {'enabled': on}))),
+            GroupRow(title: '自动压缩', detail: '上下文快满时自动进行', trailing: Switch(value: s['autoCompact'] == true, onChanged: _busy || !online ? null : (on) => _run('auto-compact', {'enabled': on}))),
             if (waiting > 0) GroupRow(title: '等待送达的消息', trailing: Text('$waiting', style: c.body.copyWith(color: c.quiet))),
           ],
         ),

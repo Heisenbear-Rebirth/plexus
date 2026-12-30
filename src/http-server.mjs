@@ -38,7 +38,7 @@ export function briefMessage(message) {
     preview: text.slice(0, PREVIEW_CHARS), textLength: text.length, ...(message.error ? { error: message.error } : {}), ...(message.detail ? { detail: message.detail } : {}) };
 }
 
-const VERSION = '0.8.6';
+const VERSION = '0.9.0';
 
 export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1', defaultDirectory = root, adapters, runtimeFactory, startMonitoring = true, portFallback = false, onShutdown = () => {}, remoteOptions } = {}) {
   if (host !== '127.0.0.1') throw new Error('管理台仅允许监听 127.0.0.1。');

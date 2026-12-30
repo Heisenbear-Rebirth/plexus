@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -31,7 +33,7 @@ android {
     // The signing key stays outside the repository. Without it, a debug key is used.
     val keyFile = rootProject.file("key.properties")
     if (keyFile.exists()) {
-        val key = java.util.Properties().apply { keyFile.inputStream().use { load(it) } }
+        val key = Properties().apply { keyFile.inputStream().use { stream -> load(stream) } }
         signingConfigs {
             create("release") {
                 storeFile = file(key.getProperty("storeFile"))

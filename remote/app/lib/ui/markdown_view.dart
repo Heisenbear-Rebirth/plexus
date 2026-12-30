@@ -128,7 +128,7 @@ class _MarkdownViewState extends State<MarkdownView> {
 
     collect(table);
     final columns = rows.fold(0, (most, row) => (row.children?.length ?? 0) > most ? row.children!.length : most);
-    return DecoratedBox(
+    return Align(alignment: Alignment.centerLeft, child: DecoratedBox(
       decoration: BoxDecoration(color: c.well, border: Border.all(color: c.wellBorder), borderRadius: BorderRadius.circular(8)),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
@@ -149,7 +149,7 @@ class _MarkdownViewState extends State<MarkdownView> {
           ]),
         ),
       ),
-    );
+    ));
   }
 
   TextSpan _span(List<md.Node> nodes, TextStyle style, PanelColors c) => TextSpan(style: style, children: [for (final node in nodes) _inline(node, style, c)]);

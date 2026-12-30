@@ -100,7 +100,7 @@ class _HomePageState extends State<HomePage> {
         AnimatedContainer(duration: const Duration(milliseconds: 240), width: 8, height: 8, decoration: BoxDecoration(color: tone, shape: BoxShape.circle)),
         const SizedBox(width: 8),
         Flexible(child: Text('${app.computer!.name} · $text', style: c.secondary, overflow: TextOverflow.ellipsis)),
-        if (app.computers.length > 1) Pressable(label: '切换电脑', onTap: _switch, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6), child: Text('切换', style: c.secondary.copyWith(color: c.link)))),
+        if (app.computers.length > 1) Pressable(label: '切换电脑', onTap: _switch, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6), child: Text('切换', style: c.secondary.copyWith(color: c.plexus)))),
       ]),
     );
   }
@@ -131,7 +131,7 @@ class _HomePageState extends State<HomePage> {
         SliverToBoxAdapter(
           child: Group(title: title, children: [
             for (final session in list) SessionRow(key: ValueKey(session['id']), session: session, onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SessionPage(link: link, session: session)))),
-            if (title == '没有打开' && shown.length < offline.length) GroupRow(title: '显示全部 ${offline.length} 个', color: c.link, onTap: () => setState(() => _all = true)),
+            if (title == '没有打开' && shown.length < offline.length) GroupRow(title: '显示全部 ${offline.length} 个', color: c.plexus, onTap: () => setState(() => _all = true)),
           ]),
         ),
     ];
@@ -149,7 +149,7 @@ class _HomePageState extends State<HomePage> {
           Text(_pairing ? '正在配对…' : '连接你的电脑', style: c.body.copyWith(fontSize: 32, height: 1.2, fontWeight: FontWeight.w700, letterSpacing: -.6, color: c.strong)),
           const SizedBox(height: 16),
           for (final (index, step) in const ['在电脑上打开 Plexus 的“设置 → 远程控制”。', '打开开关，登录同一个服务器和账号。', '点“配对新手机”，然后在这里扫码。'].indexed)
-            Padding(padding: const EdgeInsets.only(bottom: 10), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [SizedBox(width: 26, child: Text('${index + 1}', style: c.body.copyWith(fontSize: 16, fontWeight: FontWeight.w600, color: c.brand))), Expanded(child: Text(step, style: c.body.copyWith(fontSize: 16)))])),
+            Padding(padding: const EdgeInsets.only(bottom: 10), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [SizedBox(width: 26, child: Text('${index + 1}', style: c.body.copyWith(fontSize: 16, fontWeight: FontWeight.w600, color: c.plexus))), Expanded(child: Text(step, style: c.body.copyWith(fontSize: 16)))])),
           if (_error != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_error!, style: c.body.copyWith(color: c.errorText))),
           const Spacer(flex: 2),
           PrimaryButton('扫码配对', icon: Icons.qr_code_scanner_rounded, busy: _pairing, onTap: _scan),
@@ -195,7 +195,7 @@ class SessionRow extends StatelessWidget {
               Text([session['folder'], if (session['maintaining'] == true) '正在整理上下文' else ago(session['updatedAt'] as String?)].where((t) => '$t'.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: c.secondary),
             ]),
           ),
-          if (percent != null) Padding(padding: const EdgeInsets.only(left: 10), child: Semantics(label: '上下文 ${percent.round()}%', child: ContextRing(percent: percent, size: 20, color: percent >= 85 ? c.error : c.brand, track: c.ink.withValues(alpha: .13)))),
+          if (percent != null) Padding(padding: const EdgeInsets.only(left: 10), child: Semantics(label: '上下文 ${percent.round()}%', child: ContextRing(percent: percent, size: 20, color: percent >= 85 ? c.warning : c.plexus, track: c.ink.withValues(alpha: .13)))),
           const SizedBox(width: 6),
           PanelGlyph(PanelIcon.caretRight, size: 14, color: c.quiet.withValues(alpha: .6)),
         ]),

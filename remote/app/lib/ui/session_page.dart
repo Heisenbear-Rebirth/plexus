@@ -99,7 +99,7 @@ class _SessionPageState extends State<SessionPage> {
         titleSpacing: 0,
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(widget.session['name'] as String, maxLines: 1, overflow: TextOverflow.ellipsis),
-          Text(_subtitle(), style: DefaultTextStyle.of(context).style.merge(c.meta).copyWith(height: 1.3), maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text(_subtitle(), style: Theme.of(context).textTheme.bodySmall!.merge(c.meta).copyWith(height: 1.3), maxLines: 1, overflow: TextOverflow.ellipsis),
         ]),
         actions: [IconButton(tooltip: 'Plexus', icon: Icon(Icons.more_horiz_rounded, color: c.quiet), onPressed: _plexus), const SizedBox(width: 4)],
       ),

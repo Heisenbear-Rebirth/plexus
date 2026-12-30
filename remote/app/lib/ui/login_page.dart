@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
@@ -36,7 +38,10 @@ class _LoginPageState extends State<LoginPage> {
 
   Future<void> _scan() async {
     final code = await Navigator.of(context).push(MaterialPageRoute<PairingCode>(builder: (_) => const ScanPage()));
-    if (code == null || !mounted) return;
+    if (code != null && mounted) _use(code);
+  }
+
+  void _use(PairingCode code) {
     setState(() {
       widget.app.pendingCode = code;
       _server.text = _hostOf(code.relay);
@@ -121,6 +126,13 @@ class _LoginPageState extends State<LoginPage> {
     focusNode: focus,
     enabled: !_busy,
     obscureText: secret && !_visible,
+    // A pairing code pasted here says the same as one that was scanned.
+    onChanged: key != 'server' ? null : (text) {
+      final code = PairingCode.parse(text);
+      if (code != null) return _use(code);
+      // Another server was typed: the scanned code no longer applies.
+      if (widget.app.pendingCode != null) setState(() => widget.app.pendingCode = null);
+    },
     autocorrect: false,
     enableSuggestions: false,
     keyboardType: keyboard,
@@ -136,7 +148,7 @@ class _LoginPageState extends State<LoginPage> {
   );
 }
 
-/// Two linked nodes: the phone and the computer.
+/// The Plexus logo: two linked arcs joined by a bridge (public/logo.svg).
 class PlexusMark extends StatelessWidget {
   const PlexusMark({super.key, this.size = 48});
   final double size;
@@ -144,7 +156,7 @@ class PlexusMark extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     width: size,
     height: size,
-    decoration: BoxDecoration(borderRadius: BorderRadius.circular(size * .26), gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFE08A6B), Color(0xFFC05A38)])),
+    decoration: BoxDecoration(borderRadius: BorderRadius.circular(size * .28), gradient: const LinearGradient(begin: Alignment(-.75, -1), end: Alignment(.7, 1), colors: [Color(0xFF328C7E), Color(0xFF195E55)]), boxShadow: [BoxShadow(color: const Color(0xFF195E55).withValues(alpha: .25), blurRadius: size * .22, offset: Offset(0, size * .08))]),
     child: CustomPaint(painter: _MarkPainter()),
   );
 }
@@ -152,9 +164,12 @@ class PlexusMark extends StatelessWidget {
 class _MarkPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    final s = size.width, ink = Paint()..color = const Color(0xFFFAF9F5), line = Paint()..color = const Color(0xFFFAF9F5)..strokeWidth = s * .055..strokeCap = StrokeCap.round;
-    final a = Offset(s * .32, s * .34), b = Offset(s * .69, s * .43), d = Offset(s * .42, s * .7);
-    canvas..drawLine(a, b, line)..drawLine(b, d, line)..drawLine(a, d, line)..drawCircle(a, s * .095, ink)..drawCircle(b, s * .115, ink)..drawCircle(d, s * .085, ink);
+    canvas..scale(size.width / 64)..translate(32, 32)..rotate(-35 * math.pi / 180)..translate(-32, -32);
+    Paint line(int color) => Paint()..color = Color(color)..style = PaintingStyle.stroke..strokeWidth = 5..strokeCap = StrokeCap.round;
+    canvas
+      ..drawPath(Path()..moveTo(30, 22)..lineTo(25, 22)..arcToPoint(const Offset(25, 42), radius: const Radius.circular(10), clockwise: false)..lineTo(30, 42), line(0xFFFFFFFF))
+      ..drawPath(Path()..moveTo(34, 22)..lineTo(39, 22)..arcToPoint(const Offset(39, 42), radius: const Radius.circular(10))..lineTo(34, 42), line(0xFFC4EEE2))
+      ..drawLine(const Offset(25, 32), const Offset(39, 32), line(0xFFFFFFFF));
   }
 
   @override

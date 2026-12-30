@@ -38,10 +38,10 @@ class SettingsPage extends StatelessWidget {
         body: ListView(padding: EdgeInsets.only(bottom: 32 + MediaQuery.paddingOf(context).bottom), children: [
           Group(title: '电脑', note: '手机丢失时，请在电脑的“设置 → 远程控制”里移除它。', children: [
             for (final computer in app.computers) GroupRow(title: computer.name, detail: computer.id == app.computer?.id ? '当前使用' : null, trailing: TextButton(onPressed: () => _remove(context, computer), child: Text('断开', style: TextStyle(color: c.errorText)))),
-            GroupRow(title: '配对另一台电脑', color: c.link, onTap: () { Navigator.of(context).pop(); onScan(); }),
+            GroupRow(title: '配对另一台电脑', color: c.plexus, onTap: () { Navigator.of(context).pop(); onScan(); }),
           ]),
-          Group(title: '安全', children: [GroupRow(title: '应用锁', detail: '打开应用时验证指纹、面容或锁屏密码', trailing: Switch.adaptive(value: app.lock, activeTrackColor: c.brand, onChanged: (on) => _setLock(context, on)))]),
-          Group(title: '外观', children: [for (final (mode, label) in const [(ThemeMode.system, '跟随系统'), (ThemeMode.light, '浅色'), (ThemeMode.dark, '深色')]) GroupRow(title: label, onTap: () => app.setTheme(mode), trailing: AnimatedOpacity(duration: const Duration(milliseconds: 140), opacity: app.theme == mode ? 1 : 0, child: Icon(Icons.check_rounded, size: 20, color: c.brand)))]),
+          Group(title: '安全', children: [GroupRow(title: '应用锁', detail: '打开应用时验证指纹、面容或锁屏密码', trailing: Switch(value: app.lock, onChanged: (on) => _setLock(context, on)))]),
+          Group(title: '外观', children: [for (final (mode, label) in const [(ThemeMode.system, '跟随系统'), (ThemeMode.light, '浅色'), (ThemeMode.dark, '深色')]) GroupRow(title: label, onTap: () => app.setTheme(mode), trailing: AnimatedOpacity(duration: const Duration(milliseconds: 140), opacity: app.theme == mode ? 1 : 0, child: Icon(Icons.check_rounded, size: 20, color: c.plexus)))]),
           Group(title: '账号', children: [
             GroupRow(title: app.username ?? '', detail: app.relay?.host),
             GroupRow(title: '退出登录', color: c.errorText, onTap: () => _logout(context)),

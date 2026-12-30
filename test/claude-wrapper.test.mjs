@@ -325,7 +325,8 @@ test('folded native inputs do not strand Claude quota recovery; actual wrapper a
   const original = (await h.status()).state, originalId = randomUUID();
   h.send({ type: 'user', session_id: h.id, uuid: originalId, message: { role: 'user', content: 'hold' } });
   await until(async () => (await h.status()).state.activeTurnId === originalId, 'original native turn started');
-  const busyQuota = await manager.monitor.runtime(target).quota(); assert.equal(busyQuota.status, 'exhausted');
+  // The wrapper reads settings of its own at times; the service then asks again, and so does this.
+  const busyQuota = await until(() => manager.monitor.runtime(target).quota().catch(error => { if (/暂不可读取/.test(error.message)) return null; throw error; }), 'quota readable'); assert.equal(busyQuota.status, 'exhausted');
   assert.equal((await h.status()).state.activeTurnId, originalId);
   for (let i = 0; i < 2; i++) h.send({ type: 'user', session_id: h.id, uuid: randomUUID(), message: { role: 'user', content: 'fold-into-current-turn' } });
   await until(() => h.messages.filter(m => m.type === 'command_lifecycle' && m.state === 'started').length === 2, 'both additional inputs consumed');

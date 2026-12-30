@@ -84,15 +84,15 @@ class PrimaryButton extends StatelessWidget {
         opacity: enabled || busy ? 1 : .45,
         child: Container(
           height: 52,
-          decoration: BoxDecoration(color: PanelColors.sendFill, borderRadius: BorderRadius.circular(14)),
+          decoration: BoxDecoration(color: c.plexus, borderRadius: BorderRadius.circular(14)),
           alignment: Alignment.center,
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 160),
             child: busy
-                ? WorkingDots(key: const ValueKey('busy'), color: PanelColors.sendIcon, size: 18)
+                ? WorkingDots(key: const ValueKey('busy'), color: c.onPlexus, size: 18)
                 : Row(key: const ValueKey('text'), mainAxisSize: MainAxisSize.min, children: [
-                    if (icon != null) Padding(padding: const EdgeInsets.only(right: 8), child: Icon(icon, size: 20, color: PanelColors.sendIcon)),
-                    Text(text, style: c.body.copyWith(fontSize: 16, fontWeight: FontWeight.w600, color: PanelColors.sendIcon)),
+                    if (icon != null) Padding(padding: const EdgeInsets.only(right: 8), child: Icon(icon, size: 20, color: c.onPlexus)),
+                    Text(text, style: c.body.copyWith(fontSize: 16, fontWeight: FontWeight.w600, color: c.onPlexus)),
                   ]),
           ),
         ),
