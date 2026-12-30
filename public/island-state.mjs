@@ -1,10 +1,13 @@
 // Which sessions the Dynamic Island shows, and in what state. Pure functions,
 // shared by the island page and the tests.
+import { countsAsWorking } from './background-work.mjs';
 export const FRESH_MS = 120000, RECORD_FRESH_MS = 600000, IDLE_VISIBLE_MS = 3 * 3600000;
 export const PRIORITY = { attention: 0, maintaining: 1, running: 2, quota: 3, paused: 4, idle: 5 };
 
 // attention | maintaining | running | quota | paused | idle | null (not shown)
-export function islandState(sample, now = Date.now()) {
+// A session waiting for its own background task counts as running, as on the
+// management page, unless the user switched that off.
+export function islandState(sample, now = Date.now(), backgroundWorking = true) {
   const runtime = sample.runtime || {}, usage = sample.usage || {}, session = sample.session || {};
   if (!(now - Date.parse(sample.observedAt) < FRESH_MS)) return null;
   if (sample.cycle) {
@@ -23,7 +26,7 @@ export function islandState(sample, now = Date.now()) {
   // A Codex CLI turn: unfinished and still being written to.
   else if (session.client === 'codex' && usage.recordedTurnState === 'task_started' && now - Date.parse(usage.recordedAt) < RECORD_FRESH_MS) activity = 'running';
   if (['waiting_permission', 'waiting_input', 'peer_pending'].includes(activity)) return 'attention';
-  if (activity === 'running') return 'running';
+  if (activity === 'running' || countsAsWorking({ client: session.client, monitoring: { runtime } }, backgroundWorking)) return 'running';
   if (['quota_limited', 'recovery_pending'].includes(activity) || runtime.quota) return 'quota';
   if (activity === 'idle' && (runtime.connected || session.live)) return 'idle';
   return null;
@@ -46,9 +49,9 @@ export function percentOf(usage) {
 // Which sessions get a place: needs-you first, then maintenance, work, quota
 // waits, and recently idle ones. The order they are shown in is keepOrder's.
 // A session without a current reading shows its last one.
-export function visibleSessions(samples, now = Date.now(), limit = 8) {
+export function visibleSessions(samples, now = Date.now(), limit = 8, backgroundWorking = true) {
   const updated = entry => entry.sample.session?.updatedAt || entry.sample.observedAt;
-  return samples.map(sample => ({ sample, state: islandState(sample, now), percent: percentOf(sample.usage || sample.lastUsage), address: sample.session?.address,
+  return samples.map(sample => ({ sample, state: islandState(sample, now, backgroundWorking), percent: percentOf(sample.usage || sample.lastUsage), address: sample.session?.address,
     name: sample.session?.name || '会话', client: sample.session?.client }))
     .filter(entry => entry.address && entry.state && (entry.state !== 'idle' || now - Date.parse(updated(entry)) < IDLE_VISIBLE_MS))
     .sort((a, b) => PRIORITY[a.state] - PRIORITY[b.state] || String(updated(b)).localeCompare(String(updated(a))))

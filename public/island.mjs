@@ -469,7 +469,7 @@ function detectAlerts(next) {
 
 // ——— Data: refresh on change events (gathered for 0.3 s, at most every 0.6 s; only
 // sessions open somewhere are fetched), and every 10 s anyway ———
-let loading = null, queued = false, lastLoad = 0, refreshTimer = null;
+let loading = null, queued = false, configStale = false, lastLoad = 0, refreshTimer = null;
 // Where each session's row sits; kept between readings so rows never trade places.
 const order = new Map();
 async function load() {
@@ -477,9 +477,9 @@ async function load() {
   lastLoad = Date.now();
   loading = (async () => {
     try {
-      config ||= await (await fetch('/api/config', { cache: 'no-store' })).json();
+      if (!config || configStale) { configStale = false; config = await (await fetch('/api/config', { cache: 'no-store' })).json(); }
       const data = await (await fetch('/api/monitoring?scope=island', { cache: 'no-store' })).json();
-      online = true; const next = keepOrder(visibleSessions(data.sessions || []), order); detectAlerts(next); list = next;
+      online = true; const next = keepOrder(visibleSessions(data.sessions || [], Date.now(), 8, config.claudeBackgroundTasksWorking !== false), order); detectAlerts(next); list = next;
     } catch { online = false; }
     render();
   })().finally(() => { loading = null; if (queued) { queued = false; scheduleRefresh(); } });
@@ -491,6 +491,8 @@ function scheduleRefresh() {
 }
 function connectEvents() {
   const events = new EventSource('/api/events');
+  // The switch for background tasks changed: read the settings again.
+  events.addEventListener('management', event => { try { if (JSON.parse(event.data).backgroundWorking) { configStale = true; scheduleRefresh(); } } catch { /* not for the island */ } });
   events.addEventListener('management', scheduleRefresh); events.addEventListener('sessions', scheduleRefresh);
   events.addEventListener('message', event => { try { showMessage(JSON.parse(event.data)); } catch { /* an older service sends the id only */ } });
   events.addEventListener('error', () => { online = false; render(); });
