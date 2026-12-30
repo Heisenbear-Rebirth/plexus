@@ -47,6 +47,9 @@ async function refreshMaintenanceView(revision = String(Date.now())) {
   // pending form edits, navigation or restart-consent selections.
   for (const card of state.cards.values()) card.signature = null;
 }
+// Icons live in one sprite at the top of the page.
+function icon(name){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),use=document.createElementNS(ns,'use');svg.setAttribute('class','icon icon-'+name);svg.setAttribute('aria-hidden','true');use.setAttribute('href','#i-'+name);svg.append(use);return svg;}
+function iconButton(name,text,className,action){const node=button(text,className,action);node.prepend(icon(name));return node;}
 function el(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; }
 // The threshold slider paints its fill up to the knob from --fraction.
 function paintRange(range){const min=Number(range.min),max=Number(range.max),v=Number(range.value);range.style.setProperty('--fraction',String(Math.max(0,Math.min(1,(v-min)/(max-min)))||0));}
@@ -132,8 +135,9 @@ function matchesSearch(s, query) { return !query || [name(s),s.id,s.cwd,clientNa
 // Beside each session's name: a small ring of how full its context is (the
 // last reading before it closed, dimmed, if there is no current one), with
 // the session's state as the dot in the middle.
+const shownState=s=>connected(s)?activity(s):'disconnected';
 function sessionMark(session){
-  const state=connected(session)?activity(session):'disconnected',view=usageView(session.monitoring),mark=el('span','session-mark '+state);
+  const state=shownState(session),view=usageView(session.monitoring),mark=el('span','session-mark '+state);
   const policy=session.policy,fallback={softPercent:50,hardPercent:80,...state.config?.policyDefaults?.[session.client]};
   const ring=createContextRing(document,'上下文占用',{core:true});
   updateContextRing(ring,view.percent,{soft:policy?.softPercent??fallback.softPercent,hard:policy?.hardPercent??fallback.hardPercent});
@@ -159,10 +163,10 @@ function renderNavigation() {
     head.classList.toggle('active',active&&!state.selectedAddress);
     const expanded=Boolean(query)||state.expanded.has(key);
     const toggle=button('','project-toggle',()=>{ if(state.expanded.has(key))state.expanded.delete(key);else state.expanded.add(key);remember();renderNavigation(); });
-    toggle.append(el('span','','›'));toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-label','展开项目 '+title);
+    toggle.append(icon('right'));toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-label','展开项目 '+title);
     const projectButton=button('','project-select',()=>selectProject(project)); projectButton.setAttribute('aria-label','查看项目 '+title);projectButton.title=project.path||title;
     projectButton.append(projectIcon(state.mode==='custom',expanded),el('span','project-name',title),el('span','count',String(shown.length)));
-    const edit=button('···','icon-button',()=>state.mode==='custom'?openGroup(project):openDirectory(project));edit.setAttribute('aria-label','项目设置 '+title);edit.title='项目设置';
+    const edit=button('','icon-button',()=>state.mode==='custom'?openGroup(project):openDirectory(project));edit.append(icon('more'));edit.setAttribute('aria-label','项目设置 '+title);edit.title='项目设置';
     head.append(toggle,projectButton,edit);section.append(head);
     const list=el('div','project-sessions');list.hidden=!expanded;list.inert=!expanded;list.setAttribute('aria-hidden',String(!expanded));
     for(const session of shown) {
@@ -186,7 +190,7 @@ function renderNavigation() {
     }
     section.append(list);tree.append(section);
   }
-  if(!rendered)tree.append(el('div','nav-empty',query?'没有匹配的项目或会话':state.mode==='custom'?'点击 ＋，为几个会话创建协作分组。':'点击 ＋，添加一个项目目录。'));
+  if(!rendered)tree.append(el('div','nav-empty',query?'没有匹配的项目或会话':state.mode==='custom'?'点击上方的加号，为几个会话创建协作分组。':'点击上方的加号，添加一个项目目录。'));
   reconcileChildren(target,tree.childNodes);target.scrollTop=scroll;
 }
 function visible() { return workspaceAddresses({project:currentProject(),sessions:state.sessions,mode:state.mode,selectedAddress:state.selectedAddress,onlyConnected:state.connectedOnly,directories:state.directories,codex:state.codex,online:state.online}); }
@@ -200,24 +204,24 @@ function renderWorkspace() {
   const contextKey=JSON.stringify([state.mode,project?.id,project&&projectName(project),project?.path,session&&addressOf(session),session?.name,session?.cwd,session?.missing,session?.directoryIds]);
   if(state.workspaceKey===contextKey){if(session)refreshCards();else renderProjectOverview();return;}
   state.workspaceKey=contextKey;state.cards.clear(); $('inspector').replaceChildren();$('workspace-actions').replaceChildren();
-  $('project-crumb').textContent=project?projectName(project):'协作空间';$('session-crumb').textContent=session?' / '+name(session):'';
-  $('workspace-kicker').textContent=session?clientName(session.client)+' · 会话':state.mode==='custom'?'自定义项目':'目录项目';
+  $('project-crumb').textContent=project?projectName(project):'协作空间';$('session-crumb').textContent=session?name(session):'';
+  $('workspace-kicker').textContent=session?clientName(session.client):state.mode==='custom'?'自定义项目':'目录项目';$('workspace-badge').hidden=!session;
   $('workspace-title').textContent=session?name(session):project?projectName(project):state.mode==='custom'?'创建你的协作分组':'让会话井然有序';
   $('workspace-title').title=$('workspace-title').textContent;
   $('workspace-subtitle').textContent=session?session.cwd:project?state.mode==='custom'?'跨目录组合会话，专注当前协作。':project.path:'先添加目录，再挑选需要一起工作的会话。';
   $('workspace-subtitle').title=$('workspace-subtitle').textContent;
   $('tab-overview').textContent=session?'会话设置':'项目概览';
   if(!project){
-    const empty=el('div','empty welcome');empty.append(el('span','empty-symbol','◈'),el('h3','',state.mode==='custom'?'为一个目标，组织几个会话':'从一个项目开始'),el('p','',state.mode==='custom'?'从已发现的会话中自由选择成员，给这次协作一个名字。':'添加工作目录，查看原生会话的连接、上下文和通信。'),button(state.mode==='custom'?'新建自定义项目':'添加目录','button primary',()=>state.mode==='custom'?openGroup():openDirectory()));
+    const empty=el('div','empty welcome');const symbol=el('span','empty-symbol');symbol.append(icon(state.mode==='custom'?'group':'folder'));empty.append(symbol,el('h3','',state.mode==='custom'?'为一个目标，组织几个会话':'从一个项目开始'),el('p','',state.mode==='custom'?'从已发现的会话中自由选择成员，给这次协作一个名字。':'添加工作目录，查看原生会话的连接、上下文和通信。'),button(state.mode==='custom'?'新建自定义项目':'添加目录','button primary',()=>state.mode==='custom'?openGroup():openDirectory()));
     if(state.mode==='custom')empty.append(button('添加会话来源目录','button',()=>openDirectory()));
     $('inspector').append(empty);return;
   }
   if(session){
-    $('workspace-actions').append(button('复制地址','button',()=>copy(label(session))),button('会话接口','button',()=>sessionHook.open(session)),button('新建分组','button',()=>openGroup(null,session)));
+    $('workspace-actions').append(iconButton('copy','复制地址','button quiet',()=>copy(label(session))),iconButton('plug','会话接口','button quiet',()=>sessionHook.open(session)),iconButton('group','新建分组','button quiet',()=>openGroup(null,session)));
     if(session.missing)$('inspector').append(el('p','offline-note','此成员暂未在目录列表中发现。分组与通信历史仍保留，重新接入后恢复设置。'));
     $('inspector').append(buildCard(session));refreshCards();
   }else{
-    $('workspace-actions').append(button(state.mode==='custom'?'编辑分组':'项目设置','button',()=>state.mode==='custom'?openGroup(project):openDirectory(project)));
+    $('workspace-actions').append(iconButton('gear',state.mode==='custom'?'编辑分组':'项目设置','button quiet',()=>state.mode==='custom'?openGroup(project):openDirectory(project)));
     if(state.mode==='directories'){
       $('workspace-actions').append(button('创建协作分组','button primary',()=>openGroup(null,null,projectMembers(project,state.sessions))));
     }
@@ -227,15 +231,16 @@ function renderWorkspace() {
 function renderProjectOverview() {
   const project=currentProject();if(!project||state.selectedAddress)return;
   const list=members(), shown=list.filter(s=>!state.connectedOnly||connected(s)), target=$('inspector'),panel=el('div');
-  const grid=el('div','overview-grid');
-  for(const [caption,value]of [['项目成员',list.length],['已连接',list.filter(connected).length],['工作中',list.filter(s=>activity(s)==='running').length]]){const tile=el('div','summary-tile');tile.append(el('span','',caption),el('strong','',String(value)));grid.append(tile);}panel.append(grid);
-  const heading=el('div','section-heading');heading.append(el('h2','','协作成员'),button('查看通信记录 →','text-button',()=>setTab('messages')));panel.append(heading);
+  const heading=el('div','section-heading'),facts=el('p','overview-facts');
+  for(const [caption,value,kind]of [['个会话',list.length,''],['已连接',list.filter(connected).length,'connected'],['工作中',list.filter(s=>shownState(s)==='running').length,'running'],['等你处理',list.filter(s=>['waiting_permission','waiting_input'].includes(shownState(s))).length,'waiting_input']]){if(!value&&kind!=='connected')continue;const fact=el('span','fact');if(kind)fact.append(el('span','dot '+kind));fact.append(el('strong','',String(value)),el('span','',caption));facts.append(fact);}
+  heading.append(facts);panel.append(heading);
   const cards=el('div','member-grid');
   for(const session of shown){
     const card=button('','member-card',()=>selectProject(project,addressOf(session))),top=el('span','member-card-title');card.dataset.address=addressOf(session);
     top.append(sessionMark(session),el('strong','',name(session)),el('span','session-client',clientName(session.client)));
-    const foot=el('span','member-card-footer'),view=usageView(session.monitoring),p=view.percent!==null?view.percent.toFixed(1)+'% 上下文'+(view.stale?'（断开前）':''):openCodeContextState(session)?.label||'上下文待确认';
-    foot.append(el('span','',session.missing?'暂未发现':activities[activity(session)]||'待确认'),el('span','',p));card.append(top,el('span','member-path',session.cwd),foot);cards.append(card);
+    const a=shownState(session),view=usageView(session.monitoring),known=view.percent!==null,figure=el('span','member-usage'+(view.stale?' stale':''));
+    figure.append(el('span','',known?view.percent.toFixed(0)+'%':'—'));figure.title=known?view.percent.toFixed(1)+'% 上下文'+(view.stale?'（断开前）':''):openCodeContextState(session)?.label||'上下文待确认';
+    card.title=session.cwd;card.append(top,el('span','member-state '+a,session.missing?'暂未发现':a==='disconnected'?'未连接':activities[a]||'待确认'),figure,icon('right'));cards.append(card);
   }
   if(!shown.length)cards.append(el('p','section-note',state.connectedOnly?'没有已连接的成员。可以关闭左侧“已连接”筛选。':'这里还没有成员。编辑分组来选择会话，或添加包含会话的目录。'));
   panel.append(cards);
@@ -258,10 +263,10 @@ function editor(session){
 function commit(session){const value=editor(session);value.editing=false;if(!validThresholds(Number(value.draft.softPercent),Number(value.draft.hardPercent))){value.status='error';value.error='阈值须满足 0 < 空闲阈值 < 强停阈值 < 100。';refreshCards();return;}value.draft.softPercent=Number(value.draft.softPercent);value.draft.hardPercent=Number(value.draft.hardPercent);value.dirty=false;void value.saver.save(value.draft);refreshCards();}
 function buildCard(session){
   const key=addressOf(session),value=editor(session),card=el('section','session-card');card.dataset.address=key;
-  const summary=el('div','session-summary'),head=el('div','session-head'),badge=el('span','activity-badge');head.append(el('h3','','上下文与状态'),badge);
-  const usage=el('div','usage-summary'),amount=el('strong','usage-number','—'),info=el('div','usage-info'),tokens=el('span'),model=el('span');info.append(tokens,model);const ring=createContextRing(),figures=el('div','usage-figures');figures.append(amount,info);usage.append(ring,figures);
+  const summary=el('div','session-summary');
+  const usage=el('div','usage-summary'),amount=el('strong','usage-number','—'),info=el('div','usage-info'),tokens=el('span'),model=el('span');info.append(tokens,model);const ring=createContextRing(),figures=el('div','usage-figures');figures.append(amount,el('span','','上下文'));usage.append(ring,figures);
   const meter=el('meter','usage-meter');meter.min=0;meter.max=100;meter.setAttribute('aria-label','上下文占用');
-  const freshness=el('div','freshness'),identity=el('details','identity session-disclosure');identity.append(el('summary','','会话详情'),el('code','',session.id));summary.append(head,usage,freshness,identity);
+  const freshness=el('div','freshness'),identity=el('details','identity session-disclosure');identity.append(el('summary','','会话详情'),el('code','',session.id));summary.append(usage);
   const controls=el('div','compression-controls'),row=el('div','setting-row'),setting=el('div');setting.append(el('strong','','自动管理'),el('p','','保存进度、整理上下文并接续任务'));
   const toggle=button('','switch',()=>{value.draft.autoCompress=!value.draft.autoCompress;commit(session);});toggle.setAttribute('role','switch');toggle.setAttribute('aria-label','启用自动管理');toggle.setAttribute('aria-checked',String(value.draft.autoCompress));row.append(setting,toggle);controls.append(row);
   const thresholdSettings=el('details','threshold-settings'),thresholdHeading=el('summary'),thresholdSummary=el('span','threshold-summary');
@@ -279,23 +284,23 @@ function buildCard(session){
   }
   const saveStatus=el('span','save-status'),validation=el('p','policy-error'),retry=button('重新保存','text-button',()=>commit(session));saveStatus.setAttribute('role','status');validation.setAttribute('role','alert');retry.hidden=true;validation.hidden=true;
   thresholdSettings.append(el('p','policy-hint','修改后自动保存。调低阈值可能立即开始整理。'));
-  controls.append(saveStatus,validation,retry,el('p','policy-hint','额度不足时自动检测，确认可继续后恢复原任务。关闭自动管理即可停止自动继续。'));
+  thresholdHeading.append(saveStatus);controls.append(validation,retry,el('p','policy-hint','额度不足时自动检测，确认可继续后恢复原任务。关闭自动管理即可停止自动继续。'));
   let contextTitle,contextHint;
   if(session.client==='opencode'){contextTitle=el('h3');contextHint=el('p','policy-hint');contextHint.setAttribute('role','status');controls.append(contextTitle,contextHint);}
   // Grok Build and Antigravity manage their own context; Plexus only shows how full it is.
   const ownContext={grok:'Grok Build 用自带的自动总结管理上下文，Plexus 只显示用量，不接管维护。发给它的消息在它一轮结束时，或你下次给它发消息时送达。',antigravity:'Antigravity 自己管理上下文，Plexus 只显示用量，不接管维护。发给它的消息会立即送达：空闲时唤醒它，工作中则在当前步骤完成后读取。'}[session.client];
   if(ownContext){const note=el('div','setting-row'),copy=el('div');copy.append(el('strong','','上下文维护'),el('p','',ownContext));note.append(copy);controls.replaceChildren(note);}
   if(session.missing)for(const control of controls.querySelectorAll('input,button'))control.disabled=true;
-  const extra=el('div','session-extra'),actions=el('div','session-actions'),cycle=el('div','cycle-controls');extra.setAttribute('aria-label','当前会话状态');extra.append(el('h3','status-eyebrow','当前状态'));
+  const extra=el('div','session-extra'),actions=el('div','session-actions'),cycle=el('div','cycle-controls');extra.setAttribute('aria-label','当前会话状态');
   // Maintenance on request, whatever the thresholds; Grok Build keeps its own.
-  const start=button('立即整理上下文','button',async e=>{const target=e.currentTarget,s=members().find(m=>addressOf(m)===key)||session;
+  const start=button('立即整理上下文','button primary',async e=>{const target=e.currentTarget,s=members().find(m=>addressOf(m)===key)||session;
     if(s.monitoring?.runtime?.activity==='running'&&!await confirmRemoval('现在整理上下文？','这个会话正在工作。会先暂停当前任务、让它保存进度，整理完再接着做。','暂停并整理'))return;
     target.disabled=true;target.dataset.busy='1';try{await post('/api/cycles/start',{address:key});await loadMonitoring();toast('已开始整理上下文');}catch(error){toast(error.message);}finally{delete target.dataset.busy;refreshCards();}});
   start.hidden=!['claude','codex','opencode'].includes(session.client);
   actions.append(start);
-  actions.append(button('查看连接','button',()=>showConnectionHelp(session.client,state.directories.find(d=>d.id===session.directoryIds?.[0])?.id)),button('更新状态','button',async e=>{const target=e.currentTarget;target.disabled=true;try{await refreshMaintenanceView();await post('/api/runtime',{address:key,native:true});await loadMonitoring();}catch(error){toast(error.message);}finally{target.disabled=false;}}));
+  actions.append(button('查看连接','button quiet',()=>showConnectionHelp(session.client,state.directories.find(d=>d.id===session.directoryIds?.[0])?.id)),button('更新状态','button quiet',async e=>{const target=e.currentTarget;target.disabled=true;try{await refreshMaintenanceView();await post('/api/runtime',{address:key,native:true});await loadMonitoring();}catch(error){toast(error.message);}finally{target.disabled=false;}}));
   if(session.missing)actions.lastChild.disabled=true;
-  extra.append(cycle,actions);card.append(extra,summary,controls);state.cards.set(key,{badge,amount,tokens,model,meter,ring,freshness,toggle,fields,saveStatus,validation,retry,cycle,thresholdSettings,thresholdSummary,contextTitle,contextHint,start,signature:null});return card;
+  extra.append(cycle,actions);const hero=el('div','session-hero'),foot=el('div','session-foot');foot.append(info,freshness,identity);hero.append(summary,extra,foot);card.append(hero,controls);state.cards.set(key,{badge:$('workspace-badge'),amount,tokens,model,meter,ring,freshness,toggle,fields,saveStatus,validation,retry,cycle,thresholdSettings,thresholdSummary,contextTitle,contextHint,start,signature:null});return card;
 }
 function refreshCards(){
   for(const [key,card]of state.cards){const session=members().find(s=>addressOf(s)===key);if(!session)continue;const value=editor(session),view=usageView(session.monitoring),u=view.usage,r=session.monitoring?.runtime,a=activity(session),p=view.percent;
@@ -387,8 +392,10 @@ async function loadMonitoring(){if(state.closed||monitoringBusy)return;monitorin
     restartConfirmation.update(result,restartRevision);
     refreshCards();peerSettings.refresh();const navSig=JSON.stringify(state.sessions.map(s=>[addressOf(s),activity(s),connected(s)]));if(navSig!==state.navSig){state.navSig=navSig;renderNavigation();updateScope();}if(!state.selectedAddress)renderProjectOverview();if(state.connectionHelp)renderConnectionHelp();
   }catch{void checkServiceHealth();}finally{monitoringBusy=false;}}
+// Today shows the time, other days the date.
+function shortTime(value){const at=new Date(value);if(!Number.isFinite(at.getTime()))return '';return new Intl.DateTimeFormat('zh-CN',at.toDateString()===new Date().toDateString()?{hour:'2-digit',minute:'2-digit',hour12:false}:{month:'numeric',day:'numeric'}).format(at);}
 function statusBadge(status){return el('span','delivery-badge '+status,delivery[status]||'待确认');}
-function routePart(s,direction){const row=el('div','message-route');row.append(el('span','route-direction',direction),el('strong','',name(s)),el('span','route-client',clientName(s.client)));row.title=label(s);return row;}
+function route(message){const row=el('div','message-route');for(const [s,direction]of [[message.from,'从'],[message.to,'到']]){if(direction==='到')row.append(icon('arrow'));const part=el('span','route-part');part.append(el('span','sr-only',direction),el('strong','',name(s)));part.title=label(s);row.append(part);}return row;}
 // The list holds previews; an opened message's full record is fetched once.
 function fullText(message){
   if(typeof message.text==='string')return message.text;
@@ -397,9 +404,9 @@ function fullText(message){
     request('/api/messages/one?id='+encodeURIComponent(message.id)).then(result=>{entry.message=result.message;if(state.selectedMessage===message.id)renderMessages();}).catch(()=>{state.messageBodies.delete(message.id);});}
   return null;
 }
-function renderDetail(message){const target=$('message-detail'),panel=el('div'),scroll=target.dataset.messageId===message?.id?target.scrollTop:0;target.dataset.messageId=message?.id||'';$('messages-panel').classList.toggle('detail-open',Boolean(message));if(!message){const empty=el('div','detail-empty');empty.append(el('span','detail-symbol','↗'),el('h3','','选择一条通信'),el('p','','在这里阅读完整消息。'));panel.append(empty);reconcileChildren(target,panel.childNodes);return;}
-  panel.append(button('‹ 返回通信列表','text-button detail-back',()=>{state.selectedMessage=null;renderMessages();revealPanel(document.querySelector('.message-feed'));}));const heading=el('div','detail-heading');heading.append(el('h3','','消息详情'),statusBadge(message.status));const meta=el('dl','detail-meta');
-  for(const[title,value]of[['发送方',label(message.from)],['接收方',label(message.to)],['发送时间',timestamp(message.createdAt,true)],['消息 ID',message.id]]){const row=el('div');row.append(el('dt','',title),el('dd','',value));meta.append(row);}const text=fullText(message),body=el('pre','message-body',text??'正在载入完整内容…');body.dataset.renderKey=message.id;const copyButton=button('复制正文','button',()=>copy(fullText(message)??''));copyButton.disabled=text===null;panel.append(heading,meta,body,copyButton);
+function renderDetail(message){const target=$('message-detail'),panel=el('div'),scroll=target.dataset.messageId===message?.id?target.scrollTop:0;target.dataset.messageId=message?.id||'';$('messages-panel').classList.toggle('detail-open',Boolean(message));if(!message){const empty=el('div','detail-empty');const symbol=el('span','detail-symbol');symbol.append(icon('message'));empty.append(symbol,el('h3','','选择一条通信'),el('p','','在这里阅读完整消息。'));panel.append(empty);reconcileChildren(target,panel.childNodes);return;}
+  panel.append(iconButton('left','返回通信列表','text-button detail-back',()=>{state.selectedMessage=null;renderMessages();revealPanel(document.querySelector('.message-feed'));}));const heading=el('div','detail-heading');heading.append(route(message),statusBadge(message.status));const meta=el('dl','detail-meta');
+  for(const[title,value]of[['发送方',label(message.from)],['接收方',label(message.to)],['发送时间',timestamp(message.createdAt,true)],['消息 ID',message.id]]){const row=el('div');row.append(el('dt','',title),el('dd','',value));meta.append(row);}const text=fullText(message),body=el('pre','message-body',text??'正在载入完整内容…');body.dataset.renderKey=message.id;const copyButton=iconButton('copy','复制正文','button quiet',()=>copy(fullText(message)??''));copyButton.disabled=text===null;panel.append(heading,meta,body,copyButton);
   if(message.error)panel.append(el('p','notice error',message.error));if(message.detail)panel.append(el('p','detail-note',message.detail));panel.append(el('p','detail-note',message.status==='submitted'?'消息已交给接收会话，回复会显示在原会话中。':message.status==='queued'?'消息已保存，接收会话可用后会按顺序发送。':message.status==='held'?'这条消息不会自动发送，等你决定。':''));
   if(message.status==='unknown')for(const[outcome,title]of[['submitted','确认已送达，继续队列'],['not_submitted','确认未送达，重新发送']])panel.append(button(title,'button',async()=>{try{await post('/api/messages/resolve',{id:message.id,outcome});await loadMessages();}catch(error){toast(error.message);}}));
   // A held message waits for the user's own decision, one message at a time.
@@ -420,8 +427,8 @@ for(const action of ['release','discard'])$('held-'+action).addEventListener('cl
 function renderMessages(){renderHeldBar();const addresses=visible(),query=$('message-search').value.trim().toLocaleLowerCase(),filter=$('message-status').value;
   const searched=query===state.messageSearch;
   const messages=state.messages.filter(m=>messageMatches(m,addresses)&&(filter==='all'||m.status===filter)&&(searched||!query||[m.text??m.preview??'',label(m.from),label(m.to)].some(t=>t.toLocaleLowerCase().includes(query))));
-  const list=el('ul');$('message-count').textContent=messages.length+(state.messagesMore?'+':'');$('message-empty').hidden=messages.length>0;$('message-empty').replaceChildren(el('span','empty-symbol','⇄'),el('h3','','暂无通信记录'),el('p','',addresses.size?'这里展示当前会话或项目的发送与接收记录。':'在左侧选择项目或会话。'));
-  for(const message of messages){const li=el('li'),row=button('','message-row',()=>{const changed=state.selectedMessage!==message.id;state.selectedMessage=message.id;renderMessages();if(changed)revealPanel($('message-detail'));});li.dataset.renderKey=message.id;row.setAttribute('aria-pressed',String(state.selectedMessage===message.id));row.setAttribute('aria-label',name(message.from)+' → '+name(message.to));const top=el('div','message-row-top');top.append(el('time','',timestamp(message.createdAt,true)),statusBadge(message.status));row.append(top,routePart(message.from,'从'),routePart(message.to,'到'),el('p','message-preview',message.text??message.preview??''));li.append(row);list.append(li);}
+  const list=el('ul');$('message-count').textContent=messages.length+(state.messagesMore?'+':'');$('message-empty').hidden=messages.length>0;const emptySymbol=el('span','empty-symbol');emptySymbol.append(icon('message'));$('message-empty').replaceChildren(emptySymbol,el('h3','','暂无通信记录'),el('p','',addresses.size?'这里展示当前会话或项目的发送与接收记录。':'在左侧选择项目或会话。'));
+  for(const message of messages){const li=el('li'),row=button('','message-row',()=>{const changed=state.selectedMessage!==message.id;state.selectedMessage=message.id;renderMessages();if(changed)revealPanel($('message-detail'));});li.dataset.renderKey=message.id;row.setAttribute('aria-pressed',String(state.selectedMessage===message.id));row.setAttribute('aria-label',name(message.from)+' → '+name(message.to));const top=el('div','message-row-top');top.append(route(message),el('time','',shortTime(message.createdAt)));row.append(top,el('p','message-preview',message.text??message.preview??''));if(message.status!=='submitted')row.append(statusBadge(message.status));li.append(row);list.append(li);}
   // Older messages come on request, a page at a time.
   if(state.messagesMore&&messages.length){const li=el('li','message-more');li.dataset.renderKey='more';li.append(button('显示更早的通信','text-button',()=>{state.messageLimit+=MESSAGE_PAGE;state.messageQuery=null;void loadMessages();}));list.append(li);}
   reconcileChildren($('message-list'),list.childNodes);
@@ -463,7 +470,7 @@ async function checkServiceHealth(){
 function openDirectory(directory){state.directoryDraft=directory?{...directory}:null;$('directory-title').textContent=directory?'项目设置':'添加目录';$('directory').value=directory?.path||'';$('directory').readOnly=Boolean(directory);$('directory-label').value=directory?.label===directory?.path?'':directory?.label||'';$('recursive').setAttribute('aria-checked',String(directory?.recursive===true));$('directory-control').setAttribute('aria-checked',String(directory?directory.claudeControlEnabled===true:true));$('directory-control-row').hidden=false;$('remove-directory').hidden=!directory;setError('directory-error');$('directory-dialog').showModal();}
 function openGroup(group,session,initial=[]){state.groupDraft={id:group?.id,revision:group?.revision||0,members:new Map((group?.members||initial).map(s=>[addressOf(s),s]))};if(session)state.groupDraft.members.set(addressOf(session),session);$('group-title').textContent=group?'编辑自定义项目':'新建自定义项目';$('group-name').value=group?.name||'';$('member-search').value='';$('delete-group').hidden=!group;setError('group-error');renderMemberPicker();$('group-dialog').showModal();}
 function renderMemberPicker(){const draft=state.groupDraft;if(!draft)return;const available=new Map(state.sessions.map(s=>[addressOf(s),s]));for(const[address,s]of draft.members)if(!available.has(address))available.set(address,s);const query=$('member-search').value.trim().toLocaleLowerCase(),focused=document.activeElement?.closest('.member-choice')?.dataset.address,scroll=$('member-list').scrollTop;$('member-list').replaceChildren();let count=0;
-  for(const[address,s]of available){if(!matchesSearch(s,query))continue;count++;const picked=draft.members.has(address),choice=button('','member-choice',()=>{if(draft.members.has(address))draft.members.delete(address);else draft.members.set(address,s);renderMemberPicker();});choice.setAttribute('aria-pressed',String(picked));choice.setAttribute('aria-label','选择 '+name(s)+' · '+clientName(s.client));choice.dataset.address=address;const info=el('span','member-choice-info'),title=el('span');title.append(el('strong','',name(s)),el('span','session-client',clientName(s.client)));info.append(title,el('small','',s.cwd||s.id));choice.append(info,el('span','selection-mark',picked?'✓':'＋'));$('member-list').append(choice);}
+  for(const[address,s]of available){if(!matchesSearch(s,query))continue;count++;const picked=draft.members.has(address),choice=button('','member-choice',()=>{if(draft.members.has(address))draft.members.delete(address);else draft.members.set(address,s);renderMemberPicker();});choice.setAttribute('aria-pressed',String(picked));choice.setAttribute('aria-label','选择 '+name(s)+' · '+clientName(s.client));choice.dataset.address=address;const info=el('span','member-choice-info'),title=el('span');title.append(el('strong','',name(s)),el('span','session-client',clientName(s.client)));info.append(title,el('small','',s.cwd||s.id));const mark=el('span','selection-mark');mark.append(icon(picked?'check':'plus'));choice.append(info,mark);$('member-list').append(choice);}
   if(!count)$('member-list').append(el('p','nav-empty',state.sessions.length?'没有匹配的会话':'请先在目录模式添加会话来源目录。'));$('member-count').textContent='已选 '+draft.members.size;
   $('member-list').scrollTop=scroll;if(focused)[...$('member-list').children].find(node=>node.dataset.address===focused)?.focus({preventScroll:true});
 }
