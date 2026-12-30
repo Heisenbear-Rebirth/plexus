@@ -1,5 +1,10 @@
 export const clientName = client => ({ codex: 'Codex', claude: 'Claude', opencode: 'OpenCode', grok: 'Grok Build', antigravity: 'Antigravity', desktop: 'Claude 桌面' })[client] || client;
 export const addressOf = session => session.client + ':' + (session.client === 'opencode' ? session.id : session.id.toLowerCase());
+// How a message between sessions fared, on the management page and on a phone.
+export const deliveryLabels = { submitted: '已发送到会话', queued: '等待发送', pending: '发送中', unknown: '需要确认', failed: '发送失败', held: '已保留，未发送', discarded: '已忽略，未发送', receiver_held: '接收端暂存', undelivered: '未送达' };
+export const deliveryNote = status => ({ submitted: '消息已交给接收会话，回复会显示在原会话中。', queued: '消息已保存，接收会话可用后会按顺序发送。', held: '这条消息不会自动发送，等你决定。' })[status] || '';
+// What the user can decide about one message.
+export const deliveryChoices = status => ({ held: [{ action: 'send', label: '发送这条' }, { action: 'discard', label: '忽略这条' }], unknown: [{ action: 'submitted', label: '确认已送达，继续队列' }, { action: 'not_submitted', label: '确认未送达，重新发送' }] })[status] || [];
 export const autoCompressEnabled = policy => policy?.enabled === true && policy?.mode === 'automatic';
 
 const panelAnimations = new Map();

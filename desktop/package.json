@@ -1,7 +1,7 @@
 {
   "name": "plexus-desktop",
   "productName": "Plexus",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "description": "Plexus desktop app: management window, tray and a Dynamic Island for local AI coding sessions.",
   "author": "Heisenbear-Rebirth",
@@ -24,14 +24,15 @@
     "productName": "Plexus",
     "executableName": "Plexus",
     "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.mjs", "island-dock.mjs", "backdrop-stream.mjs", "updates.mjs", "open-client.mjs", "preload.cjs", "island-preload.cjs", "build/icon.ico", "build/tray.png", "build/tray@2x.png", "package.json"],
+    "files": ["main.mjs", "island-dock.mjs", "backdrop-stream.mjs", "updates.mjs", "shutdown.mjs", "open-client.mjs", "preload.cjs", "island-preload.cjs", "build/icon.ico", "build/tray.png", "build/tray@2x.png", "package.json"],
     "extraResources": [
       { "from": "../bin", "to": "plexus/bin", "filter": ["*.mjs"] },
       { "from": "../src", "to": "plexus/src" },
       { "from": "../public", "to": "plexus/public" },
       { "from": "../plugins", "to": "plexus/plugins", "filter": ["opencode.mjs", "package.json"] },
-      { "from": "../scripts", "to": "plexus/scripts", "filter": ["build-claude-wrapper.ps1", "vscode-wrapper-settings.mjs", "claude-checkpoint-permission.mjs"] },
+      { "from": "../scripts", "to": "plexus/scripts", "filter": ["build-claude-wrapper.ps1", "vscode-wrapper-settings.mjs", "claude-checkpoint-permission.mjs", "close-apps.ps1", "finish-shutdown.mjs"] },
       { "from": "../native", "to": "plexus/native" },
+      { "from": "../phone", "to": "plexus/phone", "filter": ["version.json", "plexus.apk.gz"] },
       { "from": "../package.json", "to": "plexus/package.json" },
       { "from": "../README.md", "to": "plexus/README.md" }
     ],

@@ -269,7 +269,7 @@ class _SessionPageState extends State<SessionPage> with SingleTickerProviderStat
     ]);
   }
 
-  void _plexus() => showPanelSheet<void>(context, (_) => PlexusSheet(model: _model, app: widget.app));
+  void _plexus() => showPanelSheet<void>(context, (_) => PlexusSheet(model: _model, app: widget.app, name: widget.session['name'] as String));
 }
 
 String dayLabel(DateTime day) {

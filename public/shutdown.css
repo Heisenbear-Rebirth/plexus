@@ -1,0 +1,43 @@
+/* The countdown before the computer goes off: one small window, one clear way to stop it. */
+:root {
+  color-scheme: light dark;
+  --ink: #1d1d1f; --muted: rgba(60, 60, 67, .8); --track: rgba(118, 118, 128, .2); --fill: rgba(118, 118, 128, .14); --fill-hover: rgba(118, 118, 128, .22);
+  --accent: #0a8a7b; --accent-hover: #087a6d; --on-accent: #fff; --orange: #d97706; --green: #28a745; --focus: rgba(10, 138, 123, .4);
+  --canvas: #f5f5f7;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #f5f5f7; --muted: rgba(235, 235, 245, .68); --track: rgba(118, 118, 128, .36); --fill: rgba(118, 118, 128, .28); --fill-hover: rgba(118, 118, 128, .4); --accent: #2ec4b0; --accent-hover: #48d3c0; --on-accent: #062b26; --orange: #ff9f43; --green: #5fb983; --focus: rgba(46, 196, 176, .45); --canvas: #1c1c1e; }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; display: flex; flex-direction: column; color: var(--ink); background: var(--canvas); font: 14px/1.55 "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; -webkit-app-region: drag; user-select: none; }
+html.desktop body { background: transparent; }
+main { flex: 1; min-height: 0; display: flex; gap: 22px; padding: 34px 26px 0; }
+.dial { position: relative; flex: none; width: 96px; height: 96px; }
+.dial > svg:first-child { width: 100%; height: 100%; transform: rotate(-90deg); }
+.track, .left { fill: none; stroke-width: 6; }
+.track { stroke: var(--track); }
+.left { stroke: var(--orange); stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
+.count { position: absolute; inset: 0; display: grid; place-items: center; font: 600 30px/1 "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.mark { position: absolute; inset: 30px; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; fill: none; }
+.copy { min-width: 0; padding-top: 4px; }
+h1 { margin: 0 0 4px; font: 600 20px/1.35 "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif; letter-spacing: -.01em; }
+p { margin: 0; }
+.plan { margin-top: 6px; color: var(--muted); font-size: 13px; }
+.apps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 5px; font-size: 13px; }
+.apps li { display: flex; align-items: center; gap: 8px; }
+.apps li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--track); transition: background-color 200ms ease; }
+.apps li[data-state=closing]::before { background: var(--orange); }
+.apps li[data-state=closed]::before, .apps li[data-state=background]::before { background: var(--green); }
+.apps span { color: var(--muted); }
+footer { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 26px 22px; }
+button { min-width: 104px; height: 38px; padding: 0 18px; border: 0; border-radius: 11px; font: inherit; font-weight: 500; -webkit-app-region: no-drag; transition: transform 120ms cubic-bezier(.23, 1, .32, 1), background-color 140ms ease; }
+button:active:not(:disabled) { transform: scale(.97); }
+button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+button:disabled { opacity: .5; }
+.primary { background: var(--accent); color: var(--on-accent); }
+.quiet { background: var(--fill); color: var(--ink); }
+@media (hover: hover) { .primary:hover:not(:disabled) { background: var(--accent-hover); } .quiet:hover:not(:disabled) { background: var(--fill-hover); } }
+[hidden] { display: none !important; }
+.spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }

@@ -1,10 +1,13 @@
 import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { RemoteStore } from './remote-store.mjs';
 import { RemoteHost } from './remote-host.mjs';
 import { PhoneApi } from './phone-api.mjs';
 import { Alerts } from './alerts.mjs';
 import { Arrangement } from './arrangement.mjs';
+import { Mail } from './mail.mjs';
+import { PhoneRelease } from './phone-release.mjs';
 import { ProjectGroups } from '../project-groups.mjs';
 import { REMOTE_MODES } from '../claude-remote-actions.mjs';
 import { ClaudeRuntime } from '../runtime/claude-runtime.mjs';
@@ -12,6 +15,8 @@ import { countsAsWorking } from '../../public/background-work.mjs';
 import { POLICY_DEFAULTS } from '../context-policy.mjs';
 import { sessionKey } from '../management-store.mjs';
 import { maintenanceView, maintenanceChoices } from '../../public/maintenance-view.mjs';
+
+const PHONE_FOLDER = resolve(dirname(fileURLToPath(import.meta.url)), '../../phone');
 
 // Reads the wrapper's stream of JSON lines.
 async function* lines(body) {
@@ -39,10 +44,11 @@ export async function openLive(id, makeRuntime = session => new ClaudeRuntime(se
 }
 
 // Joins remote control to the running Plexus service.
-export async function createRemote({ root, version, store, service, monitor, controller, publish, groups = new ProjectGroups(store), samples = () => [], backgroundWorking = async () => true, options = {} }) {
+export async function createRemote({ root, version, store, service, monitor, controller, publish, groups = new ProjectGroups(store), shutdown = null, samples = () => [], backgroundWorking = async () => true, options = {} }) {
   const settings = await new RemoteStore(join(root, '.plexus', 'remote')).load();
   const snapshots = () => store.snapshotList().filter(s => s.session?.client === 'claude');
-  const threshold = session => store.getPolicy(session)?.hardPercent ?? POLICY_DEFAULTS[session.client]?.hardPercent ?? 80;
+  const thresholds = session => { const own = store.getPolicy(session), usual = POLICY_DEFAULTS[session.client]; return { soft: own?.softPercent ?? usual?.softPercent ?? 50, hard: own?.hardPercent ?? usual?.hardPercent ?? 80, revision: own?.revision ?? 0 }; };
+  const threshold = session => thresholds(session).hard;
   const claudeState = (s, stopped, counted) => {
     const activity = s.runtime?.activity;
     if (!s.runtime?.connected) return 'offline';
@@ -69,13 +75,16 @@ export async function createRemote({ root, version, store, service, monitor, con
   const extra = (id, runtime) => {
     const known = extras.get(id); if (known && known.runtime === runtime && known.changes === changes && Date.now() - known.at < 2000) return known.value;
     const s = store.getSnapshot({ client: 'claude', id }), queue = s ? store.queueStates().get(sessionKey(s.session)) || {} : {};
-    const value = { autoCompact: Boolean(s) && store.getPolicy(s.session)?.enabled === true, threshold: s ? threshold(s.session) : null, cycle: cycleView(s),
+    const value = { autoCompact: Boolean(s) && store.getPolicy(s.session)?.enabled === true, threshold: s ? threshold(s.session) : null, thresholds: s ? thresholds(s.session) : null, cycle: cycleView(s),
       waitingMessages: Object.values(queue).reduce((sum, n) => sum + n, 0), heldMessages: queue.held ?? 0, connected: runtime?.connected === true };
     extras.delete(id); extras.set(id, { runtime, changes, at: Date.now(), value }); while (extras.size > 16) extras.delete(extras.keys().next().value);
     return value;
   };
+  const mail = new Mail({ store, drain: key => service.mailbox.drain(key), onChange: id => { publish('message', { id }); api.changed(); } });
+  const power = shutdown && { status: () => shutdown.status(), // What it is by then: the phone has heard of later changes already.
+    async perform(input, device) { shutdown.perform(input, 'phone'); await record('shutdown-' + input.action, device, null); return shutdown.status(); } };
   const api = new PhoneApi({
-    sessions, arrangement,
+    sessions, arrangement, mail, power, release: new PhoneRelease(options.phoneFolder ?? PHONE_FOLDER),
     alerts: { since: mark => alerts.since(mark), mark: n => alerts.mark(n), want: async (device, on) => { await settings.setAlerts(device.id, on); if (on && !alerts.states) await alerts.check(); } },
     about: () => ({ computer: host.name, plexus: version, modes: REMOTE_MODES }),
     open: id => ({ transcript: async () => (await service.adapters.claude.find(id))?.transcriptPath ?? null, statImpl: async file => (await stat(file)).size,
@@ -98,6 +107,11 @@ export async function createRemote({ root, version, store, service, monitor, con
         store.restartConfirmation.decide(input); await record('restart-' + input.action, device, null); publish('management', { restart: true });
         if (input.action === 'end') for (const key of store.readyTargets()) void service.mailbox.drain(key);
       },
+      async thresholds(id, { soft, hard, revision }, device) {
+        const session = find(id); if (revision !== thresholds(session).revision) throw new Error('电脑上刚改过这个设置，请看最新的数值再调。');
+        store.savePolicy(session, { softPercent: soft, hardPercent: hard }); await record('thresholds', device, id); changes++; publish('management', { client: 'claude', id }); return { thresholds: thresholds(session) };
+      },
+      async mail(id, action, device) { const result = await mail.decide(id, action); await record('message-' + action, device, null); publish('management', { message: id }); return result; },
       async auto(id, enabled, device) { const session = find(id); await record(enabled ? 'auto-compact-on' : 'auto-compact-off', device, id); store.savePolicy(session, { enabled, mode: 'automatic' }); publish('management', { client: 'claude', id }); return { enabled }; },
     },
   });
@@ -109,6 +123,6 @@ export async function createRemote({ root, version, store, service, monitor, con
   return {
     status: () => host.status(),
     async perform({ action, ...input }) { if (!Object.hasOwn(perform, action)) throw new Error('不支持的远程控制操作。'); const result = await perform[action](input); return { ...(result?.pairing ? result : {}), remote: host.status() }; },
-    start: () => host.start(), changed() { changes++; api.changed(); alerts.changed(); }, message: event => alerts.message(event), close() { alerts.close(); api.close(); host.close(); }, host, api, alerts,
+    start: () => host.start(), changed() { changes++; api.changed(); alerts.changed(); }, message(event) { alerts.message(event); api.changed(); }, shutdownChanged() { api.shutdown(); }, close() { alerts.close(); api.close(); host.close(); }, host, api, alerts,
   };
 }

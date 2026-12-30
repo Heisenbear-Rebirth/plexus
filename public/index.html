@@ -45,6 +45,7 @@
           <nav id="prompt-navigation" class="settings-children prompt-navigation" role="tablist" aria-label="提示词分类" aria-orientation="vertical"></nav></li>
         <li data-pane="connection"><button type="button" class="settings-item" data-pane="connection"><span class="settings-icon icon-connection" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M8 12l4-4M7 9.5 5.5 11a2.5 2.5 0 0 0 3.5 3.5L10.5 13M13 10.5 14.5 9A2.5 2.5 0 0 0 11 5.5L9.5 7" fill="none" stroke-width="1.8" stroke-linecap="round"/></svg></span>连接</button></li>
         <li data-pane="updates" data-updates-only hidden><button type="button" class="settings-item" data-pane="updates"><span class="settings-icon icon-updates" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.8v8.4m0 0-3.4-3.4m3.4 3.4 3.4-3.4M4.8 15.8h10.4" class="icon-stroke" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span>软件更新<span id="updates-badge" class="settings-badge" aria-label="有可安装的更新" hidden>1</span></button></li>
+        <li data-pane="power"><button type="button" class="settings-item" data-pane="power"><span class="settings-icon icon-power" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.6v6M6.2 6.2a5.4 5.4 0 1 0 7.6 0" class="icon-stroke" stroke-width="1.8" stroke-linecap="round"/></svg></span>关机</button></li>
         <li data-pane="about"><button type="button" class="settings-item" data-pane="about"><span class="settings-icon icon-about" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="6" r="1.4"/><rect x="8.9" y="8.6" width="2.2" height="6.4" rx="1.1"/></svg></span>关于</button></li>
       </ul>
     </nav>
@@ -66,6 +67,7 @@
         <div class="settings-group"><div class="setting-row"><div><strong>后台任务计入“工作中”</strong><p>会话有后台任务在运行时显示为工作中，并暂停整理。关闭后，只有 Claude 正在回复时才显示为工作中。</p></div><button id="background-working" class="switch" type="button" role="switch" aria-checked="true" aria-label="后台任务计入工作中"></button></div></div>
       </div>
       <div id="pane-remote" class="settings-pane" data-pane="remote" hidden></div>
+      <div id="pane-power" class="settings-pane" data-pane="power" hidden></div>
       <div id="pane-connection" class="settings-pane" data-pane="connection" hidden>
         <div class="settings-group">
           <div class="setting-row"><div><strong>Codex</strong><p>消息通过 Codex 自带的 codex queue 送达，不需要打开 Codex App。</p></div><button id="codex-connection" class="bridge-status" type="button">Codex 连接中</button></div>

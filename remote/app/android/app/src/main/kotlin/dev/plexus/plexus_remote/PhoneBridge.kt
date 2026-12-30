@@ -83,6 +83,8 @@ object PhoneBridge {
                 prefs.edit().putString("mark", call.arguments as String?).apply()
                 result.success(null)
             }
+            "installed" -> result.success(Updates.status(context))
+            "install" -> Updates.install(context, call.argument<String>("path")!!, call.argument<String>("sha256")!!, call.argument<Boolean>("quietly") == true, result)
             "opened" -> {
                 result.success(opened)
                 opened = null
@@ -119,6 +121,7 @@ object PhoneBridge {
         val wanted = when (page) {
             "pinned" -> Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
             "battery" -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app)
+            "install" -> Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app)
             else -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         }
         // Not every phone has each of these pages; the app's own page is always there.

@@ -19,7 +19,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        Notices.appOpened()
+        Notices.appOpened(this)
     }
 
     override fun onNewIntent(intent: Intent) {

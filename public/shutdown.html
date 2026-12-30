@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Plexus 关机</title>
+  <link rel="stylesheet" href="/shutdown.css"><script type="module" src="/shutdown.mjs"></script>
+</head>
+<body>
+  <main role="alertdialog" aria-labelledby="title" aria-describedby="detail plan">
+    <div class="dial" aria-hidden="true">
+      <svg viewBox="0 0 96 96"><circle class="track" cx="48" cy="48" r="42"/><circle id="left" class="left" cx="48" cy="48" r="42" pathLength="1"/></svg>
+      <span id="count" class="count"></span><svg id="mark" class="mark" viewBox="0 0 24 24" hidden><path d="M12 4v8M7.2 7.2a6.8 6.8 0 1 0 9.6 0"/></svg>
+    </div>
+    <div class="copy">
+      <h1 id="title">准备关机</h1>
+      <p id="detail"></p>
+      <p id="plan" class="plan">会先正常退出 VS Code、ChatGPT、Antigravity、Grok Build 和 Plexus，不强制结束。</p>
+      <ul id="apps" class="apps" hidden></ul>
+    </div>
+  </main>
+  <footer><button id="second" class="quiet" type="button" hidden></button><button id="first" class="primary" type="button">不关机</button></footer>
+  <p id="spoken" class="spoken" role="status"></p>
+</body>
+</html>

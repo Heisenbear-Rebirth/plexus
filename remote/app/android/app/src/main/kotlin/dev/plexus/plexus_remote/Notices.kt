@@ -25,6 +25,8 @@ object Notices {
     const val LIVE_ID = 1
     private const val ALERT_ID = 2
     private const val LIVE = "live"
+    private const val UPDATE_ID = 3
+    private const val UPDATE = "update"
 
     // One channel per kind, so each can be tuned or silenced in the system's settings.
     private val KINDS = listOf(
@@ -48,12 +50,13 @@ object Notices {
             NotificationChannel(LIVE, "会话状态", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "常驻显示哪些会话在工作。接收通知时需要它。"
                 setShowBadge(false)
-            }
+            } + NotificationChannel(UPDATE, "应用更新完成", NotificationManager.IMPORTANCE_HIGH)
         manager(context).createNotificationChannels(channels)
     }
 
-    fun appOpened() {
+    fun appOpened(context: Context) {
         dismissed = false
+        manager(context).cancel(UPDATE_ID)
     }
 
     fun live(context: Context, next: Map<String, Any?>) {
@@ -70,7 +73,8 @@ object Notices {
         val percent = (shown["percent"] as? Number)?.toInt()
         val color = if (attention) ORANGE else TEAL
         val builder = Notification.Builder(context, LIVE)
-            .setSmallIcon(R.drawable.ic_notice)
+            // What the status bar and the phone makers' islands show beside the chip's words.
+            .setSmallIcon(if (active && percent != null) RingIcons.of(percent, attention) else R.drawable.ic_notice)
             .setColor(color)
             .setContentTitle(shown["title"] as String)
             .setContentText(shown["text"] as String?)
@@ -111,6 +115,12 @@ object Notices {
             .build()
         // One per session: what it says now replaces what it said before.
         manager(context).notify(address, ALERT_ID, notice)
+    }
+
+    /** After an update the user asked for: the way back into the app. */
+    fun updated(context: Context, version: String) {
+        prepare(context)
+        manager(context).notify(UPDATE_ID, Notification.Builder(context, UPDATE).setSmallIcon(R.drawable.ic_notice).setColor(TEAL).setContentTitle("Plexus 已更新到 $version").setContentText("点这里打开").setContentIntent(open(context, null, UPDATE_ID)).setAutoCancel(true).build())
     }
 
     fun cancel(context: Context, address: String?) {

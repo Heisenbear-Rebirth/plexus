@@ -11,6 +11,7 @@ import 'link/relay_client.dart';
 import 'notices.dart';
 import 'phone.dart';
 import 'session_model.dart';
+import 'updates.dart';
 
 /// Where secrets are kept. On Android the values are encrypted with a key that
 /// stays in the Keystore.
@@ -36,6 +37,7 @@ class AppState extends ChangeNotifier {
   final ComputerLink Function({required Uri relay, required String token, required Computer computer, required KeyPair identity, SocketOpener open}) makeLink;
   final Phone phone;
   final String phoneName;
+  late final Updates updates = Updates(phone);
 
   bool loaded = false;
   Uri? relay;
@@ -53,11 +55,14 @@ class AppState extends ChangeNotifier {
   /// null while unknown, or when its Plexus is too old to tell.
   Json? layout;
 
+  /// Whether the computer goes off, and when; null while unknown, or when its Plexus is too old for that.
+  Json? power;
+
   /// How the list is arranged: by `state`, `directories` or `groups`.
   String view = 'state';
   Set<String> folded = {};
   StreamSubscription<Json>? _events;
-  Timer? _pause;
+  Timer? _pause, _away;
 
   /// Whether this phone is told what the sessions do while the app is away.
   bool notify = false;
@@ -110,6 +115,10 @@ class AppState extends ChangeNotifier {
     notify = saved['notify'] == true;
     askedNotify = saved['askedNotify'] == true;
     view = saved['view'] as String? ?? 'state';
+    updates
+      ..auto = saved['autoUpdate'] as bool? ?? true
+      ..later = saved['laterUpdate'] as String?
+      ..runsAway = notify;
     folded = {...((saved['folded'] as List?) ?? const []).cast<String>()};
     _mark = await phone.mark();
     phone.listen(check: (reason) async => link?.verify(moved: reason == 'moved'), open: _opened);
@@ -124,6 +133,7 @@ class AppState extends ChangeNotifier {
     'identity': base64Encode(_identity.private), 'relay': relay?.toString(), 'username': username, 'token': _token,
     'computers': [for (final c in computers) c.toJson()], 'selected': _selected, 'lock': lock, 'theme': theme.name,
     'notify': notify, 'askedNotify': askedNotify, 'view': view, 'folded': [...folded],
+    'autoUpdate': updates.auto, 'laterUpdate': updates.later,
   }));
 
   Future<void> login(Uri address, String name, String password) async {
@@ -191,6 +201,22 @@ class AppState extends ChangeNotifier {
     await _save();
   }
 
+  Future<void> setAutoUpdate(bool value) async {
+    updates
+      ..auto = value
+      ..changed();
+    await _save();
+    if (value && link?.state == LinkState.online) unawaited(updates.check(link!));
+  }
+
+  /// This version can wait; the settings still offer it.
+  Future<void> updateLater() async {
+    updates
+      ..later = updates.offer?['sha256'] as String?
+      ..changed();
+    await _save();
+  }
+
   Future<void> setView(String value) async {
     view = value;
     notifyListeners();
@@ -237,9 +263,10 @@ class AppState extends ChangeNotifier {
     link?.removeListener(_linkChanged);
     link?.dispose();
     link = null;
-    sessions = layout = null;
+    sessions = layout = power = null;
     _island = [];
     _alerts.clear();
+    updates.leave();
     final target = computer, token = _token, address = relay;
     _service();
     if (target == null || token == null || address == null) {
@@ -255,6 +282,8 @@ class AppState extends ChangeNotifier {
         case 'layout':
           layout = (event['layout'] as Map).cast();
           notifyListeners();
+        case 'shutdown':
+          _powerChanged((event['shutdown'] as Map).cast());
         case 'island':
           _island = (event['sessions'] as List).cast();
           _showLive();
@@ -267,6 +296,27 @@ class AppState extends ChangeNotifier {
     next
       ..resting = !_onScreen && notify
       ..start();
+  }
+
+  bool _toldPower = false;
+  void _powerChanged(Json next) {
+    final result = next['result'] as Json?, news = result != null && result['at'] != (power?['result'] as Json?)?['at'];
+    power = next;
+    notifyListeners();
+    // Who sent the computer to sleep from afar wants to know that it did not go.
+    if (!news || _onScreen || !notify) return;
+    _toldPower = true;
+    unawaited(phone.alert({'kind': 'attention', 'address': 'shutdown', 'session': null, 'title': (next['view'] as Json)['title'], 'text': result['text'], 'at': null}));
+  }
+
+  /// Turns the computer off, now or once all work is done, or keeps it on.
+  Future<void> shutdown(Json input) async {
+    final current = link;
+    if (current == null || current.state != LinkState.online) throw const LinkException('电脑没有连上，请稍后再试。');
+    final result = await current.ask('shutdown', input);
+    if (link != current) return;
+    power = result;
+    notifyListeners();
   }
 
   /// The computer sends the rows that changed, and the order if it did. Rows
@@ -338,7 +388,7 @@ class AppState extends ChangeNotifier {
   Future<bool> setNotify(bool on) async {
     askedNotify = true;
     final allowed = !on || await phone.askNotifications();
-    notify = on && allowed;
+    notify = updates.runsAway = on && allowed;
     if (!notify) unawaited(phone.cancel());
     await _save();
     _service();
@@ -405,9 +455,14 @@ class AppState extends ChangeNotifier {
       if (link != current) return;
       sessions = (result['sessions'] as List).cast();
       notifyListeners();
+      unawaited(updates.check(current));
       final arrangement = await current.ask('layout');
       if (link != current) return;
       layout = arrangement;
+      notifyListeners();
+      final state = await current.ask('shutdown');
+      if (link != current) return;
+      power = state;
       notifyListeners();
     } on LinkException {
       // The link reconnects and asks again; or this Plexus does not know groups yet.
@@ -418,6 +473,8 @@ class AppState extends ChangeNotifier {
   /// waits for alerts only, or ends if this phone wants none.
   void background() {
     _onScreen = false;
+    // Long enough for somebody who only looked at another app to be back.
+    _away ??= Timer(const Duration(minutes: 3), updates.whileAway);
     _pause ??= Timer(const Duration(seconds: 20), () {
       final current = link;
       onRest?.call();
@@ -430,19 +487,25 @@ class AppState extends ChangeNotifier {
   void foreground() {
     _onScreen = true;
     _pause?.cancel();
-    _pause = null;
+    _away?.cancel();
+    _pause = _away = null;
     link
       ?..resting = false
       ..start()
       ..retryNow();
     unawaited(refresh());
     unawaited(refreshPhone());
+    if (_toldPower) unawaited(phone.cancel('shutdown'));
+    _toldPower = false;
+    unawaited(updates.returned());
   }
 
   @override
   void dispose() {
     _pause?.cancel();
+    _away?.cancel();
     _offline?.cancel();
+    updates.dispose();
     unawaited(_events?.cancel());
     link?.dispose();
     super.dispose();

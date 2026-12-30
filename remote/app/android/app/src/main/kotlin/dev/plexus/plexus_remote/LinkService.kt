@@ -97,6 +97,7 @@ class LinkService : Service() {
     /** After a restart of the phone or an update of the app. */
     class StartReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) Updates.replaced(context)
             if (PhoneBridge.wanted(context)) start(context)
         }
     }

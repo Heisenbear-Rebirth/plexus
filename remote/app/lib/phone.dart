@@ -15,6 +15,22 @@ class PhoneStatus {
   final bool unrestricted;
 }
 
+/// This app as it is installed, and what the phone lets it do about updates.
+class Installed {
+  const Installed({required this.version, required this.code, required this.allowed, required this.metered, required this.folder, this.asks});
+  final String version, folder;
+  final int code;
+
+  /// The user lets this app install apps, which includes its own updates.
+  final bool allowed;
+
+  /// The connection is paid for by volume.
+  final bool metered;
+
+  /// The download (its SHA-256) that this phone does not install without a question.
+  final String? asks;
+}
+
 /// Notifications and background work, as far as the phone has them. Every call
 /// does nothing where they are missing. Replaced in tests.
 class Phone {
@@ -46,7 +62,7 @@ class Phone {
   /// Asks for permission to notify, if the system still shows that question.
   Future<bool> askNotifications() async => await _call<bool>('ask') ?? false;
 
-  /// Opens one of the system's pages: `notifications`, `pinned` or `battery`.
+  /// Opens one of the system's pages: `notifications`, `pinned`, `battery` or `install`.
   Future<void> openSettings(String page) => _call<bool>('settings', page);
 
   /// Keeps the app running, and with it the lasting notification.
@@ -60,6 +76,15 @@ class Phone {
   /// Up to where this phone has been told, kept while the app is not running.
   Future<String?> mark() => _call<String>('mark');
   Future<void> keepMark(String? mark) => _call<void>('keepMark', mark);
+
+  Future<Installed?> installed() async {
+    final s = await _call<Map<Object?, Object?>>('installed');
+    return s == null ? null : Installed(version: s['version'] as String? ?? '', code: s['code'] as int, allowed: s['allowed'] == true, metered: s['metered'] == true, folder: s['folder'] as String, asks: s['asks'] as String?);
+  }
+
+  /// Replaces this app by the one in the file. Comes back only if it did not
+  /// work, with the reason; `quietly` gives up rather than ask the user.
+  Future<String> install({required String path, required String sha256, required bool quietly}) async => await _call<String>('install', {'path': path, 'sha256': sha256, 'quietly': quietly}) ?? 'failed';
 
   /// The session whose notification was tapped, once.
   Future<String?> opened() => _call<String>('opened');

@@ -4,16 +4,19 @@ import '../app_state.dart';
 import '../link/computer_link.dart';
 import '../session_model.dart';
 import 'icons.dart';
+import 'mail_page.dart';
 import 'maintenance.dart';
 import 'motion.dart';
 import 'theme.dart';
+import 'thresholds.dart';
 import 'widgets.dart';
 
 /// Plexus's own view of the session: how full its context is, and compacting.
 class PlexusSheet extends StatefulWidget {
-  const PlexusSheet({super.key, required this.model, this.app});
+  const PlexusSheet({super.key, required this.model, this.app, this.name = ''});
   final SessionModel model;
   final AppState? app;
+  final String name;
   @override
   State<PlexusSheet> createState() => _PlexusSheetState();
 }
@@ -94,7 +97,7 @@ class _PlexusSheetState extends State<PlexusSheet> {
                   child: Group(note: '新消息不受影响，照常发送。', children: [
                     GroupRow(title: '$held 条消息被保留，没有发送', color: c.attention),
                     GroupRow(title: '全部发送', detail: '按原来的顺序发给这个会话', onTap: _busy ? null : () => _held('send', held)),
-                    GroupRow(title: '全部忽略', detail: '不再发送，仍留在电脑的通信记录里', onTap: _busy ? null : () => _held('discard', held)),
+                    GroupRow(title: '全部忽略', detail: '不再发送，仍留在通信记录里', onTap: _busy ? null : () => _held('discard', held)),
                   ]),
                 ),
         ),
@@ -102,6 +105,13 @@ class _PlexusSheetState extends State<PlexusSheet> {
           note: background > 0 ? '有 $background 个后台任务在运行，结束后才能整理。' : '整理前会先让 Claude 写好交接，整理后自动接着工作。',
           children: [
             GroupRow(title: '自动管理', detail: '保存进度、整理上下文并接续任务', onTap: _busy || !online ? null : () => _run('auto-compact', {'enabled': s['autoCompact'] != true}), trailing: Switch(value: s['autoCompact'] == true, onChanged: _busy || !online ? null : (on) => _run('auto-compact', {'enabled': on}))),
+            if ((s['thresholds'] as Map?)?.cast<String, dynamic>() case final thresholds?) ThresholdSettings(thresholds: thresholds, percent: percent, automatic: s['autoCompact'] == true, online: widget.model.link.state == LinkState.online, onSave: (next) => widget.model.plexus('thresholds', next)),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Group(
+          children: [
+            GroupRow(title: '通信记录', detail: '这个会话与其他会话互发的消息', chevron: true, onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MailPage(link: widget.model.link, session: widget.model.id, name: widget.name)))),
             if (waiting > held) GroupRow(title: '等待送达的消息', trailing: Text('${waiting - held}', style: c.body.copyWith(color: c.quiet))),
           ],
         ),

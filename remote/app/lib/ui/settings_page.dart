@@ -5,6 +5,7 @@ import '../link/pairing.dart';
 import 'lock_gate.dart';
 import 'password_page.dart';
 import 'theme.dart';
+import 'update_card.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -70,6 +71,7 @@ class SettingsPage extends StatelessWidget {
           _notices(c),
           Group(title: '安全', children: [GroupRow(title: '应用锁', detail: '打开应用时验证指纹、面容或锁屏密码', onTap: () => _setLock(context, !app.lock), trailing: Switch(value: app.lock, onChanged: (on) => _setLock(context, on)))]),
           Group(title: '外观', children: [Padding(padding: const EdgeInsets.all(5), child: Choice(options: const {ThemeMode.system: '跟随系统', ThemeMode.light: '浅色', ThemeMode.dark: '深色'}, value: app.theme, onChanged: app.setTheme))]),
+          UpdateSettings(app: app),
           Group(title: '账号', children: [
             GroupRow(title: app.username ?? '', detail: app.relay?.host),
             GroupRow(title: '修改密码', chevron: true, onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PasswordPage(app: app)))),

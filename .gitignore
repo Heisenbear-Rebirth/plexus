@@ -36,3 +36,6 @@ scripts/verify-management-migration.mjs
 desktop/.cache/
 desktop/dist/
 native/plexus-backdrop.exe
+
+# The built phone app that Plexus offers to paired phones (scripts/pack-phone-app.mjs)
+/phone/

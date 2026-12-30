@@ -13,8 +13,9 @@ const LIST_MS = 1000;
 export class PhoneApi {
   // `sessions()` lists the sessions; `open(id)` gives what a SessionView needs;
   // `maintenance` holds Plexus's own actions.
-  // `arrangement` holds the directories and the user's groups.
-  constructor({ sessions, open, maintenance, about, alerts, arrangement }) { Object.assign(this, { sessions, open, maintenance, about, alerts, arrangement }); this.views = new Map(); this.phones = new Set(); }
+  // `arrangement` holds the directories and the user's groups, `mail` the messages
+  // between sessions, `release` the phone app that came with this Plexus, `power` turns the computer off.
+  constructor({ sessions, open, maintenance, about, alerts, arrangement, mail, release, power }) { Object.assign(this, { sessions, open, maintenance, about, alerts, arrangement, mail, release, power }); this.views = new Map(); this.phones = new Set(); }
   connect({ device, send, close }) { const phone = new PhoneConnection(this, { device, send, close }); this.phones.add(phone); return phone; }
   view(id) {
     let view = this.views.get(id);
@@ -23,14 +24,16 @@ export class PhoneApi {
   }
   alert(alert) { for (const phone of this.phones) if (phone.alerting) phone.push({ ev: 'alert', mark: this.alerts.mark(alert.n), alert }); }
   alertClosed(alert) { for (const phone of this.phones) if (phone.alerting) phone.push({ ev: 'alert-closed', address: alert.address, n: alert.n }); }
+  // Also for a phone that rests: that the computer goes off, or could not, is news.
+  shutdown() { if (this.power) for (const phone of this.phones) if (phone.listing || phone.alerting) phone.push({ ev: 'shutdown', shutdown: this.power.status() }); }
   island(sessions) { for (const phone of this.phones) if (phone.alerting) phone.push({ ev: 'island', sessions }); }
   // Something about the sessions changed; watching phones get a new list soon.
-  changed() { if (![...this.phones].some(p => p.listing)) return; this.timer ??= setTimeout(() => { this.timer = null; for (const phone of this.phones) if (phone.listing) void phone.pushList(); }, LIST_MS); for (const view of this.views.values()) view.changed(); }
+  changed() { if (![...this.phones].some(p => p.listing)) return; this.timer ??= setTimeout(() => { this.timer = null; for (const phone of this.phones) if (phone.listing) { void phone.pushList(); phone.pushMail(); } }, LIST_MS); for (const view of this.views.values()) view.changed(); }
   close() { clearTimeout(this.timer); for (const phone of [...this.phones]) phone.close(); }
 }
 
 class PhoneConnection {
-  constructor(api, { device, send, close }) { Object.assign(this, { api, device, send, disconnect: close }); this.watching = new Set(); this.listing = this.alerting = this.all = false; this.lastList = ''; this.lastLayout = null; this.inFlight = 0; }
+  constructor(api, { device, send, close }) { Object.assign(this, { api, device, send, disconnect: close }); this.watching = new Set(); this.listing = this.alerting = this.all = false; this.lastList = ''; this.lastLayout = this.mailSeen = null; this.inFlight = 0; }
   push(event) { try { this.send(event); } catch { this.disconnect(); } }
   receive(message) {
     const { id, op, ...input } = message ?? {};
@@ -44,6 +47,8 @@ class PhoneConnection {
   async list() { return this.api.sessions({ all: this.all }); }
   layout() { const layout = this.api.arrangement.layout(); this.lastLayout = JSON.stringify(layout); return layout; }
   pushLayout() { if (this.lastLayout === null) return; const before = this.lastLayout, layout = this.layout(); if (this.lastLayout !== before) this.push({ ev: 'layout', layout }); }
+  // Only that there is something new: the phone asks for the part it shows.
+  pushMail() { if (this.mailSeen === null || this.mailSeen === this.api.mail.revision) return; this.mailSeen = this.api.mail.revision; this.push({ ev: 'mail' }); }
   async pushList() {
     try {
       this.pushLayout();
@@ -57,7 +62,7 @@ class PhoneConnection {
     } catch { /* sent with the next change */ }
   }
   watched(session) { const view = SESSION.test(session || '') && this.watching.has(session) ? this.api.views.get(session) : null; if (!view) throw new Error('请先打开这个会话。'); return view; }
-  close() { this.listing = this.alerting = false; for (const id of this.watching) this.api.views.get(id)?.detach(this); this.watching.clear(); this.api.phones.delete(this); }
+  close() { this.listing = this.alerting = false; this.mailSeen = null; for (const id of this.watching) this.api.views.get(id)?.detach(this); this.watching.clear(); this.api.phones.delete(this); }
 }
 
 const OPERATIONS = {
@@ -68,13 +73,26 @@ const OPERATIONS = {
     const sessions = await this.list(); this.lastList = this.differences ? '' : JSON.stringify(sessions); this.rows = new Map(sessions.map(s => [s.id, s])); this.order = sessions.map(s => s.id); return { sessions };
   },
   // The app went to the background: only alerts are worth waking the phone for.
-  rest() { this.listing = false; },
+  rest() { this.listing = false; this.mailSeen = null; },
   // Directories, groups and what waits for consent after a restart. Kept up to date like the list.
   layout() { return this.layout(); },
   async 'group-save'({ group, revision, name, members }) { await this.api.arrangement.save({ id: group, revision, name, members }, this.device); return this.layout(); },
   async 'group-remove'({ group, revision }) { await this.api.arrangement.remove({ id: group, revision }, this.device); return this.layout(); },
   async 'group-order'({ ids }) { await this.api.arrangement.reorder({ ids }, this.device); return this.layout(); },
   async restart({ bootId, items, action }) { await this.api.maintenance.restart({ bootId, items, action }, this.device); return this.layout(); },
+  // The messages between sessions, of all of them or of one. The phone is told of news until it stops looking.
+  mail({ session, q, unsent, limit }) {
+    if (session !== undefined && !SESSION.test(session)) throw new Error('会话编号无效。');
+    this.mailSeen = this.api.mail.revision; return this.api.mail.list({ session, q: typeof q === 'string' ? q : '', unsent: unsent === true, limit });
+  },
+  'mail-close'() { this.mailSeen = null; },
+  'mail-read'({ message }) { return this.api.mail.one(String(message)); },
+  'mail-decide'({ message, action }) { return this.api.maintenance.mail(String(message), action, this.device); },
+  // Turning the computer off, now or once all work is done; without an action, how things stand.
+  shutdown({ action, enabled }) { if (!this.api.power) throw new Error('这台电脑不能从手机关机。'); return action === undefined ? this.api.power.status() : this.api.power.perform({ action, enabled }, this.device); },
+  // The newest phone app this computer has, and the parts of it.
+  async update() { return await this.api.release.offer() ?? {}; },
+  async 'update-part'({ sha256, offset }) { return { data: await this.api.release.part(sha256, offset) }; },
   // `mark` is where the phone is up to; without one, nothing counts as missed.
   async alerts({ on, mark }) {
     if (typeof on !== 'boolean') throw new Error(EXPLAIN.invalid_request);
@@ -106,6 +124,7 @@ const OPERATIONS = {
   // What the user decides about a maintenance that stopped; `cycle` is the one shown on the phone.
   async maintenance({ session, cycle, action }) { this.watched(session); if (!DECISIONS.has(action)) throw new Error(EXPLAIN.invalid_request); return this.api.maintenance.act(session, cycle, action, this.device); },
   async held({ session, action, count }) { this.watched(session); if (!['send', 'discard'].includes(action)) throw new Error(EXPLAIN.invalid_request); return this.api.maintenance.held(session, action, count, this.device); },
+  async thresholds({ session, soft, hard, revision }) { this.watched(session); return this.api.maintenance.thresholds(session, { soft, hard, revision }, this.device); },
   async 'stop-compact'({ session }) { this.watched(session); return this.api.maintenance.stop(session, this.device); },
   async 'auto-compact'({ session, enabled }) { this.watched(session); if (typeof enabled !== 'boolean') throw new Error(EXPLAIN.invalid_request); return this.api.maintenance.auto(session, enabled, this.device); },
 };

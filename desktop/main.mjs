@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defaultDock, dockTarget, normalizeDock, springAt } from './island-dock.mjs';
 import { frameParser } from './backdrop-stream.mjs';
 import { createUpdates } from './updates.mjs';
+import { APPS as CLOSE_APPS, createShutdown } from './shutdown.mjs';
 import { checkPlan, runPlan } from './open-client.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -47,7 +48,7 @@ async function bundledRoot() {
   const marker = join(target, '.plexus-desktop-version');
   let current = null; try { current = (await readFile(marker, 'utf8')).trim(); } catch {}
   if (current !== app.getVersion()) {
-    for (const part of ['bin', 'src', 'public', 'plugins', 'scripts', 'native', 'package.json', 'README.md']) {
+    for (const part of ['bin', 'src', 'public', 'plugins', 'scripts', 'native', 'phone', 'package.json', 'README.md']) {
       if (existsSync(join(source, part))) await cp(join(source, part), join(target, part), { recursive: true, force: true });
     }
     await writeFile(marker, app.getVersion());
@@ -273,6 +274,9 @@ function buildTray() {
       click: item => app.setLoginItemSettings({ ...LOGIN, openAtLogin: item.checked }) },
     { label: '在资源管理器中打开数据目录', click: () => void shell.openPath(join(root, '.plexus')) },
     { type: 'separator' },
+    { label: '任务全部结束后关机', type: 'checkbox', checked: power?.afterWork === true, click: item => void powerAct({ action: 'after-work', enabled: item.checked }) },
+    power && power.phase !== 'off' ? { label: '取消关机', enabled: power.phase !== 'leaving', click: () => void powerAct({ action: 'cancel' }) } : { label: '关机（先倒计时 60 秒）', click: () => void powerAct({ action: 'now' }) },
+    { type: 'separator' },
     // Quitting stops the service too: the app and its service come and go
     // together. A downloaded update installs on the way out.
     { label: ready ? '退出并安装更新' : '退出 Plexus', click: async () => {
@@ -283,6 +287,52 @@ function buildTray() {
   tray.setContextMenu(menu);
 }
 function quit() { quitting = true; app.quit(); }
+
+// ——— Turning the computer off ———
+// The service decides when (src/shutdown.mjs). This app shows the countdown
+// above everything else, closes the connected apps and quits itself; a small
+// script outlives it and turns the computer off. For tests, PLEXUS_SHUTDOWN_ONLY
+// (process ids) limits what is closed, and PLEXUS_SHUTDOWN_DRYRUN names a file
+// to write instead of turning anything off.
+let power = null, powerWindow = null, powerApp = null;
+const powerScript = name => join(app.isPackaged ? join(process.resourcesPath, 'plexus') : sourceRoot, 'scripts', name);
+const powerShell = (name, args) => spawn(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', powerScript(name), ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+const powerAct = async input => serviceCall(await connection(root), '/api/shutdown', input, 5000);
+const powerPopup = {
+  async show() {
+    if (powerWindow && !powerWindow.isDestroyed()) { powerWindow.show(); powerWindow.focus(); return; }
+    const win = powerWindow = new BrowserWindow({ width: 460, height: 268, useContentSize: true, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, center: true, show: false, title: 'Plexus 关机', icon, titleBarStyle: 'hidden', backgroundMaterial: 'mica', backgroundColor: '#00000000',
+      webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    win.setAlwaysOnTop(true, 'screen-saver'); guard(win.webContents);
+    // Closing it is an answer too: no.
+    win.on('close', () => { if (powerWindow !== win) return; powerWindow = null; if (!quitting) { powerApp?.dismissed(); void powerAct({ action: power?.result ? 'dismiss' : 'cancel' }); } });
+    await win.loadURL(new URL('/shutdown.html', base).href);
+    win.show(); win.focus(); win.flashFrame(true); shell.beep();
+  },
+  hide() { const win = powerWindow; powerWindow = null; if (win && !win.isDestroyed()) win.destroy(); },
+};
+function closeConnectedApps(onLine) {
+  const child = powerShell('close-apps.ps1', ['-Apps', CLOSE_APPS.join('|'), ...(process.env.PLEXUS_SHUTDOWN_ONLY ? ['-Only', process.env.PLEXUS_SHUTDOWN_ONLY] : [])]);
+  let rest = '', ended = false;
+  child.stdout.setEncoding('utf8'); child.stdout.on('data', text => {
+    const lines = (rest + text).split(/\r?\n/); rest = lines.pop();
+    for (const line of lines) { try { const value = JSON.parse(line); if (value.done) ended = true; else onLine(value); } catch { /* not ours */ } }
+  });
+  return { done: new Promise(resolve => { child.once('error', () => resolve(false)); child.once('close', () => resolve(ended)); }), stop: () => child.kill() };
+}
+async function leaveAndPowerOff() {
+  const record = await connection(root), wait = [process.pid, record?.pid].filter(Number.isInteger).join(',');
+  const child = spawn(process.execPath, [powerScript('finish-shutdown.mjs'), wait, ...(process.env.PLEXUS_SHUTDOWN_DRYRUN ? [process.env.PLEXUS_SHUTDOWN_DRYRUN] : [])], { env: { ...childEnv(), ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, detached: true, stdio: 'ignore' });
+  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); }); child.unref();
+  await stopService(root); quit();
+}
+function setupPower() {
+  powerApp = createShutdown({
+    call: async input => serviceCall(await connection(root), '/api/shutdown/desktop', input, 40_000), popup: powerPopup, closeApps: closeConnectedApps, leave: leaveAndPowerOff,
+    onState: next => { const before = power; power = next; if (tray && (before?.afterWork !== next.afterWork || before?.phase !== next.phase)) buildTray(); },
+  });
+  powerApp.start();
+}
 
 // ——— Island messages: hover hit-testing, opening a session, opening the app ———
 ipcMain.on('island:interactive', (event, value) => {
@@ -575,7 +625,7 @@ else {
     catch (error) { const { dialog } = await import('electron'); dialog.showErrorBox('Plexus', error.message); app.exit(1); return; }
     await setupUpdates();
     tray = new Tray(join(here, 'build', 'tray.png')); tray.setToolTip('Plexus'); tray.on('click', () => showMain());
-    buildTray();
+    buildTray(); setupPower();
     if (!hidden) createMain();
     // The installer starts the new version with --updated.
     if (process.argv.includes('--updated')) showMain(null, `Plexus 已更新到 ${app.getVersion()}`);

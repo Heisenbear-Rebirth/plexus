@@ -23,6 +23,20 @@ class MemoryStore implements SecretStore {
 /// A phone that records what it is asked to show.
 class FakePhone extends Phone {
   FakePhone({this.allow = true});
+
+  /// The installed app, for tests about updates.
+  Installed? app;
+  String outcome = 'failed';
+  final List<Json> installs = [];
+  final List<String> pages = [];
+  @override
+  Future<Installed?> installed() async => app;
+  @override
+  Future<String> install({required String path, required String sha256, required bool quietly}) async {
+    installs.add({'path': path, 'sha256': sha256, 'quietly': quietly});
+    return outcome;
+  }
+
   bool allow, running = false;
   Json? shown;
   final List<Json> alerts = [];
@@ -44,7 +58,7 @@ class FakePhone extends Phone {
   @override
   Future<bool> askNotifications() async => allow;
   @override
-  Future<void> openSettings(String page) async {}
+  Future<void> openSettings(String page) async => pages.add(page);
   @override
   Future<void> service(bool on) async => running = on;
   @override
@@ -92,6 +106,19 @@ class FakeLink extends ComputerLink {
   Json? alerts = {'mark': 'r:0', 'missed': <Json>[], 'island': <Json>[]};
   List<Json> listed = [];
 
+  /// The messages between sessions, newest first, with their whole text.
+  List<Json> mail = [];
+
+  /// Whether the computer goes off; null for one that cannot be asked.
+  Json? power;
+
+  /// The phone app this computer has, and its bytes.
+  Json? release;
+  List<int> package = const [];
+
+  /// Runs before a part is given out.
+  void Function(int offset)? onPart;
+
   /// Directories and groups; null for a computer that does not know them.
   Json? layout;
   List<String> get asked => [for (final (op, _) in calls) op];
@@ -102,6 +129,24 @@ class FakeLink extends ComputerLink {
     'permissionMode': 'default', 'autoMode': true, 'context': {'used': 156000, 'percent': 67.0, 'window': 266000, 'windowPercent': 58.6}, 'cache': {'ttl': 3600000, 'from': DateTime.now().millisecondsSinceEpoch - 1000000, 'tokens': 156000},
     'queue': <Json>[], 'queueActions': true, 'permissions': <Json>[], 'autoCompact': true, 'cycle': null, 'waitingMessages': 0, 'connected': true,
   };
+
+  Json _mail(Map<String, Object?> input) {
+    final found = mail.where((m) => (input['unsent'] != true || !['submitted', 'discarded'].contains(m['status'])) && '${m['text']}'.contains(input['q'] as String? ?? '')).toList(), limit = input['limit']! as int;
+    return {'messages': [for (final m in found.take(limit)) {...m}..remove('text')], 'more': found.length > limit};
+  }
+
+  Json _decide(Map<String, Object?> input) {
+    final at = mail.indexWhere((m) => m['id'] == input['message']), sent = input['action'] == 'send';
+    return mail[at] = {...mail[at], 'status': sent ? 'queued' : 'discarded', 'label': sent ? '等待发送' : '已忽略，未发送', 'choices': <Json>[], 'note': ''};
+  }
+
+  /// Like the computer: the new values come with the status too.
+  Json _thresholds(Map<String, Object?> input) {
+    if (failure != null) throw failure!;
+    final next = {'soft': input['soft'], 'hard': input['hard'], 'revision': (input['revision']! as int) + 1};
+    set({'thresholds': next});
+    return {'thresholds': next};
+  }
 
   @override
   void start() => notifyListeners();
@@ -124,7 +169,17 @@ class FakeLink extends ComputerLink {
     if (failure != null && op == 'act') throw failure!;
     if (op == 'alerts' && alerts == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     if (['layout', 'group-save', 'group-remove', 'group-order', 'restart'].contains(op) && layout == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
+    if (op == 'update-part') onPart?.call(input['offset']! as int);
+    if (op.startsWith('update') && release == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
+    if (op == 'shutdown' && power == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     return switch (op) {
+      'shutdown' => power!,
+      'mail' => _mail(input),
+      'mail-read' => mail.firstWhere((m) => m['id'] == input['message']),
+      'mail-decide' => _decide(input),
+      'thresholds' => _thresholds(input),
+      'update' => release!,
+      'update-part' => {'data': base64Encode(package.skip(input['offset']! as int).take(release!['part'] as int).toList())},
       'open' => {'items': items, 'cursor': null, 'status': status, 'now': DateTime.now().millisecondsSinceEpoch},
       'commands' => {'commands': [{'name': 'compact', 'description': 'Free up context', 'hint': '<instructions>', 'builtin': true}, {'name': 'model', 'description': 'Set the model', 'hint': '[<model>]', 'builtin': true}, {'name': 'usage', 'description': 'Show usage', 'hint': '', 'builtin': true}, {'name': 'review', 'description': 'Review the changes', 'hint': '', 'builtin': false}]},
       'detail' => {'in': 'npm test', 'out': List.generate(24, (i) => 'line $i').join('\n')},

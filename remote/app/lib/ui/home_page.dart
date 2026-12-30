@@ -9,12 +9,15 @@ import '../session_model.dart';
 import 'arrange.dart';
 import 'icons.dart';
 import 'login_page.dart';
+import 'mail_page.dart';
 import 'maintenance.dart';
 import 'motion.dart';
+import 'power.dart';
 import 'scan_page.dart';
 import 'session_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
+import 'update_card.dart';
 import 'widgets.dart';
 
 /// The sessions of one computer, those that need the user first.
@@ -100,10 +103,12 @@ class _HomePageState extends State<HomePage> {
             pinned: true,
             expandedHeight: 112,
             backgroundColor: c.ground,
-            actions: [IconButton(tooltip: '设置', icon: Icon(Icons.settings_outlined, color: c.quiet, size: 22), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(app: app, onScan: _scan)))), const SizedBox(width: 4)],
+            actions: [IconButton(tooltip: '通信记录', icon: Icon(Icons.forum_outlined, color: c.quiet, size: 22), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MailPage(link: app.link!)))), IconButton(tooltip: '设置', icon: Icon(Icons.settings_outlined, color: c.quiet, size: 22), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(app: app, onScan: _scan)))), const SizedBox(width: 4)],
             flexibleSpace: FlexibleSpaceBar(expandedTitleScale: 1.7, titlePadding: const EdgeInsetsDirectional.only(start: 20, bottom: 14), title: Text('会话', style: c.body.copyWith(fontSize: 19, height: 1.2, fontWeight: FontWeight.w700, letterSpacing: -.3, color: c.strong))),
           ),
           SliverToBoxAdapter(child: _computer(c, link)),
+          SliverToBoxAdapter(child: PowerCard(app: app)),
+          SliverToBoxAdapter(child: UpdateCard(app: app)),
           // Asked once, when there is something to be told about.
           if (!app.notify && !app.askedNotify && !app.noticesUnsupported && link.state == LinkState.online && (sessions?.isNotEmpty ?? false)) SliverToBoxAdapter(child: _AskToNotify(app: app)),
           if (link.state == LinkState.rejected)
@@ -126,12 +131,13 @@ class _HomePageState extends State<HomePage> {
       _ => (c.error, '已断开'),
     };
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+      padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
       child: Row(children: [
         AnimatedContainer(duration: const Duration(milliseconds: 240), width: 8, height: 8, decoration: BoxDecoration(color: tone, shape: BoxShape.circle)),
         const SizedBox(width: 8),
-        Flexible(child: SoftText('${app.computer!.name} · $text', style: c.secondary)),
+        Expanded(child: SoftText('${app.computer!.name} · $text', style: c.secondary)),
         if (app.computers.length > 1) Pressable(label: '切换电脑', onTap: _switch, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13), child: Text('切换', style: c.body.copyWith(color: c.plexus)))),
+        if (link.state == LinkState.online && app.power != null) IconButton(tooltip: '关机', icon: Icon(Icons.power_settings_new_rounded, size: 20, color: c.quiet), onPressed: () => showPanelSheet<void>(context, (_) => PowerSheet(app: app))),
       ]),
     );
   }

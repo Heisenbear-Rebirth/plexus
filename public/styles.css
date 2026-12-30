@@ -730,6 +730,7 @@ dialog[open]::backdrop { opacity: 1; }
 .icon-remote { background: linear-gradient(180deg, #5ac8fa, #1f8fe0); }
 .icon-connection { background: linear-gradient(180deg, #ffb340, #f08a00); }
 .icon-about { background: linear-gradient(180deg, #a1a1a6, #7c7c80); }
+.icon-power { background: linear-gradient(180deg, #ff7a70, #e0453a); }
 .icon-updates { background: linear-gradient(180deg, #7d7aff, #5856d6); }
 .settings-icon svg .icon-stroke { fill: none; }
 /* A downloaded update: a count on Software Update and a dot on the gear. */

@@ -148,10 +148,11 @@ export class ManagementStore {
   // whether older ones exist). With `parties` (session keys, see partyKey)
   // only the messages to or from those sessions are read, found through
   // messageParties(); otherwise rows are read one at a time along the time
-  // index. Either way the other filters apply to the full record.
+  // index. Either way the other filters apply to the full record. `status`
+  // is one of them, 'all', or a list of those that count.
   page({ directories = [], directory = '', recursive = false, q = '', client = 'all', status = 'all', parties = null, limit = 200 } = {}) {
     const scopes = directories.length ? directories : directory ? [{ path: directory, recursive }] : [];
-    const query = String(q).toLocaleLowerCase();
+    const query = String(q).toLocaleLowerCase(), statuses = Array.isArray(status) ? new Set(status) : null;
     let rows;
     if (parties) {
       const one = this.sql('SELECT data FROM messages WHERE id=?');
@@ -159,14 +160,14 @@ export class ManagementStore {
         .sort((a, b) => (a[1].createdAt < b[1].createdAt ? 1 : a[1].createdAt > b[1].createdAt ? -1 : 0)).map(([id]) => id);
       rows = (function* () { for (const id of ids) { const row = one.get(id); if (row) yield row; } })();
     } else {
-      const statement = this.sql('SELECT data FROM messages ORDER BY created_at DESC');
-      rows = typeof statement.iterate === 'function' ? statement.iterate() : statement.all();
+      const statement = this.sql(`SELECT data FROM messages ${statuses ? 'WHERE status IN (SELECT value FROM json_each(?)) ' : ''}ORDER BY created_at DESC`), only = statuses ? [json([...statuses])] : [];
+      rows = typeof statement.iterate === 'function' ? statement.iterate(...only) : statement.all(...only);
     }
     const messages = []; let more = false;
     for (const row of rows) {
       const message = parse(row);
       if (!message || !matchesDirectories(message, scopes) || (parties && !parties.has(partyKey(message.from)) && !parties.has(partyKey(message.to)))
-        || (client !== 'all' && message.from.client !== client && message.to.client !== client) || (status !== 'all' && message.status !== status)
+        || (client !== 'all' && message.from.client !== client && message.to.client !== client) || (statuses ? !statuses.has(message.status) : status !== 'all' && message.status !== status)
         || (query && ![message.text, message.from.displayAddress, message.to.displayAddress, message.id, message.error].some(v => String(v || '').toLocaleLowerCase().includes(query)))) continue;
       if (messages.length >= limit) { more = true; break; } // leaving the loop releases the statement
       messages.push(message);

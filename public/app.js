@@ -13,7 +13,7 @@ import { attachSliderMotion } from './slider-motion.mjs';
 import { attachGlassSegmented } from './glass-segmented.mjs';
 import { enableReorder } from './reorder.mjs';
 let { maintenanceView, maintenanceChoices, maintenanceDiagnostic, quotaView, peerDeliveryView, accountQuotaExhausted } = await import('./maintenance-view.mjs');
-import { usageView, addressOf, clientName, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking, claudeAttachHint } from './ui-state.mjs';
+import { usageView, addressOf, clientName, deliveryLabels, deliveryNote, deliveryChoices, autoCompressEnabled, projectMembers, workspaceAddresses, messageMatches, validThresholds, PolicySaver, directoryConnection, connectionGuidance, sessionConnected, openCodeContextState, reconcileChildren, recordedCodexWorking, claudeAttachHint } from './ui-state.mjs';
 const $ = id => document.getElementById(id);
 setupMotion();
 // Messages are listed a page at a time, newest first.
@@ -23,7 +23,6 @@ const state = { config: null, codex: null, online: true, mode: 'directories', di
   tab: 'overview', messages: [], selectedMessage: null, messageRequest: 0, messageLimit: MESSAGE_PAGE, messagesMore: false, heldIds: [], messageBodies: new Map(), messageSearch: '', scope: '', discoveryBusy: false, closed: false,
   editors: new Map(), cards: new Map(), connectionHelp: null, groupDraft: null, directoryDraft: null, events: null, discoveryReady: false, discoveryError: null };
 const activities = { idle: '空闲', running: '工作中', quota_limited: '等待额度', recovery_pending: '接续暂缓', peer_pending: '等待消息接收', waiting_permission: '等待权限', waiting_input: '等待答复', initializing: '初始化中', unloaded: '未加载', offline: '离线', unknown: '待确认' };
-const delivery = { submitted: '已发送到会话', queued: '等待发送', pending: '发送中', unknown: '需要确认', failed: '发送失败', held: '已保留，未发送', discarded: '已忽略，未发送', receiver_held: '接收端暂存', undelivered: '未送达' };
 const phases = { waiting_client: '等待客户端重连', interrupting: '正在暂停任务', writing_handoff: '保存交付文档', awaiting_handoff_end: '等待交付轮次结束', compacting: '正在整理', restoring: '加载上文', awaiting_restore_end: '等待恢复轮次结束', needs_attention: '需要处理', user_intervened: '用户已介入', completed: '维护已完成', cancelled: '维护已取消' };
 const name = s => s.name || '未命名会话';
 const label = s => `${s.client}://${name(s)}:${s.id}`;
@@ -417,7 +416,7 @@ async function loadMonitoring(){if(state.closed||monitoringBusy||document.hidden
   }catch{void checkServiceHealth();}finally{monitoringBusy=false;}}
 // Today shows the time, other days the date.
 function shortTime(value){const at=new Date(value);if(!Number.isFinite(at.getTime()))return '';return new Intl.DateTimeFormat('zh-CN',at.toDateString()===new Date().toDateString()?{hour:'2-digit',minute:'2-digit',hour12:false}:{month:'numeric',day:'numeric'}).format(at);}
-function statusBadge(status){return el('span','delivery-badge '+status,delivery[status]||'待确认');}
+function statusBadge(status){return el('span','delivery-badge '+status,deliveryLabels[status]||'待确认');}
 function route(message){const row=el('div','message-route');for(const [s,direction]of [[message.from,'从'],[message.to,'到']]){if(direction==='到')row.append(icon('arrow'));const part=el('span','route-part');part.append(el('span','sr-only',direction),el('strong','',name(s)));part.title=label(s);row.append(part);}return row;}
 // The list holds previews; an opened message's full record is fetched once.
 function fullText(message){
@@ -430,8 +429,8 @@ function fullText(message){
 function renderDetail(message){const target=$('message-detail'),panel=el('div'),scroll=target.dataset.messageId===message?.id?target.scrollTop:0;target.dataset.messageId=message?.id||'';$('messages-panel').classList.toggle('detail-open',Boolean(message));if(!message){const empty=el('div','detail-empty');const symbol=el('span','detail-symbol');symbol.append(icon('message'));empty.append(symbol,el('h3','','选择一条通信'),el('p','','在这里阅读完整消息。'));panel.append(empty);reconcileChildren(target,panel.childNodes);return;}
   panel.append(iconButton('left','返回通信列表','text-button detail-back',()=>{state.selectedMessage=null;renderMessages();revealPanel(document.querySelector('.message-feed'));}));const heading=el('div','detail-heading');heading.append(route(message),statusBadge(message.status));const meta=el('dl','detail-meta');
   for(const[title,value]of[['发送方',label(message.from)],['接收方',label(message.to)],['发送时间',timestamp(message.createdAt,true)],['消息 ID',message.id]]){const row=el('div');row.append(el('dt','',title),el('dd','',value));meta.append(row);}const text=fullText(message),body=el('pre','message-body',text??'正在载入完整内容…');body.dataset.renderKey=message.id;const copyButton=iconButton('copy','复制正文','button quiet',()=>copy(fullText(message)??''));copyButton.disabled=text===null;panel.append(heading,meta,body,copyButton);
-  if(message.error)panel.append(el('p','notice error',message.error));if(message.detail)panel.append(el('p','detail-note',message.detail));panel.append(el('p','detail-note',message.status==='submitted'?'消息已交给接收会话，回复会显示在原会话中。':message.status==='queued'?'消息已保存，接收会话可用后会按顺序发送。':message.status==='held'?'这条消息不会自动发送，等你决定。':''));
-  if(message.status==='unknown')for(const[outcome,title]of[['submitted','确认已送达，继续队列'],['not_submitted','确认未送达，重新发送']])panel.append(button(title,'button',async()=>{try{await post('/api/messages/resolve',{id:message.id,outcome});await loadMessages();}catch(error){toast(error.message);}}));
+  if(message.error)panel.append(el('p','notice error',message.error));if(message.detail)panel.append(el('p','detail-note',message.detail));panel.append(el('p','detail-note',deliveryNote(message.status)));
+  if(message.status==='unknown')for(const{action:outcome,label:title}of deliveryChoices('unknown'))panel.append(button(title,'button',async()=>{try{await post('/api/messages/resolve',{id:message.id,outcome});await loadMessages();}catch(error){toast(error.message);}}));
   // A held message waits for the user's own decision, one message at a time.
   if(message.status==='held'){const actions=el('div','detail-actions');actions.append(button('发送这条','button primary',async e=>{const target=e.currentTarget;target.disabled=true;try{await post('/api/queue/release',{address:message.to.address,ids:[message.id]});await loadMessages();await loadMonitoring();toast('已放回队列，按顺序发送');}catch(error){toast(error.message);}finally{target.disabled=false;}}),
     button('忽略这条','text-button',async()=>{if(!await confirmIgnore(1))return;try{await post('/api/queue/discard',{ids:[message.id]});await loadMessages();await loadMonitoring();}catch(error){toast(error.message);}}));panel.append(actions);}
@@ -573,7 +572,7 @@ document.addEventListener('keydown',e=>{
   }
 });
 let discoverTimer,monitorTimer,messageTimer,eventMonitorTimer,eventMessageTimer,eventSessionsTimer;
-function connectEvents(){state.events=new EventSource('/api/events');state.events.addEventListener('remote',()=>{if(settingsPane==='remote')void remotePane?.refresh();});state.events.addEventListener('open',()=>{eventStreamOnline=true;setServiceOnline(true);void loadCodex();void loadMonitoring();void loadGroups();});state.events.addEventListener('error',()=>{eventStreamOnline=false;setServiceOnline(state.online);void checkServiceHealth();});state.events.addEventListener('groups',()=>void loadGroups());state.events.addEventListener('management',()=>{if(!eventMonitorTimer)eventMonitorTimer=setTimeout(()=>{eventMonitorTimer=null;void loadMonitoring();},200);});state.events.addEventListener('message',()=>{clearTimeout(eventMessageTimer);eventMessageTimer=setTimeout(loadMessages,200);});state.events.addEventListener('sessions',()=>{clearTimeout(eventSessionsTimer);eventSessionsTimer=setTimeout(()=>void loadSessions(),300);});}
+function connectEvents(){state.events=new EventSource('/api/events');state.events.addEventListener('shutdown',()=>{if(settingsPane==='power')void powerPane?.load();});state.events.addEventListener('remote',()=>{if(settingsPane==='remote')void remotePane?.refresh();});state.events.addEventListener('open',()=>{eventStreamOnline=true;setServiceOnline(true);void loadCodex();void loadMonitoring();void loadGroups();});state.events.addEventListener('error',()=>{eventStreamOnline=false;setServiceOnline(state.online);void checkServiceHealth();});state.events.addEventListener('groups',()=>void loadGroups());state.events.addEventListener('management',()=>{if(!eventMonitorTimer)eventMonitorTimer=setTimeout(()=>{eventMonitorTimer=null;void loadMonitoring();},200);});state.events.addEventListener('message',()=>{clearTimeout(eventMessageTimer);eventMessageTimer=setTimeout(loadMessages,200);});state.events.addEventListener('sessions',()=>{clearTimeout(eventSessionsTimer);eventSessionsTimer=setTimeout(()=>void loadSessions(),300);});}
 window.addEventListener('pagehide',()=>{state.closed=true;state.events?.close();for(const t of [discoverTimer,monitorTimer,messageTimer,eventMonitorTimer,eventMessageTimer,eventSessionsTimer])clearTimeout(t);});
 // Nothing is read while the page is not on screen; it catches up when it is back.
 document.addEventListener('visibilitychange',()=>{if(document.hidden||!state.config)return;void loadMonitoring();void loadSessions();if(state.tab==='messages')void loadMessages();});
@@ -591,9 +590,9 @@ const promptEditor = setupPromptEditor({ request, post, toast });
 
 // ——— Settings: one sheet, a tree of pages on the left, like System Settings ———
 // The island page exists only in the desktop app, which provides its bridge.
-const PANE_TITLES = { island: '灵动岛', prompts: '提示词', peer: '通信', remote: '远程控制', connection: '连接', updates: '软件更新', about: '关于' };
+const PANE_TITLES = { island: '灵动岛', prompts: '提示词', peer: '通信', remote: '远程控制', connection: '连接', updates: '软件更新', power: '关机', about: '关于' };
 const islandBridge = window.plexusIslandSettings || null, updatesBridge = window.plexusUpdates || null;
-let islandPane = null, updatesPane = null, remotePane = null, settingsPane = null;
+let islandPane = null, updatesPane = null, remotePane = null, powerPane = null, settingsPane = null;
 for (const node of document.querySelectorAll('#settings-tree [data-desktop-only]')) node.hidden = !islandBridge;
 for (const node of document.querySelectorAll('#settings-tree [data-updates-only]')) node.hidden = !updatesBridge;
 function renderAbout() { $('about-root').textContent = state.config?.installationDirectory ? 'Plexus 目录：' + state.config.installationDirectory : ''; }
@@ -611,6 +610,8 @@ function showSettings(pane = islandBridge ? 'island' : 'remote', section = null)
     if (pane === 'prompts') void promptEditor.load();
     if (pane === 'peer') { void peerSettings.load(); void backgroundSettings.load(); }
     if (pane === 'remote') { remotePane ||= mountRemote($('pane-remote'), { request, post, toast, confirm: confirmRemoval }); void remotePane.load(); }
+    // Loaded when it is opened: a service from before this page knew it must still serve the rest.
+    if (pane === 'power') void import('./power-pane.mjs').then(({ mountPower }) => { powerPane ||= mountPower($('pane-power'), { request, post, toast }); return powerPane.load(); }).catch(() => toast('这一页要在重新启动 Plexus 后才能使用。'));
     if (pane === 'about') renderAbout();
     if (pane === 'connection') for (const client of ['grok', 'antigravity']) { clientSetups[client] = null; renderSetup(client); void loadSetup(client); }
     $('pane-' + pane).closest('.settings-content').scrollTop = 0;
