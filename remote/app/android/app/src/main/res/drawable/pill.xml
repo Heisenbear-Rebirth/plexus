@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Behind the word of a state; tinted in the state's colour. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#2A8E8E93"/>
+    <corners android:radius="99dp"/>
+</shape>

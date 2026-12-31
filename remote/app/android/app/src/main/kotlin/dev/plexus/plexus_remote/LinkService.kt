@@ -77,6 +77,7 @@ class LinkService : Service() {
 
     override fun onDestroy() {
         running = false
+        Notices.ended(this)
         getSystemService(AlarmManager::class.java).cancel(alarm())
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks)
         if (PhoneBridge.activity == null) PlexusEngine.release()

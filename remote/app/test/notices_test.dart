@@ -50,12 +50,12 @@ void main() {
     Json live(List<Json> rows, [LinkState state = LinkState.online]) => liveNotice(state: state, computer: 'DESK', sessions: rows);
     expect(live([]), {'active': false, 'going': false, 'attention': false, 'title': '已连接“DESK”', 'text': '没有正在进行的会话'});
     final one = live([row('A', 'running', percent: 67, level: 'warm')]);
-    expect([one['active'], one['title'], one['text'], one['chip'], one['rings'], one['rows'], one['session']], [true, 'A', 'Claude · 上下文 67% · 工作中', '1 个工作中', [{'percent': 67, 'level': 'warm', 'state': 'running'}], <Object>[], 'A-id']);
-    final many = live([row('A', 'running', percent: 67), {...row('C', 'attention', percent: 88, level: 'high'), 'detail': '等待权限确认'}, row('B', 'running', client: 'codex'), row('E', 'maintaining', percent: 60), row('D', 'idle', percent: 12)]);
-    expect([many['attention'], many['title'], many['text'], many['chip'], many['session']], [true, '1 等你确认 · 3 工作中 · 1 空闲', 'C', '1 个等你确认', 'C-id']);
+    expect([one['active'], one['title'], one['text'], one['chip'], one['rings'], (one['rows'] as List).length, one['session']], [true, 'A', 'Claude · 上下文 67% · 工作中', '1 个工作中', [{'percent': 67, 'level': 'warm', 'state': 'running'}], 1, 'A-id']);
+    final many = live([row('A', 'running', percent: 67), {...row('C', 'attention', percent: 88, level: 'high'), 'detail': '等待权限确认'}, row('B', 'running', client: 'codex'), row('E', 'maintaining', percent: 60), row('D', 'idle', percent: 12), {...row('F', 'idle', percent: 9), 'at': DateTime(2026, 12, 30, 9, 5).toUtc().toIso8601String()}]);
+    expect([many['attention'], many['title'], many['text'], many['chip'], many['session']], [true, '1 等你确认 · 3 工作中 · 2 空闲', 'C', '1 个等你确认', 'C-id']);
     expect([for (final r in many['rings'] as List) (r['percent'], r['level'], r['state'])], [(67, 'normal', 'running'), (88, 'high', 'attention'), (null, 'normal', 'running')], reason: 'who waits comes in first, three at most, in the order of the island');
-    expect([for (final r in many['rows'] as List) (r['name'], r['detail'], r['word'])], [
-      ('A', 'Claude · 上下文 67% · 工作中', '工作中'), ('C', 'Claude · 等待权限确认 · 等你确认', '等你确认'), ('B', 'Codex · 正在回复 · 工作中', '工作中'), ('E', 'Claude · 上下文 60% · 整理上下文', '整理上下文'), ('D', 'Claude · 上下文 12% · 空闲', '空闲'),
+    expect([for (final r in many['rows'] as List) (r['name'], r['about'], r['word'])], [
+      ('A', 'Claude · 上下文 67%', '工作中'), ('C', 'Claude · 等待权限确认', '等你确认'), ('B', 'Codex · 正在回复', '工作中'), ('E', 'Claude · 上下文 60%', '整理上下文'), ('D', 'Claude · 上下文 12%', '空闲'), ('F', 'Claude · 09:05', '空闲'),
     ], reason: 'every row of the island, in its order');
     final two = live([row('A', 'running', percent: 67), row('B', 'running', client: 'codex')]);
     expect([two['title'], two['text'], two['chip'], two['session'], two['going']], ['2 工作中', 'A、B', '2 个工作中', null, true]);
@@ -166,6 +166,30 @@ void main() {
     await state.refreshPhone();
     await settle(tester);
     expect((find.text('状态变化时不会弹出').evaluate().length, find.text('勿扰模式开着').evaluate().length, find.textContaining('悬浮通知').evaluate().length), (1, 0, 0));
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+    await tester.pump(const Duration(seconds: 30));
+  });
+
+  testWidgets('the open island can be switched off, and says what it still needs', (tester) async {
+    final (state, phone, _) = await signedIn(tester, phone: FakePhone()..asksFirst = true..island = true..opens = false);
+    await tester.pumpWidget(RepaintBoundary(key: const Key('shot'), child: PlexusApp(app: state, authenticate: (_) async => true)));
+    lifecycle(tester, back);
+    await settle(tester);
+    await tester.tap(find.byTooltip('设置'));
+    await settle(tester);
+    (int, int, int) shown() => (find.text('还不能展开').evaluate().length, find.text('点会话时打不开应用').evaluate().length, find.textContaining('悬浮通知').evaluate().length);
+    expect(shown(), (1, 0, 1));
+    await tester.tap(find.text('还不能展开'));
+    phone.overlay = true;
+    await state.refreshPhone();
+    await settle(tester);
+    expect(shown(), (0, 1, 0), reason: 'one step after the other');
+    await shot(tester, 'settings-island');
+    await tester.tap(find.text('点会话时打不开应用'));
+    await tester.tap(find.text('展开的灵动岛'));
+    await settle(tester);
+    expect([phone.pages, phone.island, shown()], [['overlay', 'background'], false, (0, 0, 1)]);
     await tester.pumpWidget(const SizedBox());
     state.dispose();
     await tester.pump(const Duration(seconds: 30));

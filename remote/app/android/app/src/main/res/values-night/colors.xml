@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ground">#121314</color>
+    <color name="notice_label">#F5F5F7</color>
+    <color name="notice_detail">#9EEBEBF5</color>
+    <color name="state_running">#0A84FF</color>
+    <color name="state_attention">#FF9F0A</color>
+    <color name="state_maintaining">#BF5AF2</color>
+    <color name="state_quota">#FFD60A</color>
+    <color name="state_idle">#30D158</color>
+    <color name="state_paused">#8E8E93</color>
+    <color name="state_message">#2EC4B0</color>
 </resources>

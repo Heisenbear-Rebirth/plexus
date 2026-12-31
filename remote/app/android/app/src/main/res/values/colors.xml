@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ground">#FFFFFF</color>
+    <!-- The island's words and states (Rings.kt), on the notification panel. -->
+    <color name="notice_label">#E6000000</color>
+    <color name="notice_detail">#99000000</color>
+    <color name="state_running">#0066D6</color>
+    <color name="state_attention">#C25400</color>
+    <color name="state_maintaining">#8E3CC4</color>
+    <color name="state_quota">#8F6B00</color>
+    <color name="state_idle">#1B7F3A</color>
+    <color name="state_paused">#6C6C70</color>
+    <color name="state_message">#1E7C70</color>
 </resources>

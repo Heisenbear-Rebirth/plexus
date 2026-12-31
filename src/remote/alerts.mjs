@@ -37,10 +37,11 @@ export class Alerts {
   }
   reading(entry) { return entry.percent === null ? { percent: null, level: 'unknown' } : { percent: Math.round(entry.percent), level: ringLevel(entry.percent, this.thresholds(entry.sample.session)) }; }
   // The same rows in the same order as on the island. What changes by itself, the percentage
-  // and the time since, is left to the phone.
+  // and how long ago it was, is left to the phone.
   show(next) {
     const rows = keepOrder(next, this.order, this.last)
-      .map(e => ({ address: e.address, name: e.name, client: e.client, state: e.state, ...this.reading(e), ...(['running', 'idle'].includes(e.state) ? {} : { detail: detailOf(e) }) }));
+      .map(e => ({ address: e.address, name: e.name, client: e.client, state: e.state, ...this.reading(e),
+        ...(e.state === 'idle' ? { at: e.sample.session?.updatedAt || e.sample.observedAt } : e.state === 'running' ? {} : { detail: detailOf(e) }) }));
     const same = rows.length === this.island.length && rows.every((r, i) => { const o = this.island[i]; return r.address === o.address && r.name === o.name && r.state === o.state && r.level === o.level && r.detail === o.detail && Math.abs((r.percent ?? -99) - (o.percent ?? -99)) < PERCENT_STEP; });
     if (same && (this.last - this.islandAt < PERCENT_MS || JSON.stringify(rows) === JSON.stringify(this.island))) return;
     this.island = rows; this.islandAt = this.last; this.onIsland(rows);

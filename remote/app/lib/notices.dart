@@ -8,6 +8,8 @@ const Map<String, String> _states = {'attention': '等你确认', 'maintaining':
 /// The id of a session this app can open; only Claude sessions can be.
 String? sessionOf(String address) => address.startsWith('claude:') ? address.substring(7) : null;
 
+String _two(int n) => '$n'.padLeft(2, '0');
+
 String _join(List<String?> parts) => parts.nonNulls.where((p) => p.isNotEmpty).join(' · ');
 
 /// One of the moments the island opens up for, as a notification.
@@ -40,11 +42,14 @@ Map<String, Object?> liveNotice({required LinkState state, required String compu
   List<Json> having(Set<String> states) => [for (final row in sessions) if (states.contains(row['state'])) row];
   final attention = having({'attention'}), working = having({'running', 'maintaining'}), idle = having({'idle'}).length;
   final picked = [...attention, ...working].take(3).toSet(), leading = attention.isNotEmpty ? attention : working;
-  String detail(Json row) => _join([
-    _clients[row['client']] ?? row['client'] as String?,
-    row['detail'] as String? ?? (row['percent'] != null ? '上下文 ${row['percent']}%' : row['state'] == 'running' ? '正在回复' : null),
-    _states[row['state']],
-  ]);
+  // Below the name, as on the island. A notification stays as it is, so it has the time instead of how long ago that was.
+  String about(Json row) {
+    final at = DateTime.tryParse(row['at'] as String? ?? '')?.toLocal();
+    return _join([
+      _clients[row['client']] ?? row['client'] as String?,
+      row['detail'] as String? ?? (at != null ? '${_two(at.hour)}:${_two(at.minute)}' : row['percent'] != null ? '上下文 ${row['percent']}%' : row['state'] == 'running' ? '正在回复' : null),
+    ]);
+  }
   final counts = _join([if (attention.isNotEmpty) '${attention.length} ${_states['attention']}', if (working.isNotEmpty) '${working.length} ${_states['running']}', if (idle > 0) '$idle ${_states['idle']}']);
   final alone = sessions.length == 1 ? sessions.single : null;
   return {
@@ -54,7 +59,11 @@ Map<String, Object?> liveNotice({required LinkState state, required String compu
     'rings': [for (final row in sessions) if (picked.contains(row)) {'percent': row['percent'], 'level': row['level'] ?? 'normal', 'state': row['state']}],
     // One session has the card to itself; more are counted, with a row for each below.
     'title': alone != null ? alone['name'] : counts.isEmpty ? 'Plexus' : counts,
-    'text': alone != null ? detail(alone) : [for (final row in leading.isEmpty ? sessions : leading) row['name']].join('、'),
-    'rows': alone != null ? const <Object>[] : [for (final row in sessions) {'percent': row['percent'], 'name': row['name'], 'state': row['state'], 'word': _states[row['state']], 'detail': detail(row)}],
+    'text': alone != null ? _join([about(alone), _states[alone['state']]]) : [for (final row in leading.isEmpty ? sessions : leading) row['name']].join('、'),
+    'counts': counts,
+    'rows': [for (final row in sessions) {
+      'address': row['address'], 'session': sessionOf(row['address'] as String), 'name': row['name'], 'percent': row['percent'], 'level': row['level'] ?? 'normal', 'state': row['state'], 'word': _states[row['state']],
+      'about': about(row), 'client': _clients[row['client']] ?? row['client'], 'at': DateTime.tryParse(row['at'] as String? ?? '')?.millisecondsSinceEpoch,
+    }],
   };
 }

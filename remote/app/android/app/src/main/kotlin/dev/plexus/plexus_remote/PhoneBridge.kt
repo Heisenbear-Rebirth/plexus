@@ -74,6 +74,10 @@ object PhoneBridge {
                 Notices.alert(context, call.arguments<Map<String, Any?>>()!!)
                 result.success(null)
             }
+            "island" -> {
+                Island.want(context, call.arguments == true)
+                result.success(null)
+            }
             "try" -> {
                 Notices.tryOut(context)
                 result.success(null)
@@ -104,6 +108,9 @@ object PhoneBridge {
             "pinned" to if (Build.VERSION.SDK_INT >= 36) notices.canPostPromotedNotifications() else null,
             "obstacle" to Notices.obstacle(context),
             "asksFirst" to Notices.OWN_LOOK,
+            "island" to Island.wanted(context),
+            "overlay" to Island.permitted(context),
+            "opens" to Island.mayOpen(context),
             "unrestricted" to context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName),
         )
     }
@@ -127,6 +134,8 @@ object PhoneBridge {
         val wanted = when (page) {
             "pinned" -> Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
             "quiet" -> Intent("android.settings.ZEN_MODE_SETTINGS")
+            "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, app)
+            "background" -> Intent("miui.intent.action.APP_PERM_EDITOR").putExtra("extra_pkgname", context.packageName)
             "battery" -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app)
             "install" -> Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app)
             else -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
@@ -137,6 +146,7 @@ object PhoneBridge {
                 (activity ?: context).startActivity(if (activity == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else intent)
                 return true
             } catch (_: ActivityNotFoundException) {
+            } catch (_: SecurityException) {
             }
         }
         return false

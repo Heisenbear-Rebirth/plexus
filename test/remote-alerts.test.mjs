@@ -55,6 +55,7 @@ test('phones see what the island shows, without being woken for every percent', 
   state.now += 5 * 60e3; await show(with_(sample('a', 'running'), 48), with_(sample('b', 'waiting_input'), 10)); assert.deepEqual(seen(), [], 'never without a change');
   assert.deepEqual(alerts.since(null).island.map(r => r.address), ['claude:a', 'claude:b']);
   assert.deepEqual(alerts.since(null).island.map(r => r.detail), [undefined, '等待你的答复'], 'and in its words');
+  await show(with_(sample('a', 'idle'), 47), with_(sample('b', 'running'), 10)); assert.deepEqual(alerts.since(null).island.map(r => Boolean(r.at)), [true, false], 'since when it is idle; the phone says how long that is');
 });
 
 test('a phone is told the colour of a ring, by the thresholds of its session', async () => {

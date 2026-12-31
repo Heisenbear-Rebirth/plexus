@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 
 /// What the phone allows the app to do while it is not on screen.
 class PhoneStatus {
-  const PhoneStatus({required this.allowed, required this.pinned, required this.unrestricted, this.obstacle, this.asksFirst = false});
+  const PhoneStatus({required this.allowed, required this.pinned, required this.unrestricted, this.obstacle, this.asksFirst = false, this.island, this.overlay = false, this.opens});
 
   /// Notifications are allowed.
   final bool allowed;
@@ -20,6 +20,15 @@ class PhoneStatus {
 
   /// A phone on which opening up has to be allowed by hand, which it does not tell.
   final bool asksFirst;
+
+  /// Whether the app opens the island itself. Null on a phone without one.
+  final bool? island;
+
+  /// It may show itself over other apps, which the open island needs.
+  final bool overlay;
+
+  /// It may open its own page from there. Null where the phone does not ask.
+  final bool? opens;
 }
 
 /// This app as it is installed, and what the phone lets it do about updates.
@@ -63,7 +72,7 @@ class Phone {
   Future<String> name() async => await _call<String>('name') ?? '手机';
   Future<PhoneStatus?> status() async {
     final s = await _call<Map<Object?, Object?>>('status');
-    return s == null ? null : PhoneStatus(allowed: s['allowed'] == true, pinned: s['pinned'] as bool?, unrestricted: s['unrestricted'] == true, obstacle: s['obstacle'] as String?, asksFirst: s['asksFirst'] == true);
+    return s == null ? null : PhoneStatus(allowed: s['allowed'] == true, pinned: s['pinned'] as bool?, unrestricted: s['unrestricted'] == true, obstacle: s['obstacle'] as String?, asksFirst: s['asksFirst'] == true, island: s['island'] as bool?, overlay: s['overlay'] == true, opens: s['opens'] as bool?);
   }
 
   /// Asks for permission to notify, if the system still shows that question.
@@ -72,7 +81,9 @@ class Phone {
   /// Shows a sample of what opens up, a few seconds from now.
   Future<void> tryPop() => _call<void>('try');
 
-  /// Opens one of the system's pages: `notifications`, `pinned`, `quiet`, `battery` or `install`.
+  Future<void> setIsland(bool on) => _call<void>('island', on);
+
+  /// Opens one of the system's pages: `notifications`, `pinned`, `quiet`, `overlay`, `background`, `battery` or `install`.
   Future<void> openSettings(String page) => _call<bool>('settings', page);
 
   /// Keeps the app running, and with it the lasting notification.

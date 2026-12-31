@@ -39,6 +39,11 @@ class SettingsPage extends StatelessWidget {
       ..showSnackBar(SnackBar(content: const Text('系统没有允许通知'), action: SnackBarAction(label: '去设置', onPressed: () => app.phone.openSettings('notifications'))));
   }
 
+  Future<void> _setIsland(bool on) async {
+    await app.phone.setIsland(on);
+    await app.refreshPhone();
+  }
+
   void _try(BuildContext context) {
     app.phone.tryPop();
     ScaffoldMessenger.of(context)
@@ -47,17 +52,20 @@ class SettingsPage extends StatelessWidget {
   }
 
   Group _notices(PanelColors c) {
-    final phone = app.phoneStatus, on = app.notify;
+    final phone = app.phoneStatus, on = app.notify, island = phone?.island, own = island == true && phone?.overlay == true;
     GroupRow fix(String title, String detail, String page) => GroupRow(title: title, detail: detail, color: c.warning, chevron: true, onTap: () => app.phone.openSettings(page));
     return Group(
       title: '通知',
-      note: on ? '会话在工作时，状态会留在通知栏${phone?.pinned == true ? '和状态栏' : ''}。${phone?.asksFirst == true ? '状态变化时没有弹出的话，请在系统的 Plexus 通知设置里打开“悬浮通知”。' : ''}' : null,
+      note: on ? '会话在工作时，状态会留在通知栏${phone?.pinned == true ? '和状态栏' : ''}。${phone?.asksFirst == true && !own ? '状态变化时没有弹出的话，请在系统的 Plexus 通知设置里打开“悬浮通知”。' : ''}' : null,
       children: [
         Builder(builder: (context) => GroupRow(title: '接收通知', onTap: () => _setNotify(context, !on), detail: app.noticesUnsupported ? '电脑上的 Plexus 版本较旧，更新后才能发送通知' : '等你处理、完成一轮、整理上下文、会话互发消息', trailing: Switch(value: on, onChanged: (on) => _setNotify(context, on)))),
         // Only what needs fixing is listed; everything else is as it should be.
         if (on && phone?.allowed == false) fix('系统里关闭了通知', '点这里重新允许', 'notifications'),
         if (on && phone?.allowed == true && phone?.pinned == false) fix('状态栏里没有显示', '在系统里允许 Plexus 使用“实时更新”', 'pinned'),
         if (on && phone?.unrestricted == false) fix('通知可能延迟或中断', '允许 Plexus 在后台运行，不受省电限制', 'battery'),
+        if (on && island != null) GroupRow(title: '展开的灵动岛', detail: '状态变化时弹出，点开是所有会话，和电脑上一样', onTap: () => _setIsland(!island), trailing: Switch(value: island, onChanged: _setIsland)),
+        if (on && island == true && !own) fix('还不能展开', '允许 Plexus 显示在其他应用的上层', 'overlay'),
+        if (on && own && phone?.opens == false) fix('点会话时打不开应用', '在权限里允许 Plexus“后台弹出界面”', 'background'),
         if (on && phone?.allowed == true && phone?.obstacle == 'off') fix('状态变化时不会弹出', '“需要你处理”或“一轮完成”的弹出被关掉了', 'notifications'),
         if (on && phone?.obstacle == 'quiet') GroupRow(title: '勿扰模式开着', detail: '这时系统会拦下弹出和声音', chevron: true, onTap: () => app.phone.openSettings('quiet')),
         if (on) Builder(builder: (context) => GroupRow(title: '试一下弹出', detail: '3 秒后弹出一次，像会话完成时那样', onTap: () => _try(context))),

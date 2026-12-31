@@ -4,9 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import kotlin.math.abs
 
-/** One session as the island shows it: how full its context is, null if unknown; by its thresholds normal, warm or high; and its state. */
-class Ring(val percent: Int?, val level: String, val state: String)
-
 /**
  * The status icon: up to three rings side by side, as in the closed island on
  * the computer. Every look is a resource of its own, made by the drawRings task
