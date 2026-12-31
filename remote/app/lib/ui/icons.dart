@@ -109,6 +109,21 @@ class ContextRing extends StatelessWidget {
   Widget build(BuildContext context) => CustomPaint(size: Size.square(size), painter: _RingPainter(percent, color, track));
 }
 
+/// A context ring that moves to a new value and takes on its colour on the way.
+class LevelRing extends StatelessWidget {
+  const LevelRing({super.key, required this.percent, required this.color, required this.track, this.size = 20, this.from, this.duration = const Duration(milliseconds: 500)});
+  final double percent, size;
+  final double? from;
+  final Color color, track;
+  final Duration duration;
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder(
+    tween: ColorTween(end: color),
+    duration: duration,
+    builder: (_, tint, _) => TweenAnimationBuilder(tween: Tween(begin: from, end: percent), duration: duration, curve: const Cubic(.23, 1, .32, 1), builder: (_, value, _) => ContextRing(percent: value, size: size, color: tint ?? color, track: track)),
+  );
+}
+
 class _RingPainter extends CustomPainter {
   const _RingPainter(this.percent, this.color, this.track);
   final double percent;

@@ -49,11 +49,22 @@ test('phones see what the island shows, without being woken for every percent', 
   await show(with_(sample('a', 'running'), 40.4), with_(sample('b', 'idle'), 10)); assert.deepEqual(seen(), [['S-a running 40', 'S-b idle 10']]);
   await show(with_(sample('a', 'running'), 44), with_(sample('b', 'idle'), 10)); assert.deepEqual(seen(), [], 'four percent more');
   await show(with_(sample('a', 'running'), 46), with_(sample('b', 'idle'), 10)); assert.deepEqual(seen(), [['S-a running 46', 'S-b idle 10']]);
-  await show(with_(sample('a', 'running'), 47), with_(sample('b', 'waiting_input'), 10)); assert.deepEqual(seen(), [['S-b attention 10', 'S-a running 47']], 'who needs the user comes first');
+  await show(with_(sample('a', 'running'), 47), with_(sample('b', 'waiting_input'), 10)); assert.deepEqual(seen(), [['S-a running 47', 'S-b attention 10']], 'in the order of the island');
   await show(with_(sample('a', 'running'), 48), with_(sample('b', 'waiting_input'), 10)); assert.deepEqual(seen(), []);
-  state.now += 5 * 60e3; await show(with_(sample('a', 'running'), 48), with_(sample('b', 'waiting_input'), 10)); assert.deepEqual(seen(), [['S-b attention 10', 'S-a running 48']], 'now and then');
+  state.now += 5 * 60e3; await show(with_(sample('a', 'running'), 48), with_(sample('b', 'waiting_input'), 10)); assert.deepEqual(seen(), [['S-a running 48', 'S-b attention 10']], 'now and then');
   state.now += 5 * 60e3; await show(with_(sample('a', 'running'), 48), with_(sample('b', 'waiting_input'), 10)); assert.deepEqual(seen(), [], 'never without a change');
-  assert.deepEqual(alerts.since(null).island.map(r => r.address), ['claude:b', 'claude:a']);
+  assert.deepEqual(alerts.since(null).island.map(r => r.address), ['claude:a', 'claude:b']);
+  assert.deepEqual(alerts.since(null).island.map(r => r.detail), [undefined, '等待你的答复'], 'and in its words');
+});
+
+test('a phone is told the colour of a ring, by the thresholds of its session', async () => {
+  const { state, alerts, show } = setup(), rows = () => alerts.island.map(r => [r.percent, r.level]); alerts.thresholds = s => s.id === 'a' ? { soft: 30, hard: 94 } : { soft: 50, hard: 80 };
+  const at_ = (id, activity, usedPercent) => sample(id, activity, { usage: { usedPercent } });
+  await show(at_('a', 'running', 29.4), at_('b', 'running', 49)); assert.deepEqual(rows(), [[29, 'normal'], [49, 'normal']]);
+  await show(at_('a', 'running', 30), at_('b', 'running', 50)); assert.deepEqual(rows(), [[30, 'warm'], [50, 'warm']], 'one percent more, but another colour');
+  await show(at_('a', 'idle', 81), sample('b', 'running')); assert.deepEqual(rows(), [[81, 'warm'], [null, 'unknown']]);
+  assert.deepEqual(alerts.recent.map(a => [a.kind, a.percent, a.level, a.text]), [['done', 81, 'warm', 'Claude · 这一轮已完成']]);
+  alerts.message(message('m9', { from: { client: 'claude', name: 'S-a', address: 'claude:a' } })); assert.deepEqual([state.raised.at(-1).percent, state.raised.at(-1).level, state.raised.at(-1).text], [81, 'warm', '发给 B · Codex']);
 });
 
 test('nothing is worked out while no phone wants alerts', async () => {

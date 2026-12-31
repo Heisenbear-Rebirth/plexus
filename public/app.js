@@ -590,43 +590,83 @@ const promptEditor = setupPromptEditor({ request, post, toast });
 
 // ——— Settings: one sheet, a tree of pages on the left, like System Settings ———
 // The island page exists only in the desktop app, which provides its bridge.
-const PANE_TITLES = { island: '灵动岛', prompts: '提示词', peer: '通信', remote: '远程控制', connection: '连接', updates: '软件更新', power: '关机', about: '关于' };
+const PANE_TITLES = { general: '通用', island: '灵动岛', prompts: '提示词', peer: '通信', remote: '远程控制', connection: '连接', updates: '软件更新', power: '关机' };
 const islandBridge = window.plexusIslandSettings || null, updatesBridge = window.plexusUpdates || null;
-let islandPane = null, updatesPane = null, remotePane = null, powerPane = null, settingsPane = null;
+const startupBridge = window.plexusStartup || null;
+let islandPane = null, updatesPane = null, remotePane = null, powerPane = null, settingsPane = null, lastPane = 'general';
 for (const node of document.querySelectorAll('#settings-tree [data-desktop-only]')) node.hidden = !islandBridge;
 for (const node of document.querySelectorAll('#settings-tree [data-updates-only]')) node.hidden = !updatesBridge;
 function renderAbout() { $('about-root').textContent = state.config?.installationDirectory ? 'Plexus 目录：' + state.config.installationDirectory : ''; }
-function showSettings(pane = islandBridge ? 'island' : 'remote', section = null) {
-  if ((pane === 'island' && !islandBridge) || (pane === 'updates' && !updatesBridge) || !PANE_TITLES[pane]) pane = 'remote';
-  const dialog = $('settings-dialog'); if (!dialog.open) dialog.showModal();
+// The rows below a page in the tree unfold with it and fold away again; each
+// branch stays as the user left it, so nothing moves under the pointer.
+function unfold(pane, open) {
+  const item = document.querySelector(`#settings-tree > li[data-pane="${pane}"]`), row = item?.querySelector('.settings-item[aria-expanded]'); if (!row) return;
+  item.classList.toggle('open', open); row.setAttribute('aria-expanded', String(open));
+}
+// A page comes in with a short fade. One that reads something first may take a
+// moment for it, so that it does not change right after it has appeared.
+function enterPane(node, ready, fresh) {
+  node.classList.add('arriving');
+  void Promise.race([ready.catch(() => {}), new Promise(done => setTimeout(done, 180))]).then(() => {
+    void node.offsetHeight; node.classList.remove('arriving');
+    if (!node.hidden && !fresh) revealPanel(node); // The sheet itself has just opened with its own movement.
+  });
+}
+function showSettings(pane = lastPane, section = null) {
+  if ((pane === 'island' && !islandBridge) || (pane === 'updates' && !updatesBridge) || !PANE_TITLES[pane]) pane = 'general';
+  const dialog = $('settings-dialog'), fresh = !dialog.open, reading = [];
   if (pane !== settingsPane) {
-    settingsPane = pane;
+    settingsPane = lastPane = pane;
     for (const node of document.querySelectorAll('.settings-pane')) node.hidden = node.dataset.pane !== pane;
     for (const node of document.querySelectorAll('#settings-tree .settings-item')) node.setAttribute('aria-current', String(node.dataset.pane === pane));
-    for (const item of document.querySelectorAll('#settings-tree > li')) item.classList.toggle('open', item.dataset.pane === pane);
+    unfold(pane, true);
     $('settings-pane-title').textContent = PANE_TITLES[pane];
+    if (pane === 'general') { renderAbout(); reading.push(loadStartup()); }
     if (pane === 'island') islandPane ||= mountIslandSettings($('pane-island'), islandBridge);
-    if (pane === 'updates') { updatesPane ||= mountUpdates($('pane-updates'), updatesBridge); void updatesPane.visible(true); }
-    if (pane === 'prompts') void promptEditor.load();
-    if (pane === 'peer') { void peerSettings.load(); void backgroundSettings.load(); }
-    if (pane === 'remote') { remotePane ||= mountRemote($('pane-remote'), { request, post, toast, confirm: confirmRemoval }); void remotePane.load(); }
+    if (pane === 'updates') { updatesPane ||= mountUpdates($('pane-updates'), updatesBridge); reading.push(updatesPane.visible(true)); }
+    if (pane === 'peer') reading.push(peerSettings.load(), backgroundSettings.load());
+    if (pane === 'remote') { remotePane ||= mountRemote($('pane-remote'), { request, post, toast, confirm: confirmRemoval }); reading.push(remotePane.load()); }
     // Loaded when it is opened: a service from before this page knew it must still serve the rest.
-    if (pane === 'power') void import('./power-pane.mjs').then(({ mountPower }) => { powerPane ||= mountPower($('pane-power'), { request, post, toast }); return powerPane.load(); }).catch(() => toast('这一页要在重新启动 Plexus 后才能使用。'));
-    if (pane === 'about') renderAbout();
-    if (pane === 'connection') for (const client of ['grok', 'antigravity']) { clientSetups[client] = null; renderSetup(client); void loadSetup(client); }
+    if (pane === 'power') reading.push(import('./power-pane.mjs').then(({ mountPower }) => { powerPane ||= mountPower($('pane-power'), { request, post, toast }); return powerPane.load(); }).catch(() => toast('这一页要在重新启动 Plexus 后才能使用。')));
+    if (pane === 'connection') for (const client of ['grok', 'antigravity']) { clientSetups[client] = null; renderSetup(client); reading.push(loadSetup(client)); }
+    if (fresh) dialog.showModal();
+    if (pane === 'prompts') reading.push(promptEditor.load()); // Puts the cursor into the text, so the sheet has to be open.
+    enterPane($('pane-' + pane), Promise.all([...reading, islandPane?.visible(pane === 'island')]), fresh);
     $('pane-' + pane).closest('.settings-content').scrollTop = 0;
-  }
-  void islandPane?.visible(pane === 'island');
+  } else if (!section) $('pane-' + pane).closest('.settings-content').scrollTo({ top: 0, behavior: calm() ? 'auto' : 'smooth' });
   for (const node of document.querySelectorAll('#settings-tree .settings-child[data-section]')) node.setAttribute('aria-current', String(Boolean(section) && node.dataset.section === section));
-  if (section) document.getElementById(section)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  if (section) document.getElementById(section)?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'start' });
 }
+function calm() { return matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motionInput === 'keyboard'; }
 $('open-settings').addEventListener('click', () => showSettings());
 $('settings-tree').addEventListener('click', event => {
-  const item = event.target.closest('.settings-item, .settings-child[data-pane]');
-  if (item) showSettings(item.dataset.pane, item.dataset.section || null);
+  const item = event.target.closest('.settings-item, .settings-child[data-pane]'); if (!item) return;
+  // The arrow only folds. The row opens its page, and folds too once that page is there.
+  const open = item.getAttribute('aria-expanded'), here = item.dataset.pane === settingsPane && !item.parentElement.querySelector('.settings-child[aria-current=true]');
+  if (open !== null && (event.target.closest('.settings-chevron') || here)) unfold(item.dataset.pane, open !== 'true');
+  else showSettings(item.dataset.pane, item.dataset.section || null);
 });
+$('settings-tree').addEventListener('keydown', event => {
+  const item = event.target.closest('.settings-item[aria-expanded]');
+  if (item && ['ArrowRight', 'ArrowLeft'].includes(event.key)) { event.preventDefault(); unfold(item.dataset.pane, event.key === 'ArrowRight'); }
+});
+// Starting with Windows (desktop app only); the tray menu has the same switch.
+$('startup-section').hidden = !startupBridge;
+function renderStartup(value) {
+  if (!value) return;
+  const node = $('startup-switch'); node.setAttribute('aria-checked', String(value.on === true)); node.disabled = value.supported === false;
+  if (value.supported === false) $('startup-detail').textContent = '从源代码运行时不能设置；安装版可以。';
+}
+async function loadStartup() { renderStartup(await startupBridge?.get().catch(() => null)); }
+$('startup-switch').addEventListener('click', async event => {
+  const node = event.currentTarget, on = node.getAttribute('aria-checked') !== 'true';
+  node.setAttribute('aria-checked', String(on)); // At once; the answer corrects it if Windows did not take it.
+  const saved = await startupBridge.set(on).catch(() => null); renderStartup(saved ?? { on: !on });
+  if (saved?.on !== on) toast('Windows 没有接受这个更改。');
+});
+startupBridge?.onChange(renderStartup);
 // A prompt category in the tree shows the prompts page; the editor picks the category.
-$('prompt-navigation').addEventListener('click', () => showSettings('prompts'));
+$('prompt-navigation').addEventListener('click', () => { if (settingsPane !== 'prompts') showSettings('prompts'); });
 $('settings-dialog').addEventListener('close', () => { settingsPane = null; void islandPane?.visible(false); });
 $('opencode-help').addEventListener('click', () => showConnectionHelp('opencode'));
 // Grok Build and Antigravity: Plexus adds its entries to their own

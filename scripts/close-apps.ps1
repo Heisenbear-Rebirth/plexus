@@ -2,6 +2,8 @@
 # the other, and waits until the apps have gone. Nothing is ever forced: an app
 # that asks something keeps its window, and is reported as still open.
 #   close-apps.ps1 -Apps 'Code|ChatGPT' [-Seconds 90] [-Only '123,456']
+# An app that only hides to the tray (as ChatGPT does) is asked to end the way
+# Windows installers ask, through the Restart Manager without its force flag.
 # Each line of the output is one app's state: closing, closed, background (its
 # windows are gone, a part of it stays in the tray) or open.
 param([Parameter(Mandatory = $true)][string]$Apps, [int]$Seconds = 90, [string]$Only = '')
@@ -31,6 +33,22 @@ public static class PlexusWindows {
     return found;
   }
   public static bool Close(long window) { return PostMessage(new IntPtr(window), 0x0010, IntPtr.Zero, IntPtr.Zero); } // WM_CLOSE
+
+  [StructLayout(LayoutKind.Sequential)] struct Process { public int Id; public System.Runtime.InteropServices.ComTypes.FILETIME Started; }
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint session, int flags, System.Text.StringBuilder key);
+  [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint session);
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmRegisterResources(uint session, uint files, string[] names, uint count, Process[] processes, uint services, string[] serviceNames);
+  [DllImport("rstrtmgr.dll")] static extern int RmShutdown(uint session, uint flags, IntPtr progress);
+  // Tells a process that its session is ending, and waits for it to leave.
+  // With flags 0 Windows never ends it itself; it may say no.
+  public static int Ask(int id, long started) {
+    uint session; int result = RmStartSession(out session, 0, new System.Text.StringBuilder(64)); if (result != 0) return result;
+    try {
+      var one = new Process[1]; one[0].Id = id; one[0].Started.dwHighDateTime = (int)(started >> 32); one[0].Started.dwLowDateTime = unchecked((int)started);
+      result = RmRegisterResources(session, 0, null, 1, one, 0, null);
+      return result != 0 ? result : RmShutdown(session, 0, IntPtr.Zero);
+    } finally { RmEndSession(session); }
+  }
 }
 '@
 function Write-State($app, $state) { if ($app.State -ne $state) { $app.State = $state; [Console]::Out.WriteLine((@{ app = $app.Name; state = $state } | ConvertTo-Json -Compress)); [Console]::Out.Flush() } }
@@ -39,14 +57,19 @@ $list = @()
 foreach ($name in ($Apps -split '\|')) {
   $ids = @(Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
   if ($allowed.Count) { $ids = @($ids | Where-Object { $allowed -contains $_ }) }
+  if (-not $ids.Count) { continue }
   $windows = @([PlexusWindows]::All() | Where-Object { $ids -contains [int]$_[1] })
-  # An app without a window has nothing to lose; Windows ends it on its way down.
-  if (-not $windows.Count) { continue }
+  if (-not $windows.Count) {
+    # Only in the tray: its first process is the app, the others belong to it.
+    $first = Get-Process -Id $ids -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -First 1
+    if ($first) { $list += [pscustomobject]@{ Name = $name; State = 'background'; Mains = @($first.Id) } }
+    continue
+  }
   # The front window goes last: that is the one VS Code opens again next time.
   [array]::Reverse($windows)
   $list += [pscustomobject]@{ Name = $name; State = ''; Todo = [System.Collections.Queue]$windows; Mains = @($windows | ForEach-Object { [int]$_[1] } | Select-Object -Unique); Current = 0; Since = [datetime]::MinValue; Bare = $null }
 }
-foreach ($app in $list) { Write-State $app 'closing' }
+foreach ($app in $list) { if ($app.State -ne 'background') { Write-State $app 'closing' } }
 $until = (Get-Date).AddSeconds($Seconds)
 while ($true) {
   $all = @([PlexusWindows]::All()); $now = Get-Date; $busy = $false
@@ -69,5 +92,12 @@ while ($true) {
   if (-not $busy) { break }
   if ($now -gt $until) { foreach ($app in $list) { if ($app.State -eq 'closing') { Write-State $app 'open' } }; break }
   Start-Sleep -Milliseconds 200
+}
+# Last, and only if nothing else keeps the computer on: what stays in the tray.
+if (-not @($list | Where-Object { $_.State -eq 'open' }).Count) {
+  foreach ($app in @($list | Where-Object { $_.State -eq 'background' })) {
+    foreach ($id in $app.Mains) { $main = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($main) { try { [void][PlexusWindows]::Ask($id, $main.StartTime.ToFileTime()); [void]$main.WaitForExit(3000) } catch { } } }
+    if (-not @($app.Mains | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue }).Count) { Write-State $app 'closed' }
+  }
 }
 [Console]::Out.WriteLine('{"done":true}')

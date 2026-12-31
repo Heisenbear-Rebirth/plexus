@@ -46,6 +46,30 @@ export function percentOf(usage) {
   if (Number.isFinite(usage?.usedPercent)) return usage.usedPercent;
   return usage?.usedTokens > 0 && usage?.contextWindowTokens > 0 ? usage.usedTokens / usage.contextWindowTokens * 100 : null;
 }
+// The words of the island, which phones show too.
+export const CLIENT = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', grok: 'Grok Build', antigravity: 'Antigravity', desktop: 'Claude 桌面' };
+export const STATE_LABEL = { attention: '等你确认', maintaining: '整理上下文', running: '工作中', quota: '等待额度', paused: '已暂停', idle: '空闲' };
+export function relative(iso, now = Date.now()) {
+  const minutes = Math.round((now - Date.parse(iso)) / 60000);
+  if (!Number.isFinite(minutes)) return '';
+  if (minutes < 1) return '刚刚'; if (minutes < 60) return minutes + ' 分钟前';
+  const hours = Math.round(minutes / 60); return hours < 24 ? hours + ' 小时前' : Math.round(hours / 24) + ' 天前';
+}
+export function detailOf(entry) {
+  const { sample, state } = entry;
+  if (state === 'attention' && sample.cycle) return sample.restartConsent === 'pending' ? '项目重启后，等你确认是否接续维护' : '维护停下了，需要你处理';
+  if (state === 'attention') return sample.runtime?.activity === 'waiting_permission' ? '等待权限确认' : '等待你的答复';
+  if (state === 'paused') return '你接手了会话，维护已暂停';
+  if (state === 'maintaining') return '正在保存进度并整理上下文';
+  if (state === 'quota') return '额度不足，恢复后自动继续';
+  if (state === 'running') return entry.percent === null ? '正在回复' : `上下文 ${Math.round(entry.percent)}%`;
+  return relative(sample.session?.updatedAt || sample.observedAt);
+}
+// What an alert says below the session's name.
+export function alertDetail(kind, entry, to = null) {
+  if (kind === 'message') return `发给 ${to.name}${CLIENT[to.client] ? ' · ' + CLIENT[to.client] : ''}`;
+  return `${CLIENT[entry.client] || ''} · ${kind === 'done' ? '这一轮已完成' : detailOf({ ...entry, state: kind })}`;
+}
 // Which sessions get a place: needs-you first, then maintenance, work, quota
 // waits, and recently idle ones. The order they are shown in is keepOrder's.
 // A session without a current reading shows its last one.

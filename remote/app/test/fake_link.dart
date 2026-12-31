@@ -37,7 +37,11 @@ class FakePhone extends Phone {
     return outcome;
   }
 
-  bool allow, running = false;
+  bool allow, running = false, asksFirst = false;
+  String? obstacle;
+  int tries = 0;
+  @override
+  Future<void> tryPop() async => tries++;
   Json? shown;
   final List<Json> alerts = [];
   final List<String?> cancelled = [];
@@ -54,7 +58,7 @@ class FakePhone extends Phone {
   @override
   Future<String> name() async => 'Pixel';
   @override
-  Future<PhoneStatus?> status() async => PhoneStatus(allowed: allow, pinned: true, unrestricted: true);
+  Future<PhoneStatus?> status() async => PhoneStatus(allowed: allow, pinned: true, unrestricted: true, obstacle: obstacle, asksFirst: asksFirst);
   @override
   Future<bool> askNotifications() async => allow;
   @override

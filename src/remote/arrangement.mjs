@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 import { containsDirectory } from '../directory-service.mjs';
 import { groupAddress } from '../project-groups.mjs';
 import { islandState, percentOf } from '../../public/island-state.mjs';
+import { ringLevel } from '../../public/context-ring.mjs';
 
 // The sessions of a phone's list, and how they are arranged: by directory and
 // by the user's groups, as in the sidebar of the management page. A phone can
@@ -12,7 +13,7 @@ const folder = path => basename(String(path || '').replaceAll('\\', '/'));
 const text = (value, most) => typeof value === 'string' ? value.slice(0, most) : '';
 
 export class Arrangement {
-  constructor({ store, groups, discover, claudeState, threshold, onChange = () => {} }) { Object.assign(this, { store, groups, discover, claudeState, threshold, onChange }); }
+  constructor({ store, groups, discover, claudeState, thresholds, onChange = () => {} }) { Object.assign(this, { store, groups, discover, claudeState, thresholds, onChange }); }
   // Claude sessions, which a phone can open; with `all`, those of other
   // programs too, which it can only see. Grouped ones are listed at any age.
   async sessions({ all = false, counted = true } = {}) {
@@ -22,10 +23,11 @@ export class Arrangement {
       .sort((a, b) => (a.state === 'offline') - (b.state === 'offline') || String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, LIMIT);
   }
   row(s, all, counted) {
-    const claude = s.session.client === 'claude', cycle = this.store.activeCycle(s.session), stopped = cycle?.state === 'needs_attention', address = groupAddress(s.session);
+    const claude = s.session.client === 'claude', cycle = this.store.activeCycle(s.session), stopped = cycle?.state === 'needs_attention', address = groupAddress(s.session), limits = this.thresholds(s.session);
+    const percent = claude ? s.usage?.usedPercent ?? s.runtime?.usage?.usedPercent ?? null : percentOf(s.usage || s.lastUsage);
     return { id: claude ? s.session.id : address, ...(all ? { address, client: s.session.client } : {}), name: s.session.name || '未命名会话', folder: folder(s.session.cwd),
       state: claude ? this.claudeState(s, stopped, counted) : STATES[islandState({ ...s, cycle }, Date.now(), counted)] ?? 'offline', updatedAt: s.session.updatedAt ?? null,
-      percent: claude ? s.usage?.usedPercent ?? s.runtime?.usage?.usedPercent ?? null : percentOf(s.usage || s.lastUsage), model: s.runtime?.model ?? null, maintaining: Boolean(cycle) && !stopped, stopped, threshold: this.threshold(s.session) };
+      percent, level: ringLevel(percent, limits), model: s.runtime?.model ?? null, maintaining: Boolean(cycle) && !stopped, stopped, threshold: limits.hard };
   }
   // Only names of directories are told, never their paths.
   layout() {

@@ -9,7 +9,7 @@ export function mountPower(container, { request, post, toast }) {
   const now = make('button', 'button', '关机'); now.type = 'button';
   const after = row('任务全部结束后关机', '', toggle), at = row('现在关机', '先倒计时 60 秒，期间可以取消。', now), group = make('div', 'settings-group'); group.append(after.node, at.node);
   after.detail.setAttribute('role', 'status');
-  const note = make('p', 'settings-note warn'); note.setAttribute('role', 'status'); note.hidden = true;
+  const note = make('p', 'settings-note warn fold'); note.setAttribute('role', 'status'); note.hidden = true;
   container.append(make('p', 'settings-pane-description', '关机前会弹出提示并倒计时 60 秒。没有取消的话，先正常退出 VS Code、ChatGPT、Antigravity、Grok Build 和 Plexus，全部退出后再关机。'), group, note,
     make('p', 'settings-note', '不会强制结束任何应用。如果有应用在等你保存文件或确认，电脑就不关机，并在这里和手机上说明是哪一个。“任务全部结束”指 Plexus 能看到的会话都没有在工作、没有等你处理，也没有在等额度恢复；开关用过一次后自动关闭，重新启动电脑后也是关闭的。'));
 
@@ -19,7 +19,8 @@ export function mountPower(container, { request, post, toast }) {
     after.detail.textContent = status.afterWork && !going ? view.detail : '所有会话都完成后关机，只执行一次。';
     at.title.textContent = going ? view.title : '现在关机'; at.detail.textContent = going ? view.detail : '先倒计时 60 秒，期间可以取消。';
     now.textContent = going ? '取消关机' : '关机'; now.dataset.action = going ? 'cancel' : 'now'; now.disabled = busy || status.phase === 'leaving' || !going && !status.available;
-    note.textContent = !status.available ? '需要打开 Plexus 桌面应用才能关机：由它显示提示并退出各个应用。' : status.result ? view.title + '：' + view.detail : ''; note.hidden = !note.textContent;
+    const say = !status.available ? '需要打开 Plexus 桌面应用才能关机：由它显示提示并退出各个应用。' : status.result ? view.title + '：' + view.detail : '';
+    if (say) note.textContent = say; note.hidden = !say;
   }
   async function load() { try { render((await request('/api/shutdown')).shutdown); } catch (error) { toast(error.message); } }
   async function act(input) { busy = true; toggle.disabled = now.disabled = true; let status = null; try { status = (await post('/api/shutdown', input)).shutdown; } catch (error) { toast(error.message); } busy = false; if (status) render(status); else await load(); }

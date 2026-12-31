@@ -1,12 +1,35 @@
 package dev.plexus.plexus_remote
 
-/** Made by tool/ring_icons.py: named one by one, so that none is taken for unused and left out. */
-object RingIcons {
-    private val ICONS = arrayOf(
-        intArrayOf(R.drawable.ic_ring_working_0, R.drawable.ic_ring_working_5, R.drawable.ic_ring_working_10, R.drawable.ic_ring_working_15, R.drawable.ic_ring_working_20, R.drawable.ic_ring_working_25, R.drawable.ic_ring_working_30, R.drawable.ic_ring_working_35, R.drawable.ic_ring_working_40, R.drawable.ic_ring_working_45, R.drawable.ic_ring_working_50, R.drawable.ic_ring_working_55, R.drawable.ic_ring_working_60, R.drawable.ic_ring_working_65, R.drawable.ic_ring_working_70, R.drawable.ic_ring_working_75, R.drawable.ic_ring_working_80, R.drawable.ic_ring_working_85, R.drawable.ic_ring_working_90, R.drawable.ic_ring_working_95, R.drawable.ic_ring_working_100),
-        intArrayOf(R.drawable.ic_ring_attention_0, R.drawable.ic_ring_attention_5, R.drawable.ic_ring_attention_10, R.drawable.ic_ring_attention_15, R.drawable.ic_ring_attention_20, R.drawable.ic_ring_attention_25, R.drawable.ic_ring_attention_30, R.drawable.ic_ring_attention_35, R.drawable.ic_ring_attention_40, R.drawable.ic_ring_attention_45, R.drawable.ic_ring_attention_50, R.drawable.ic_ring_attention_55, R.drawable.ic_ring_attention_60, R.drawable.ic_ring_attention_65, R.drawable.ic_ring_attention_70, R.drawable.ic_ring_attention_75, R.drawable.ic_ring_attention_80, R.drawable.ic_ring_attention_85, R.drawable.ic_ring_attention_90, R.drawable.ic_ring_attention_95, R.drawable.ic_ring_attention_100),
-    )
+import android.annotation.SuppressLint
+import android.content.Context
+import kotlin.math.abs
 
-    /** The ring for a context that is `percent` full, in steps of five. */
-    fun of(percent: Int, attention: Boolean) = ICONS[if (attention) 1 else 0][((percent + 2) / 5).coerceIn(0, 20)]
+/** One session as the island shows it: how full its context is, null if unknown; by its thresholds normal, warm or high; and its state. */
+class Ring(val percent: Int?, val level: String, val state: String)
+
+/**
+ * The status icon: up to three rings side by side, as in the closed island on
+ * the computer. Every look is a resource of its own, made by the drawRings task
+ * in build.gradle.kts, because some systems (HyperOS among them) show the app's
+ * own icon instead of one that was drawn while running. The more rings, the
+ * smaller they are, and the fewer steps they are drawn in.
+ */
+object RingIcons {
+    // The same as LOOKS in build.gradle.kts.
+    private val ONE = mapOf("normal" to (0..100 step 5).toList(), "warm" to (30..100 step 5).toList(), "high" to (50..100 step 5).toList())
+    private val TWO = mapOf("normal" to listOf(0, 25, 50, 75), "warm" to listOf(40, 65, 90), "high" to listOf(70, 95))
+    private val THREE = mapOf("normal" to listOf(30), "warm" to listOf(60), "high" to listOf(90))
+
+    @SuppressLint("DiscouragedApi")
+    fun of(context: Context, rings: List<Ring>): Int {
+        if (rings.isEmpty()) return R.drawable.ic_notice
+        val steps = when (rings.size) { 1 -> ONE; 2 -> TWO; else -> THREE }
+        val name = "ic_rings" + rings.take(3).joinToString("") { ring ->
+            val level = if (ring.level in steps) ring.level else "normal"
+            val state = when (ring.state) { "attention" -> "a"; "maintaining" -> "m"; "idle" -> "i"; else -> "r" }
+            // Two and three rings are of sessions at work or waiting for the user only.
+            "_" + (if (rings.size > 1 && state == "i") "r" else state) + level.first() + steps.getValue(level).minBy { abs(it - (ring.percent ?: 0)) }
+        }
+        return context.resources.getIdentifier(name, "drawable", context.packageName).takeIf { it != 0 } ?: R.drawable.ic_notice
+    }
 }

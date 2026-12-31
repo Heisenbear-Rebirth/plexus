@@ -37,20 +37,32 @@
     <nav class="settings-sidebar" aria-label="设置分类">
       <h2 id="settings-title" class="settings-sidebar-title">设置</h2>
       <ul id="settings-tree" class="settings-tree">
-        <li data-pane="island" data-desktop-only hidden><button type="button" class="settings-item" data-pane="island"><span class="settings-icon icon-island" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="3" y="7.5" width="14" height="5" rx="2.5"/></svg></span>灵动岛</button>
-          <ul class="settings-children"><li><button type="button" class="settings-child" data-pane="island" data-section="island-look">外观</button></li><li><button type="button" class="settings-child" data-pane="island" data-section="island-glass">液态玻璃</button></li><li><button type="button" class="settings-child" data-pane="island" data-section="island-snap">吸附</button></li><li><button type="button" class="settings-child" data-pane="island" data-section="island-motion">动画</button></li></ul></li>
+        <li data-pane="general"><button type="button" class="settings-item" data-pane="general"><span class="settings-icon icon-general" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 6.8h12M4 13.2h12" class="icon-stroke" stroke-width="1.7" stroke-linecap="round"/><circle cx="12.6" cy="6.8" r="2.3"/><circle cx="7.4" cy="13.2" r="2.3"/></svg></span>通用</button></li>
+        <li data-pane="island" data-desktop-only hidden><button type="button" class="settings-item" data-pane="island" aria-expanded="false" aria-controls="island-sections"><span class="settings-icon icon-island" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="3" y="7.5" width="14" height="5" rx="2.5"/></svg></span>灵动岛<svg class="icon settings-chevron" aria-hidden="true"><use href="#i-right"/></svg></button>
+          <ul id="island-sections" class="settings-children"><li><button type="button" class="settings-child" data-pane="island" data-section="island-look">外观</button></li><li><button type="button" class="settings-child" data-pane="island" data-section="island-glass">液态玻璃</button></li><li><button type="button" class="settings-child" data-pane="island" data-section="island-snap">吸附</button></li><li><button type="button" class="settings-child" data-pane="island" data-section="island-motion">动画</button></li></ul></li>
         <li data-pane="remote"><button type="button" class="settings-item" data-pane="remote"><span class="settings-icon icon-remote" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="6" y="2.8" width="8" height="14.4" rx="2"/></svg></span>远程控制</button></li>
         <li data-pane="peer"><button type="button" class="settings-item" data-pane="peer"><span class="settings-icon icon-peer" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3.5 7h11l-3-3M16.5 13h-11l3 3" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>通信</button></li>
-        <li data-pane="prompts"><button type="button" class="settings-item" data-pane="prompts"><span class="settings-icon icon-prompts" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v6.5A1.5 1.5 0 0 1 16 14H9l-3.5 2.5V14H4a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 4 4.5Z"/></svg></span>提示词</button>
+        <li data-pane="prompts"><button type="button" class="settings-item" data-pane="prompts" aria-expanded="false" aria-controls="prompt-navigation"><span class="settings-icon icon-prompts" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v6.5A1.5 1.5 0 0 1 16 14H9l-3.5 2.5V14H4a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 4 4.5Z"/></svg></span>提示词<svg class="icon settings-chevron" aria-hidden="true"><use href="#i-right"/></svg></button>
           <nav id="prompt-navigation" class="settings-children prompt-navigation" role="tablist" aria-label="提示词分类" aria-orientation="vertical"></nav></li>
         <li data-pane="connection"><button type="button" class="settings-item" data-pane="connection"><span class="settings-icon icon-connection" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M8 12l4-4M7 9.5 5.5 11a2.5 2.5 0 0 0 3.5 3.5L10.5 13M13 10.5 14.5 9A2.5 2.5 0 0 0 11 5.5L9.5 7" fill="none" stroke-width="1.8" stroke-linecap="round"/></svg></span>连接</button></li>
         <li data-pane="updates" data-updates-only hidden><button type="button" class="settings-item" data-pane="updates"><span class="settings-icon icon-updates" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.8v8.4m0 0-3.4-3.4m3.4 3.4 3.4-3.4M4.8 15.8h10.4" class="icon-stroke" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span>软件更新<span id="updates-badge" class="settings-badge" aria-label="有可安装的更新" hidden>1</span></button></li>
         <li data-pane="power"><button type="button" class="settings-item" data-pane="power"><span class="settings-icon icon-power" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.6v6M6.2 6.2a5.4 5.4 0 1 0 7.6 0" class="icon-stroke" stroke-width="1.8" stroke-linecap="round"/></svg></span>关机</button></li>
-        <li data-pane="about"><button type="button" class="settings-item" data-pane="about"><span class="settings-icon icon-about" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="6" r="1.4"/><rect x="8.9" y="8.6" width="2.2" height="6.4" rx="1.1"/></svg></span>关于</button></li>
       </ul>
     </nav>
     <section class="settings-content" aria-live="polite">
       <header class="settings-content-heading"><h3 id="settings-pane-title">设置</h3><button class="icon-button" data-close="settings-dialog" type="button" aria-label="关闭设置"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+      <div id="pane-general" class="settings-pane" data-pane="general" hidden>
+        <section id="startup-section" class="settings-section" hidden>
+          <div class="settings-group"><div class="setting-row"><div><strong>开机时启动</strong><p id="startup-detail" role="status">登录 Windows 后自动运行，只显示托盘图标和灵动岛，不打开窗口。</p></div><button id="startup-switch" class="switch" type="button" role="switch" aria-checked="false" aria-label="开机时启动"></button></div></div>
+        </section>
+        <section class="settings-section">
+          <h4 class="settings-section-title">关于</h4>
+          <div class="settings-group">
+            <div class="setting-row"><div><strong>Plexus</strong><p id="about-root" class="small muted"></p></div><span id="version" class="version"></span></div>
+            <div class="setting-row"><div><strong>更新</strong><p id="about-update-text">新版本发布在 GitHub Releases。</p></div><a id="about-update-link" class="button" href="https://github.com/Heisenbear-Rebirth/plexus/releases" target="_blank" rel="noreferrer">查看版本</a></div>
+          </div>
+        </section>
+      </div>
       <div id="pane-island" class="settings-pane" data-pane="island" hidden></div>
       <div id="pane-prompts" class="settings-pane" data-pane="prompts" hidden><form id="prompt-form">
         <p class="settings-pane-description">应用于此管理台的所有项目。普通消息在入队时采用设置；维护提示词从下一次发送起采用设置。离开这一页会保留草稿。</p>
@@ -63,7 +75,7 @@
       <div id="pane-peer" class="settings-pane" data-pane="peer" hidden>
         <p class="settings-pane-description">应用于此电脑上已允许 Claude 连接的全部会话，切换后无需重开面板。</p>
         <div class="settings-group"><div class="setting-row"><div><strong>允许不同权限模式互发消息</strong><p>Claude 默认暂存“绕过权限”与 auto 等需审批模式之间的消息，约 5 分钟后过期。开启后直接接收，不再比较权限类别。</p></div><button id="peer-cross-mode" class="switch" type="button" role="switch" aria-checked="false" aria-label="允许不同权限模式互发消息"></button></div></div>
-        <p class="settings-note">开启后，需审批模式的会话若读到被注入的内容，可借“绕过权限”的会话执行操作。只在信任全部协作会话时开启。不修改 Claude 的设置文件。</p><p id="peer-cross-mode-status" class="settings-note" role="status"></p><div id="peer-settings-error" class="notice error" role="alert" hidden></div>
+        <p class="settings-note">开启后，需审批模式的会话若读到被注入的内容，可借“绕过权限”的会话执行操作。只在信任全部协作会话时开启。不修改 Claude 的设置文件。</p><p id="peer-cross-mode-status" class="settings-note" role="status"></p><div id="peer-settings-error" class="notice error fold" role="alert" hidden></div>
         <div class="settings-group"><div class="setting-row"><div><strong>后台任务计入“工作中”</strong><p>会话有后台任务在运行时显示为工作中，并暂停整理。关闭后，只有 Claude 正在回复时才显示为工作中。</p></div><button id="background-working" class="switch" type="button" role="switch" aria-checked="true" aria-label="后台任务计入工作中"></button></div></div>
       </div>
       <div id="pane-remote" class="settings-pane" data-pane="remote" hidden></div>
@@ -78,12 +90,6 @@
         </div>
       </div>
       <div id="pane-updates" class="settings-pane" data-pane="updates" hidden></div>
-      <div id="pane-about" class="settings-pane" data-pane="about" hidden>
-        <div class="settings-group">
-          <div class="setting-row"><div><strong>Plexus</strong><p id="about-root" class="small muted"></p></div><span id="version" class="version"></span></div>
-          <div class="setting-row"><div><strong>更新</strong><p id="about-update-text">新版本发布在 GitHub Releases。</p></div><a id="about-update-link" class="button" href="https://github.com/Heisenbear-Rebirth/plexus/releases" target="_blank" rel="noreferrer">查看版本</a></div>
-        </div>
-      </div>
     </section>
   </div></dialog>
   <dialog id="hook-dialog" class="hook-dialog" aria-labelledby="hook-title"><header class="dialog-heading"><div><h2 id="hook-title">会话接口</h2><p id="hook-session" class="small muted"></p></div><button class="icon-button" data-close="hook-dialog" type="button" aria-label="关闭会话接口"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header><p class="dialog-description">外部程序（如 MCP 服务、后台任务）可以通过此接口向本会话发送消息，会话空闲时会被唤醒。持有密钥即可向本会话发消息，只交给可信的程序。</p><p id="hook-warning" class="notice" hidden></p><div id="hook-body"></div><div id="hook-error" class="notice error" role="alert" hidden></div><footer class="dialog-footer"><button id="hook-disable" class="button danger" type="button" hidden>停用接口</button><button id="hook-rotate" class="button" type="button" hidden>重置密钥</button><span class="spacer"></span><button class="button" data-close="hook-dialog" type="button">关闭</button><button id="hook-enable" class="button primary" type="button" hidden>开启接口</button></footer></dialog>

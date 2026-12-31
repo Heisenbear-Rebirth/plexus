@@ -44,6 +44,13 @@ class PanelColors extends ThemeExtension<PanelColors> {
   Color get attention => ground == dark.ground ? const Color(0xFFFF9F43) : const Color(0xFFD97706);
   Color get working => waiting;
 
+  /// How full a context is, by the thresholds of its session, as on the computer.
+  Color level(String? name) => switch (name) {
+    'warm' => ground == dark.ground ? const Color(0xFFFFD60A) : const Color(0xFFB7791F),
+    'high' => ground == dark.ground ? const Color(0xFFFF5A4F) : const Color(0xFFD63B2F),
+    _ => plexus,
+  };
+
   static PanelColors of(BuildContext context) => Theme.of(context).extension<PanelColors>()!;
 
   @override

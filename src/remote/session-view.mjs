@@ -1,5 +1,5 @@
 import { readPage } from './transcript-tail.mjs';
-import { presentMessages, presentPartial, presentWriting, isWriting, WRITING_AFTER_MS, presentPermission, presentLimit, presentRetry, fullText } from './present.mjs';
+import { presentMessages, presentPartial, presentWriting, isWriting, WRITING_AFTER_MS, presentPermission, presentLimit, presentRetry, fullText, taskEnding } from './present.mjs';
 
 // One session as a phone shows it: finished messages from the transcript, live
 // ones from the wrapper, both turned into the same display items. Phones that
@@ -11,7 +11,7 @@ export class SessionView {
   constructor({ id, transcript, connect, extra = () => ({}), readPageImpl = readPage, statImpl, now = Date.now }) {
     Object.assign(this, { id, transcript, connect, extra, readPageImpl, statImpl, now });
     this.phones = new Set(); this.messages = []; this.seen = new Set(); this.cursor = null; this.partials = new Map(); this.sent = new Map(); this.order = [];
-    this.permissions = new Map(); this.queue = new Map(); this.runtime = null; this.options = { models: [], commands: [], features: [] };
+    this.permissions = new Map(); this.queue = new Map(); this.commandsRunning = new Map(); this.tasks = new Set(); this.ended = new Map(); this.checking = new Set(); this.runtime = null; this.options = { models: [], commands: [], features: [] };
     this.turn = null; this.waited = 0; this.waitingSince = null; this.thinking = null; this.limit = null; this.retry = null; this.version = 0; this.finished = null; this.mode = 'connecting'; this.generation = 0; this.lastStatus = '';
   }
   async attach(phone) {
@@ -91,10 +91,12 @@ export class SessionView {
   event(e) {
     if (e.kind === 'snapshot') {
       this.mode = 'live'; this.runtime = e.runtime; this.options = { models: e.models, commands: e.commands, features: e.features };
+      this.commandsRunning.clear(); this.tasks.clear(); this.checking.clear();
       const last = Date.parse(this.messages.at(-1)?.at ?? 0) || 0;
       for (const old of e.events) if (old.kind === 'message' && !(this.messages.length && Date.parse(old.message.at) < last)) this.add(old.message);
         else if (old.kind === 'rate-limit') this.limit = old.info;
         else if (old.kind === 'system') this.system(old, last);
+      if (e.tasks) this.tasks = new Set(e.tasks); // Not told by a wrapper from before 0.13.
       this.partials = new Map(e.partials.filter(p => !p.parent).map(p => [p.key, p])); this.permissions = new Map(e.permissions.map(p => [p.id, p])); this.queue = new Map(e.queue.map(q => [q.uuid, q]));
       this.watchWriting(); this.turn = e.turnStartedAt; this.waited = 0; this.waiting(); this.thinking = this.partials.size && [...this.partials.values()].some(p => p.type === 'thinking') ? { startedAt: [...this.partials.values()].find(p => p.type === 'thinking').at, tokens: e.thinkingTokens } : null;
       return this.changed();
@@ -109,7 +111,7 @@ export class SessionView {
       case 'message-start': this.retry = null; if (!e.parent) for (const [key, p] of this.partials) if (p.id !== e.id) this.partials.delete(key); break;
       case 'queue': this.queue.set(e.entry.uuid, e.entry); break;
       case 'dequeue': this.queue.delete(e.uuid); break;
-      case 'permission': this.permissions.set(e.entry.id, e.entry); this.waiting(); break;
+      case 'permission': this.permissions.set(e.entry.id, e.entry); this.checking.delete(e.entry.toolUseId); this.waiting(); break;
       case 'permission-closed': this.permissions.delete(e.id); this.waiting(); break;
       case 'runtime': this.runtime = e.runtime; break;
       case 'options': this.options = { ...this.options, models: e.models, commands: e.commands }; break;
@@ -120,7 +122,23 @@ export class SessionView {
     }
     this.changed();
   }
+  // Commands and agents, from start to end. A foreground command is told of only
+  // after a few seconds; the ones in the background are listed as a whole.
+  task(subtype, d) {
+    const id = d.task_id, over = subtype === 'task_notification' ? d.status : d.patch?.status;
+    if (d.tool_use_id && subtype !== 'permission_check_status') this.checking.delete(d.tool_use_id);
+    if (subtype === 'permission_check_status') { if (d.status === 'checking') this.checking.add(d.tool_use_id); else this.checking.delete(d.tool_use_id); }
+    else if (subtype === 'background_tasks_changed') this.tasks = new Set((d.tasks ?? []).map(t => t.task_id));
+    else if (subtype === 'task_started') { if (d.is_backgrounded === false) { if (d.tool_use_id) this.commandsRunning.set(id, d.tool_use_id); } else this.tasks.add(id); }
+    else {
+      if (d.patch?.is_backgrounded) { this.commandsRunning.delete(id); this.tasks.add(id); }
+      const how = { completed: 'finished', failed: 'failed', killed: 'stopped', stopped: 'stopped' }[over]; if (!how) return;
+      this.commandsRunning.delete(id); this.tasks.delete(id); this.ended.set(id, how); if (this.ended.size > 500) this.ended.delete(this.ended.keys().next().value);
+    }
+  }
+  taskState(id) { return this.ended.get(id) ?? (this.mode === 'live' && this.tasks.has(id) ? 'running' : 'unknown'); }
   system(e, last) {
+    if (e.subtype.startsWith('task_') || ['background_tasks_changed', 'permission_check_status'].includes(e.subtype)) { if (e.data && e.subtype !== 'task_progress') { this.task(e.subtype, e.data); this.version++; } return; }
     if (e.subtype === 'thinking_tokens') { if (this.thinking) this.thinking.tokens = e.data?.estimated_tokens ?? this.thinking.tokens; return; }
     if (e.subtype === 'status') { this.compacting = e.data?.status === 'compacting'; return; }
     if (['compact_boundary', 'local_command', 'informational', 'api_error'].includes(e.subtype) && e.at >= last) this.add({ type: 'system', subtype: e.subtype, uuid: e.uuid, at: new Date(e.at).toISOString(), data: e.data });
@@ -162,7 +180,10 @@ export class SessionView {
     clearTimeout(this.flushTimer); this.flushTimer = null;
     const busy = this.busy(), waitingFor = this.permissions.values().next().value?.toolUseId ?? null, stamp = `${this.version}:${busy}:${waitingFor}`;
     // While text streams in, the finished part is not worked out again.
-    if (this.finished?.stamp !== stamp) this.finished = { stamp, items: presentMessages(this.messages, { busy, waitingFor }).map(item => ({ item, text: JSON.stringify(item) })) };
+    if (this.finished?.stamp !== stamp) {
+      const asked = new Set([...this.permissions.values()].map(p => p.toolUseId));
+      this.finished = { stamp, items: presentMessages(this.messages, { busy, waitingFor, asked, started: new Set(this.commandsRunning.values()), checking: this.checking, task: id => this.taskState(id) }).map(item => ({ item, text: JSON.stringify(item) })) };
+    }
     const entries = [...this.finished.items, ...[...this.partials.values()].map(p => p.row ?? presentPartial(p)).filter(Boolean).map(item => ({ item, text: item.t === 'text' ? null : JSON.stringify(item) }))];
     const set = [], append = [], order = entries.map(e => e.item.k), next = new Map();
     for (const entry of entries) {
@@ -217,7 +238,8 @@ export class SessionView {
   async older(cursor) {
     if (!cursor || !Number.isSafeInteger(cursor.offset) || cursor.offset < 0 || cursor.want !== null && typeof cursor.want !== 'string' || !this.file) throw new Error('没有更早的内容。');
     const page = await this.readPageImpl(this.file, { cursor: { offset: cursor.offset, want: cursor.want } });
-    return { items: presentMessages(page.messages), cursor: page.cursor };
+    for (const m of this.messages) { const end = taskEnding(m); if (end) this.ended.set(...end); } // An older command may have ended on a page that is here already.
+    return { items: presentMessages(page.messages, { busy: false, waitingFor: null, task: id => this.taskState(id) }), cursor: page.cursor };
   }
   // The whole input or output of a tool call that was shortened in the list.
   detail(key) { return fullText(this.messages, key); }

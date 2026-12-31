@@ -198,7 +198,7 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .session-mark { --state: var(--faint); position: relative; display: inline-grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0; }
 .session-mark .context-ring { width: 16px; height: 16px; }
 .session-mark :is(.ring-track, .ring-value) { stroke-width: 6.5; }
-.session-mark .ring-tick { display: none; }
+.session-mark :is(.ring-zone, .ring-cut) { display: none; }
 .session-mark .ring-core { fill: var(--state); transition: fill var(--motion-panel) ease, stroke var(--motion-panel) ease; }
 .session-mark .context-ring.stale .ring-value { stroke: var(--faint); }
 .session-mark:is(.connected, .idle) { --state: var(--green); }
@@ -421,21 +421,23 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .usage-summary { display: grid; place-items: center; }
 .usage-summary > * { grid-area: 1 / 1; }
 .usage-figures { display: grid; justify-items: center; gap: 1px; font-size: .75rem; color: var(--muted); }
-/* Context ring: a thick round-capped arc, like an Activity ring. */
+/* Context ring: one round-capped arc on a track that two fine cuts divide at
+   the thresholds; the last part is where Plexus tidies first. */
 .context-ring { width: 132px; height: 132px; flex-shrink: 0; overflow: visible; }
-.context-ring circle { fill: none; }
-.ring-track { stroke: var(--fill); stroke-width: 3.6; }
+.context-ring :is(circle, path) { fill: none; }
+.ring-track { stroke: var(--fill); stroke-width: 2.6; }
+.ring-zone { stroke: var(--red); opacity: .15; stroke-width: 2.6; transform: rotate(-90deg); transform-origin: 22px 22px; }
+.ring-cut { stroke: var(--surface); stroke-width: .75; }
 .ring-value {
-  stroke: var(--accent); stroke-width: 3.6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 22px 22px;
+  stroke: var(--accent); stroke-width: 2.6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 22px 22px;
   transition: stroke-dasharray var(--motion-disclosure) var(--spring), stroke var(--motion-panel) ease;
 }
 .ring-value.filling { transition: stroke-dasharray 1000ms var(--spring-fill) var(--fill-delay, 0ms), stroke var(--motion-panel) ease; }
-.context-ring[data-level=high] .ring-value { stroke: var(--orange); }
+.context-ring[data-level=warm] .ring-value { stroke: var(--yellow); }
+.context-ring[data-level=high] .ring-value { stroke: var(--red); }
 .context-ring[data-level=unknown] .ring-value { stroke: transparent; }
-.ring-tick { fill: var(--surface); stroke: var(--faint); stroke-width: .5; r: 1.05px; }
-.context-ring[data-level=unknown] .ring-tick { opacity: .5; }
 .usage-number { font: 600 1.75rem/1.1 var(--font-display); letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--ink); }
-.usage-number.high { color: var(--orange); }
+.usage-number.high { color: var(--red); }
 .usage-info { display: contents; font-variant-numeric: tabular-nums; }
 .usage-meter { display: block; width: 100%; height: 6px; border: 0; border-radius: 99px; overflow: hidden; background: var(--fill); }
 .usage-meter::-webkit-meter-bar { background: var(--fill); border: 0; border-radius: 99px; height: 6px; }
@@ -588,6 +590,26 @@ code { font-family: var(--font-mono); font-size: .92em; }
   background: var(--fill-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%238e8e93' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 8l4.5 4.5L14.5 8'/%3E%3C/svg%3E") no-repeat right 9px center / 15px;
 }
 .message-toolbar select:hover, .prompt-preview-heading select:hover { background-color: var(--fill); }
+/* The list of a select, drawn by the page where the browser allows it: it
+   opens out of its button, in the look of the other floating surfaces. */
+@supports (appearance: base-select) {
+  .message-toolbar select, .prompt-preview-heading select, ::picker(select) { appearance: base-select; }
+  .message-toolbar select, .prompt-preview-heading select { display: inline-flex; align-items: center; gap: 8px; min-height: 0; padding-right: 9px; background-image: none; cursor: default; transition: background-color var(--motion-fade) ease; }
+  select::picker-icon { content: ""; width: 6px; height: 6px; margin: -3px 2px 0 auto; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; rotate: 45deg; transition: rotate var(--motion-panel) var(--spring), translate var(--motion-panel) var(--spring); }
+  select:open::picker-icon { rotate: -135deg; translate: 0 3px; }
+  ::picker(select) {
+    position-area: block-end span-inline-start; margin-block: 5px; padding: 5px; border: 0; border-radius: 12px; background: var(--material-strong); color: var(--ink); box-shadow: var(--shadow-dialog);
+    backdrop-filter: blur(24px) saturate(180%); min-width: anchor-size(width); font-size: .8125rem;
+    opacity: 0; transform: translateY(-4px) scale(.98); transform-origin: top;
+    transition: opacity var(--motion-fade) ease, transform var(--motion-panel) var(--spring-snappy), display var(--motion-panel) allow-discrete, overlay var(--motion-panel) allow-discrete;
+  }
+  ::picker(select):popover-open { opacity: 1; transform: none; }
+  @starting-style { ::picker(select):popover-open { opacity: 0; transform: translateY(-4px) scale(.98); } }
+  select option { display: flex; align-items: center; gap: 8px; min-height: 0; padding: 6px 12px 6px 8px; border-radius: 7px; white-space: nowrap; }
+  select option:is(:hover, :focus-visible) { background: var(--fill); outline: none; }
+  select option:checked { font-weight: 600; }
+  select option::checkmark { content: ""; width: 5px; height: 9px; margin: -3px 5px 0 3px; border: solid var(--accent); border-width: 0 1.75px 1.75px 0; rotate: 45deg; }
+}
 .message-scope { font-size: .75rem; color: var(--muted); padding: 0 34px; margin: 0 0 10px; }
 .message-layout { display: grid; grid-template-columns: minmax(240px, .8fr) minmax(0, 1.4fr); flex: 1; min-height: 0; box-shadow: inset 0 1px var(--line); }
 .message-feed, .message-detail { min-width: 0; overflow: auto; overscroll-behavior: contain; }
@@ -721,7 +743,11 @@ dialog[open]::backdrop { opacity: 1; }
 .settings-item:hover { background: var(--fill-2); }
 .settings-item[aria-current=true] { background: var(--accent); color: var(--on-accent); }
 /* With a section picked below it, the section carries the mark; two marks would compete. */
-.settings-tree > li.open:has([aria-selected=true], .settings-child[aria-current=true]) > .settings-item { background: transparent; color: var(--ink); font-weight: 600; }
+.settings-tree > li.open:has([aria-selected=true], .settings-child[aria-current=true]) > .settings-item[aria-current=true] { background: transparent; color: var(--ink); font-weight: 600; }
+/* The arrow of a page with parts of its own: it turns as they unfold. */
+.settings-chevron { width: 12px; height: 12px; margin: -8px -8px -8px auto; padding: 8px; box-sizing: content-box; stroke-width: 2; color: var(--muted); transition: transform var(--motion-panel) var(--spring), color var(--motion-fade) ease; }
+.settings-item[aria-current=true] .settings-chevron { color: inherit; opacity: .8; }
+.settings-item[aria-expanded=true] .settings-chevron { transform: rotate(90deg); }
 .settings-icon { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex-shrink: 0; box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .18); }
 .settings-icon svg { width: 15px; height: 15px; fill: #fff; stroke: #fff; }
 .icon-island { background: linear-gradient(180deg, #3a3a3c, #1c1c1e); }
@@ -729,7 +755,7 @@ dialog[open]::backdrop { opacity: 1; }
 .icon-peer { background: linear-gradient(180deg, #3fd36b, #24a14a); }
 .icon-remote { background: linear-gradient(180deg, #5ac8fa, #1f8fe0); }
 .icon-connection { background: linear-gradient(180deg, #ffb340, #f08a00); }
-.icon-about { background: linear-gradient(180deg, #a1a1a6, #7c7c80); }
+.icon-general { background: linear-gradient(180deg, #a1a1a6, #7c7c80); }
 .icon-power { background: linear-gradient(180deg, #ff7a70, #e0453a); }
 .icon-updates { background: linear-gradient(180deg, #7d7aff, #5856d6); }
 .settings-icon svg .icon-stroke { fill: none; }
@@ -745,14 +771,15 @@ dialog[open]::backdrop { opacity: 1; }
 @keyframes update-spin { to { rotate: 1turn; } }
 @media (prefers-reduced-motion: reduce) { .update-status.busy strong::after { animation-duration: 2.4s; } }
 .update-progress { width: 100%; max-width: 360px; height: 6px; margin: 8px 0 2px; border-radius: 3px; background: var(--fill-2); overflow: hidden; }
-.update-progress[hidden], .update-notes[hidden] { display: none; }
 .update-progress span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transform: scaleX(var(--progress, 0)); transition: transform 300ms ease-out; }
 .update-notes { justify-self: start; margin-top: 4px; text-decoration: none; }
-.settings-children { display: none; padding: 2px 0 8px 32px; }
-.settings-tree > li.open > .settings-children { display: flex; flex-direction: column; gap: 1px; }
-.settings-child, .settings-children .prompt-tab { width: 100%; text-align: left; padding: 5px 10px; border-radius: 7px; font-size: .78rem; color: var(--ink-2); }
+.settings-children { display: none; padding-left: 32px; flex-direction: column; gap: 1px; }
+.settings-children > :first-child { margin-top: 2px; }
+.settings-children > :last-child { margin-bottom: 8px; }
+.settings-tree > li.open > .settings-children { display: flex; }
+.settings-child, .settings-children .prompt-tab { width: 100%; text-align: left; padding: 5px 10px; border-radius: 7px; font-size: .78rem; color: var(--ink-2); transition: background-color var(--motion-fade) ease, color var(--motion-fade) ease; }
 .settings-child:hover, .settings-children .prompt-tab:hover { background: var(--fill-2); }
-.settings-child[aria-current=true], .settings-children .prompt-tab[aria-selected=true] { color: var(--accent-ink); font-weight: 600; background: var(--tint); }
+.settings-child[aria-current=true], .settings-item[aria-current=true] + .settings-children .prompt-tab[aria-selected=true] { color: var(--accent-ink); font-weight: 600; background: var(--tint); }
 .settings-children .prompt-tab:nth-child(4) { margin-top: 8px; }
 .settings-content { overflow: auto; padding: 0 28px 24px; position: relative; overscroll-behavior: contain; }
 .settings-content:has(> #pane-prompts:not([hidden])) { padding-bottom: 0; }
@@ -761,13 +788,17 @@ dialog[open]::backdrop { opacity: 1; }
 .settings-content-heading h3 { font: 650 1.25rem/1.3 var(--font-display); margin: 0; }
 .settings-pane { padding-top: 8px; }
 .settings-pane[hidden] { display: none; }
+/* A page that is still reading what it shows; see enterPane in app.js. */
+.settings-pane.arriving { opacity: 0; }
+.settings-pane.arriving :is(*, *::before, *::after) { transition: none !important; }
 .settings-note ~ .settings-group { margin-top: 18px; }
 .settings-pane-description { font-size: .8125rem; color: var(--muted); margin: 0 0 16px; line-height: 1.6; }
-.settings-section { margin-bottom: 22px; scroll-margin-top: 64px; }
+.settings-section { margin-bottom: 22px; scroll-margin-top: 64px; transition: opacity var(--motion-panel) ease; }
 .settings-section.dimmed { opacity: .45; }
 .settings-section-title { font-size: .75rem; font-weight: 600; color: var(--muted); margin: 0 0 6px 4px; }
 .settings-group { background: var(--surface); border-radius: var(--radius); padding: 0 14px; box-shadow: 0 0 0 .5px var(--line); }
 .settings-group + .settings-group { margin-top: 10px; }
+.settings-section-title + .settings-group.fold[hidden] + .settings-group { margin-top: 0; }
 .settings-group .setting-row { padding: 11px 0; }
 .settings-group > :last-child { box-shadow: none; }
 .remote-section { margin-top: 18px; }
@@ -783,15 +814,14 @@ dialog[open]::backdrop { opacity: 1; }
 .remote-actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 14px; }
 .remote-good { color: var(--green-ink) !important; }
 .remote-warn { color: var(--orange-ink) !important; }
-.remote-pairing { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; padding: 18px; }
-.remote-pairing[hidden] { display: none; }
+.remote-pairing { --fold-display: flex; display: flex; flex-wrap: wrap; gap: 18px; align-items: center; padding: 18px; }
 .remote-qr { flex: 0 0 236px; background: #fff; border-radius: 10px; overflow: hidden; }
 .remote-qr svg { display: block; width: 100%; height: auto; fill: #000; }
 .remote-steps { flex: 1 1 220px; font-size: .875rem; line-height: 1.7; }
 .remote-steps ol { margin: 0; padding-left: 1.3em; }
 .settings-segmented { min-width: 190px; }
 .segmented button[aria-checked=true] { color: var(--ink); }
-.settings-slider { padding: 10px 0 12px; box-shadow: inset 0 -1px var(--line); }
+.settings-slider { transition: opacity var(--motion-panel) ease; padding: 10px 0 12px; box-shadow: inset 0 -1px var(--line); }
 .settings-slider.dimmed { opacity: .45; }
 .settings-slider-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: .875rem; }
 .settings-slider-label { font-weight: 600; display: grid; }
@@ -846,6 +876,22 @@ a.button { text-decoration: none; }
 @starting-style { .toast:not([hidden]) { opacity: 0; transform: translate(-50%, 10px) scale(.96); } }
 
 /* ——— Disclosure motion (native details keeps its semantics) ——— */
+/* Parts that come and go on a page (`.fold`, by their `hidden` attribute) and
+   the branches of the settings tree take up or give back their room smoothly. */
+.fold[hidden] { display: none; }
+@supports (interpolate-size: allow-keywords) {
+  .fold, .settings-children {
+    interpolate-size: allow-keywords; overflow: clip; overflow-clip-margin: 4px;
+    transition: block-size var(--motion-disclosure) var(--spring), margin var(--motion-disclosure) var(--spring), padding var(--motion-disclosure) var(--spring), opacity var(--motion-panel) var(--ease-out), visibility 0s;
+  }
+  .settings-children, .settings-tree > li.open > .settings-children { display: flex; }
+  .settings-children { block-size: auto; }
+  .fold[hidden], .settings-tree > li:not(.open) > .settings-children {
+    display: var(--fold-display, block) !important; block-size: 0; margin-block: 0 !important; padding-block: 0 !important; opacity: 0; visibility: hidden;
+    transition: block-size var(--motion-panel) var(--spring-snappy), margin var(--motion-panel) var(--spring-snappy), padding var(--motion-panel) var(--spring-snappy), opacity var(--motion-fade) var(--ease-out), visibility 0s linear var(--motion-panel);
+  }
+  .settings-tree > li:not(.open) > .settings-children { --fold-display: flex; }
+}
 @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
   details.threshold-settings, details.session-disclosure { interpolate-size: allow-keywords; }
   :is(details.threshold-settings, details.session-disclosure)::details-content {
@@ -981,10 +1027,11 @@ html.desktop .brand { pointer-events: none; }
   *, *::before, *::after { animation: none !important; }
   dialog, dialog[open] { transform: none; transition: opacity var(--motion-fade) ease, display var(--motion-fade) allow-discrete, overlay var(--motion-fade) allow-discrete !important; }
   dialog::backdrop { transition: opacity var(--motion-fade) ease, display var(--motion-fade) allow-discrete, overlay var(--motion-fade) allow-discrete !important; }
+  ::picker(select) { transform: none !important; }
   .button:active, .icon-button:active, .filter-button:active, .member-card:hover, .member-card:active { transform: none !important; }
   .sidebar, #sidebar-scrim { transition: none !important; }
   .toast, .toast[hidden] { transform: translateX(-50%) !important; transition: opacity var(--motion-fade) ease, display var(--motion-fade) allow-discrete !important; }
-  .mode-switch::before, .switch::after, .threshold-settings > summary::after, .project-toggle .icon, .member-card > .icon, .workspace-tab-indicator, details::details-content, .project-sessions { transition: none !important; }
+  .mode-switch::before, .switch::after, .threshold-settings > summary::after, .project-toggle .icon, .settings-chevron, .member-card > .icon, .workspace-tab-indicator, details::details-content, .project-sessions, .fold, .settings-children { transition: none !important; }
   .threshold-range::-webkit-slider-thumb { transition: none !important; }
   .threshold-range::-moz-range-thumb { transition: none !important; }
 }

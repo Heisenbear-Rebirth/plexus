@@ -25,7 +25,7 @@ export function peerInboundSummary(sessions, accept) {
 export function setupPeerSettings({ request, post, toast, getConfig, getSessions }) {
   // A page of the Settings sheet; load() runs when that page is shown.
   const dialog = $('settings-dialog'), toggle = $('peer-cross-mode');
-  const error = text => { $('peer-settings-error').textContent = text; $('peer-settings-error').hidden = !text; };
+  const error = text => { if (text) $('peer-settings-error').textContent = text; $('peer-settings-error').hidden = !text; };
   const render = () => {
     const accept = getConfig()?.claudePeerCrossModeAccept === true;
     toggle.setAttribute('aria-checked', String(accept));

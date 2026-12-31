@@ -1,6 +1,7 @@
 // A context-usage ring shared by the management page and the Dynamic Island.
-// The arc grows clockwise from twelve o'clock; two small marks show the
-// "tidy when idle" and "tidy first" thresholds. Colour follows the level.
+// The arc grows clockwise from twelve o'clock. Two fine cuts divide the track
+// at the "tidy when idle" and "tidy first" thresholds, and the part beyond the
+// second is tinted. The arc's colour follows the part it has reached.
 const NS = 'http://www.w3.org/2000/svg';
 const RADIUS = 19, CENTER = 22;
 
@@ -23,18 +24,14 @@ export function createContextRing(doc = document, label = '上下文占用', { c
   svg.setAttribute('role', 'meter'); svg.setAttribute('aria-label', label);
   svg.setAttribute('aria-valuemin', '0'); svg.setAttribute('aria-valuemax', '100');
   node('circle', { class: 'ring-track', cx: CENTER, cy: CENTER, r: RADIUS, pathLength: 100 }, svg);
+  node('circle', { class: 'ring-zone', cx: CENTER, cy: CENTER, r: RADIUS, pathLength: 100, 'stroke-dasharray': '0 100' }, svg);
   node('circle', { class: 'ring-value', cx: CENTER, cy: CENTER, r: RADIUS, pathLength: 100, 'stroke-dasharray': '0 100' }, svg);
-  node('circle', { class: 'ring-tick soft', r: 1.3, cx: CENTER, cy: CENTER - RADIUS }, svg);
-  node('circle', { class: 'ring-tick hard', r: 1.3, cx: CENTER, cy: CENTER - RADIUS }, svg);
+  for (const name of ['soft', 'hard']) node('path', { class: 'ring-cut ' + name, d: `M${CENTER} ${CENTER - RADIUS - 2.4}v4.8` }, svg);
   if (core) node('circle', { class: 'ring-core', cx: CENTER, cy: CENTER, r: 8.5 }, svg);
   return svg;
 }
 
-function place(tick, percent) {
-  const angle = (percent / 100) * 2 * Math.PI - Math.PI / 2;
-  tick.setAttribute('cx', (CENTER + RADIUS * Math.cos(angle)).toFixed(2));
-  tick.setAttribute('cy', (CENTER + RADIUS * Math.sin(angle)).toFixed(2));
-}
+const place = (cut, percent) => cut.setAttribute('transform', `rotate(${(percent * 3.6).toFixed(2)} ${CENTER} ${CENTER})`);
 
 const reducedMotion = view => Boolean(view?.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
@@ -74,8 +71,9 @@ export function updateContextRing(svg, percent, { soft = 50, hard = 80 } = {}) {
   const known = Number.isFinite(percent), value = known ? Math.max(0, Math.min(100, percent)) : 0;
   svg.querySelector('.ring-value').setAttribute('stroke-dasharray', `${value.toFixed(2)} 100`);
   svg.dataset.level = ringLevel(percent, { soft, hard });
-  const [softTick, hardTick] = svg.querySelectorAll('.ring-tick');
-  place(softTick, soft); place(hardTick, hard);
+  const [softCut, hardCut] = svg.querySelectorAll('.ring-cut'), zone = svg.querySelector('.ring-zone');
+  if (Number.isFinite(soft)) place(softCut, soft);
+  if (Number.isFinite(hard)) { place(hardCut, hard); zone.setAttribute('stroke-dasharray', `${(100 - hard).toFixed(2)} 100`); zone.setAttribute('stroke-dashoffset', (-hard).toFixed(2)); }
   if (known) { svg.setAttribute('aria-valuenow', value.toFixed(1)); svg.setAttribute('aria-valuetext', value.toFixed(1) + '%'); }
   else { svg.removeAttribute('aria-valuenow'); svg.setAttribute('aria-valuetext', '未知'); }
 }

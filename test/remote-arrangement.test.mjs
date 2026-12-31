@@ -29,7 +29,7 @@ function phoneOf(api) {
 
 test('a phone gets the directories and groups of the management page, without any path', async t => {
   const { store, known, save } = await setup(t), groups = new ProjectGroups(store), changes = [];
-  const a = new Arrangement({ store, groups, claudeState: s => s.runtime?.connected ? 'idle' : 'offline', threshold: () => 80, discover: async () => ({ sessions: known }), onChange: async (...c) => changes.push(c.slice(0, 1)) });
+  const a = new Arrangement({ store, groups, claudeState: s => s.runtime?.connected ? 'idle' : 'offline', thresholds: () => ({ soft: 50, hard: 80 }), discover: async () => ({ sessions: known }), onChange: async (...c) => changes.push(c.slice(0, 1)) });
   const layout = a.layout(); assert.deepEqual(layout.directories.map(d => [d.name, d.members.length]), [['app', 1], ['Everything', 3]]); assert.ok(!JSON.stringify(layout).includes('E:'), 'no path leaves the computer');
   assert.deepEqual((await a.sessions()).map(s => s.name).sort(), ['claude 1', 'claude 2'], 'what an app without groups asks for: recent Claude sessions'); assert.equal((await a.sessions())[0].client, undefined);
   save(known[2], { connected: true, activity: 'running' }); save(known[0], { connected: true, activity: 'idle' });

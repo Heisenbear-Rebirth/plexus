@@ -32,8 +32,8 @@ export function mountUpdates(container, bridge) {
 
   const group = make('div', 'settings-group'); container.append(group);
   const status = make('div', 'setting-row update-status'), copy = make('div', 'update-copy');
-  const title = make('strong'), detail = make('p'), bar = make('div', 'update-progress'), fill = make('span');
-  const notes = make('a', 'text-button update-notes', '查看更新内容'); notes.target = '_blank'; notes.rel = 'noreferrer';
+  const title = make('strong'), detail = make('p'), bar = make('div', 'update-progress fold'), fill = make('span');
+  const notes = make('a', 'text-button update-notes fold', '查看更新内容'); notes.hidden = bar.hidden = true; notes.target = '_blank'; notes.rel = 'noreferrer';
   bar.append(fill); bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-label', '下载进度');
   copy.append(title, detail, bar, notes);
   const action = make('button', 'button'); action.type = 'button';
@@ -44,7 +44,7 @@ export function mountUpdates(container, bridge) {
   const autoSwitch = make('button', 'switch'); autoSwitch.type = 'button'; autoSwitch.setAttribute('role', 'switch'); autoSwitch.setAttribute('aria-label', '自动更新');
   autoRow.append(autoCopy, autoSwitch); group.append(autoRow);
 
-  container.append(make('p', 'settings-note', '更新从 GitHub 上的 Plexus 发布页下载，安装前会核对文件的 SHA-512。安装时会先停止 Plexus 服务、静默安装，再自动重新打开；正在进行的上下文维护会在重启后请你确认是否接续。快捷方式和“登录时启动”的选择保持不变。'));
+  container.append(make('p', 'settings-note', '更新从 GitHub 上的 Plexus 发布页下载，安装前会核对文件的 SHA-512。安装时会先停止 Plexus 服务、静默安装，再自动重新打开；正在进行的上下文维护会在重启后请你确认是否接续。快捷方式和“开机时启动”的选择保持不变。'));
 
   function render(next) {
     if (!next) return;

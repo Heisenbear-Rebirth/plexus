@@ -24,14 +24,14 @@ export function mountRemote(container, { request, post, toast, confirm }) {
   const main = make('div', 'settings-group'), toggle = make('button', 'switch');
   toggle.type = 'button'; toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-label', '远程控制');
   const top = row('远程控制', '', toggle); main.append(top.node); top.detail.setAttribute('role', 'status');
-  const error = make('div', 'notice error'); error.setAttribute('role', 'alert'); error.hidden = true;
+  const error = make('div', 'notice error fold'); error.setAttribute('role', 'alert'); error.hidden = true;
 
-  const server = make('section', 'remote-section'), devices = make('section', 'remote-section'), pairing = make('div', 'settings-group remote-pairing');
+  const server = make('section', 'remote-section fold'), devices = make('section', 'remote-section fold'), pairing = make('div', 'settings-group remote-pairing fold');
   container.append(make('p', 'settings-pane-description', '在手机上查看和操作这台电脑上的 Claude 会话。电脑主动连到你的服务器，不开放任何端口；内容在手机和电脑之间加密，服务器看不到。'),
     main, error, server, devices, make('p', 'settings-note', '配对过的手机可以给会话发消息、批准 Claude 的操作，等于能在这台电脑上执行命令。手机丢失时，请在这里移除它。手机不能把会话切换到“绕过权限”。'));
 
   // Signing in to the relay.
-  const form = make('form', 'settings-group remote-login'), fields = {};
+  const form = make('form', 'settings-group remote-login fold'), fields = {};
   for (const [name, label, type, hint] of [['url', '服务器域名', 'text', '例如 plexus.example.com'], ['username', '用户名', 'text', ''], ['password', '密码', 'password', '']]) {
     const input = make('input', 'text-input'); input.type = type; input.name = name; input.placeholder = hint; input.required = true; input.autocomplete = name === 'password' ? 'current-password' : 'off'; input.spellcheck = false;
     const caption = make('label', 'field-label', label); caption.append(input); fields[name] = input; form.append(caption);
@@ -40,10 +40,10 @@ export function mountRemote(container, { request, post, toast, confirm }) {
   const hinted = (input, hint) => { const node = make('span', 'field-hint', hint); node.id = 'remote-hint-' + input.name; input.setAttribute('aria-describedby', node.id); input.parentElement.append(node);
     return text => { node.textContent = text || hint; node.className = 'field-hint' + (text ? ' error' : ''); if (text) { input.setAttribute('aria-invalid', 'true'); input.focus(); } else input.removeAttribute('aria-invalid'); }; };
   const signIn = make('button', 'button primary', '登录'); signIn.type = 'submit'; const actions = make('div', 'remote-actions'); actions.append(signIn); form.append(actions);
-  const signedIn = make('div', 'settings-group'), account = row('', '', make('div', 'remote-account')); signedIn.append(account.node);
+  const signedIn = make('div', 'settings-group fold'), account = row('', '', make('div', 'remote-account')); signedIn.append(account.node);
   const change = button('修改密码', 'button quiet', () => openPassword(true)); account.node.lastChild.append(change, button('退出登录', 'button quiet', () => run({ action: 'logout' }, '已退出服务器')));
   // Changing the password of the server account.
-  const password = make('form', 'settings-group remote-login'), secrets = {}, say = {}; password.hidden = true;
+  const password = make('form', 'settings-group remote-login fold'), secrets = {}, say = {}; password.hidden = true;
   for (const [name, label, hint, fill] of [['current', '当前密码', '', 'current-password'], ['next', '新密码', '至少 8 位', 'new-password'], ['again', '再输入一次新密码', '', 'new-password']]) {
     const input = make('input', 'text-input'); input.type = 'password'; input.name = name; input.autocomplete = fill;
     const caption = make('label', 'field-label', label); caption.append(input); secrets[name] = input; say[name] = hinted(input, hint); password.append(caption);
@@ -54,6 +54,8 @@ export function mountRemote(container, { request, post, toast, confirm }) {
   const savePassword = make('button', 'button primary', '修改密码'), passwordActions = make('div', 'remote-actions'); savePassword.type = 'submit';
   passwordActions.append(button('取消', 'button quiet', () => openPassword(false)), savePassword); password.append(row('让其他设备重新登录', '怀疑密码泄露时打开。手机要用新密码重新登录。', others).node, passwordActions);
   function openPassword(open) { password.hidden = !open; change.hidden = open; if (open) { secrets.current.focus(); savePassword.scrollIntoView({ block: 'nearest' }); } else { password.reset(); others.setAttribute('aria-checked', 'false'); for (const show of Object.values(say)) show(''); change.focus(); } }
+  // Once it has unfolded, all of it is brought into view.
+  password.addEventListener('transitionend', event => { if (event.target === password && event.propertyName === 'block-size' && !password.hidden) password.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
   password.addEventListener('submit', async event => {
     event.preventDefault(); for (const show of Object.values(say)) show('');
     if (!secrets.current.value) return say.current('请输入当前密码');
@@ -61,18 +63,20 @@ export function mountRemote(container, { request, post, toast, confirm }) {
     if (secrets.next.value === secrets.current.value) return say.next('和当前密码相同');
     if (secrets.again.value !== secrets.next.value) return say.again('两次输入不一致');
     if (await run({ action: 'password', current: secrets.current.value, next: secrets.next.value, signOutOthers: others.getAttribute('aria-checked') === 'true' }, '密码已修改')) openPassword(false);
-    else if (/当前密码/.test(error.textContent)) { say.current(error.textContent); fail(''); }
+    else if (!error.hidden && /当前密码/.test(error.textContent)) { say.current(error.textContent); fail(''); }
   });
   server.append(make('h4', 'settings-section-title', '服务器'), form, signedIn, password);
 
-  const list = make('div', 'settings-group'), add = button('配对新手机', 'button', () => pair());
+  // Nothing of this shows before the first answer says what there is.
+  for (const part of [server, devices, form, signedIn, pairing]) part.hidden = true;
+  const list = make('div', 'settings-group fold'), add = button('配对新手机', 'button', () => pair());
   devices.append(make('h4', 'settings-section-title', '手机'), list, pairing);
   const picture = make('div', 'remote-qr'), left = make('p', 'settings-note'), copy = button('复制配对码', 'text-button', async () => { try { await navigator.clipboard.writeText(code.code); toast('配对码已复制，十分钟内有效'); } catch { fail('无法复制，请用手机扫码。'); } });
   const steps = make('div', 'remote-steps'), guide = make('ol'); for (const text of ['在手机上打开 Plexus，登录同一个服务器和账号。', '点“扫码配对”，对准这个二维码。']) guide.append(make('li', '', text));
   const buttons = make('div', 'remote-actions'); buttons.append(copy, button('取消', 'button', () => run({ action: 'cancel-pairing' })));
   steps.append(guide, left, buttons); pairing.append(picture, steps);
 
-  const fail = text => { error.textContent = text || ''; error.hidden = !text; };
+  const fail = text => { if (text) error.textContent = text; error.hidden = !text; }; // The words stay while it folds away.
   async function run(input, done) {
     if (busy) return; busy = true; fail(''); render();
     try { status = (await post('/api/remote', input)).remote; if (done) toast(done); return true; } catch (e) { fail(e.message); return false; } finally { busy = false; render(); }

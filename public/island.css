@@ -105,7 +105,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 
 /* ——— Rings: the arc is the context in use, the dot is the session's state ——— */
 .context-ring { overflow: visible; display: block; }
-.context-ring circle { fill: none; }
+.context-ring :is(circle, path) { fill: none; }
 .ring-track { stroke: rgba(255, 255, 255, .16); stroke-width: 6; }
 .ring-value { stroke: var(--arc); stroke-width: 6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 22px 22px; transition: stroke-dasharray 600ms var(--spring), stroke 240ms ease; }
 .ring-value.filling { transition: stroke-dasharray var(--fill-duration, 1000ms) var(--spring-fill) var(--fill-delay, 0ms), stroke 240ms ease; }
@@ -115,7 +115,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .context-ring[data-level=warm] .ring-value { stroke: var(--arc-warm); }
 .context-ring[data-level=high] .ring-value { stroke: var(--arc-high); }
 .context-ring[data-level=unknown] .ring-value { stroke: transparent; }
-.ring-tick { display: none; }
+.ring-zone, .ring-cut { display: none; }
 .ring-wrap { position: relative; display: inline-grid; place-items: center; flex-shrink: 0; }
 .context-ring .ring-core { fill: var(--paused); transform-box: fill-box; transform-origin: center; transition: fill 240ms ease; }
 .ring-wrap[data-state=running] .ring-core { fill: var(--running); }

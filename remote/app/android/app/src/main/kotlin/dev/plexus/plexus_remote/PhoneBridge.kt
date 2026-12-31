@@ -74,6 +74,10 @@ object PhoneBridge {
                 Notices.alert(context, call.arguments<Map<String, Any?>>()!!)
                 result.success(null)
             }
+            "try" -> {
+                Notices.tryOut(context)
+                result.success(null)
+            }
             "cancel" -> {
                 Notices.cancel(context, call.arguments as String?)
                 result.success(null)
@@ -98,6 +102,8 @@ object PhoneBridge {
         return mapOf(
             "allowed" to notices.areNotificationsEnabled(),
             "pinned" to if (Build.VERSION.SDK_INT >= 36) notices.canPostPromotedNotifications() else null,
+            "obstacle" to Notices.obstacle(context),
+            "asksFirst" to Notices.OWN_LOOK,
             "unrestricted" to context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName),
         )
     }
@@ -120,6 +126,7 @@ object PhoneBridge {
         val app = Uri.fromParts("package", context.packageName, null)
         val wanted = when (page) {
             "pinned" -> Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            "quiet" -> Intent("android.settings.ZEN_MODE_SETTINGS")
             "battery" -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app)
             "install" -> Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app)
             else -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)

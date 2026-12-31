@@ -96,10 +96,31 @@ function outcome(text) {
 }
 const cleanError = text => cut(text.replace(/<\/?tool_use_error>/g, '').replace(/ ?STOP what you are doing[\s\S]*$/, '').trim(), 2000);
 
-function toolItem(block, answer, { busy, waitingFor }) {
+// What became of a command or an agent that runs on by itself: 'running', what
+// Claude was told about its end, or 'unknown'.
+const ENDED = { completed: 'finished', failed: 'failed', killed: 'stopped', stopped: 'stopped' }, endings = new WeakMap();
+export function taskEnding(m) {
+  if (m.type !== 'user') return null;
+  if (!endings.has(m)) {
+    const raw = blockText(m.message.content), id = /^\s*(?:\[SYSTEM NOTIFICATION[\s\S]*?)?<task-notification>[\s\S]*?<task-id>([\w-]+)<\/task-id>/.exec(raw)?.[1], status = ENDED[/<status>(\w+)<\/status>/.exec(raw)?.[1]];
+    endings.set(m, id && status ? [id, status] : null);
+  }
+  return endings.get(m);
+}
+const IN_BACKGROUND = { running: 'background', finished: 'done', failed: 'error', stopped: 'stopped' };
+const LEFT_RUNNING = /^Command (?:running in background with ID: |was (?:manually backgrounded by user with ID: |moved to the background \(ID: )|did not complete within its )/;
+// Claude runs some calls of one message one after the other: changes to files
+// always, and commands behind other commands or an open question.
+const ALONE = ['Edit', 'Write', 'NotebookEdit'], SHELL = ['Bash', 'PowerShell'];
+const waitsFor = (name, earlier) => ALONE.includes(name) || ALONE.includes(earlier) || SHELL.includes(name) && (SHELL.includes(earlier) || earlier === 'AskUserQuestion');
+
+// `asked`: calls with an open request; `started`: commands known to run;
+// `checking`: calls that are being checked before they may run.
+function toolItem(block, answer, { busy, waitingFor, asked, checking, queued, task }) {
   const { name, id } = block, input = block.input ?? {}, view = presentTool(name, input), result = answer?.result, shell = name === 'Bash' || name === 'PowerShell';
   const item = { k: id, t: 'tool', name: view.name, subject: view.subject, state: 'done', ...(view.mono ? { mono: true } : {}), ...(view.extra ? { extra: view.extra } : {}) };
-  if (!answer) item.state = waitingFor === id ? 'waiting' : busy ? 'running' : 'neutral';
+  if (!answer) item.state = waitingFor === id ? 'waiting' : !busy ? 'neutral' : queued?.has(id) || asked?.has(id) || checking?.has(id) ? 'queued' : 'running';
+  const leftRunning = taskId => IN_BACKGROUND[task?.(taskId)] ?? 'neutral';
   let failed = null;
   if (answer?.error) { failed = outcome(answer.text); item.state = failed.state; item.status = failed.status; }
   const errorText = failed ? failed.text ?? cleanError(answer.text) : '';
@@ -108,7 +129,7 @@ function toolItem(block, answer, { busy, waitingFor }) {
     if (!view.subject) { item.subject = cut(linesOf(view.input)[0] ?? '', 60); item.plain = true; }
     if (failed) { if (errorText) item.out = ends(errorText, 8, 6); return item; }
     if (!answer) return item;
-    if (result?.backgroundTaskId || /^Command running in background/.test(answer.text)) { item.state = 'background'; item.out = ['Started in the background']; item.fold = true; return item; }
+    if (result?.backgroundTaskId || LEFT_RUNNING.test(answer.text)) { item.state = leftRunning(result?.backgroundTaskId ?? /\bID: ([\w-]{1,40})/.exec(answer.text)?.[1]); item.out = [/^Command running in/.test(answer.text) ? 'Started in the background' : 'Moved to the background']; item.fold = true; return item; }
     const text = result && typeof result.stdout === 'string' ? [result.stdout, result.stderr].filter(Boolean).join('\n') : answer.text, shown = /^\((Bash|PowerShell) completed with no output\)$/.test(text.trim()) ? '' : text, n = linesOf(shown).length;
     item.out = n ? tail(shown, 5) : ['No output']; if (!item.plain) { item.fold = true; if (n) item.status = /<persisted-output>/.test(shown) ? 'Long output' : plural(n, 'line'); }
     return item;
@@ -124,7 +145,7 @@ function toolItem(block, answer, { busy, waitingFor }) {
   if (name === 'ExitPlanMode') { item.markdown = string(input.plan) || string(result?.plan); if (answer) item.status = failed ? 'Stayed in plan mode' : 'Approved'; if (/^Reason: /.test(errorText)) item.out = [errorText.slice(8)]; item.fold = true; return item; }
   if (name === 'TodoWrite') { item.todos = (Array.isArray(input.todos) ? input.todos : []).slice(0, 100).map(t => ({ text: cut(string(t.content), 400), state: string(t.status) })); if (!failed) item.status = item.todos.length ? `${item.todos.filter(t => t.state === 'completed').length} of ${item.todos.length} done` : 'Empty list'; return item; }
   if (failed) { if (errorText) item.out = head(errorText, 8); if (view.fields) item.in = head(view.fields, 15); return item; }
-  if (view.prompt) { item.prompt = head(view.prompt, 12); item.fold = true; if (result?.isAsync || result?.status === 'async_launched') item.state = 'background'; else if (answer) { item.out = head(answer.text, 12); item.status = 'Finished'; } return item; }
+  if (view.prompt) { item.prompt = head(view.prompt, 12); item.fold = true; if (result?.isAsync || result?.status === 'async_launched') item.state = leftRunning(result.agentId); else if (answer) { item.out = head(answer.text, 12); item.status = 'Finished'; } return item; }
   if (view.fields) { item.in = head(view.fields, 15); item.fold = Boolean(answer); }
   if (view.input) { item.in = head(view.input, 12); item.fold = true; }
   if (view.request) { item.request = head(view.request, 15); item.fold = true; }
@@ -181,6 +202,13 @@ export function presentMessages(messages, state = { busy: false, waitingFor: nul
   const items = [], hiddenAgent = id => { const a = answers.get(id); return a ? a.result?.isAsync || a.result?.status === 'async_launched' : false; };
   let reads = null;
   const push = item => { reads = null; items.push(item); };
+  const ended = new Map(messages.map(taskEnding).filter(Boolean)), queued = new Set(), open = [];
+  if (state.busy) for (const m of messages) if (m.type === 'assistant' && Array.isArray(m.message.content)) for (const block of m.message.content) if (block.type === 'tool_use' && !answers.has(block.id)) {
+    const call = { id: block.id, name: block.name, of: `${m.message.id}:${m.parent ?? ''}` };
+    if (!state.started?.has(call.id) && open.some(o => o.of === call.of && waitsFor(call.name, o.name))) queued.add(call.id);
+    open.push(call);
+  }
+  const live = state.task; state = { ...state, queued, task: id => ended.get(id) ?? live?.(id) };
   messages.forEach((m, index) => {
     if (m.type === 'system') {
       if (m.subtype === 'compact_boundary') { const meta = m.data?.compact_metadata ?? {}, before = meta.preTokens ?? meta.pre_tokens;

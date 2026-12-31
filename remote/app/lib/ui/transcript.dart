@@ -242,7 +242,7 @@ class _ToolRowState extends State<ToolRow> {
       'blocked' => (c.warning, null, null),
       'stopped' => (null, c.quiet, null),
       'background' => (null, c.brand, null),
-      'writing' => (null, null, null), // A dashed circle, as long as it is not whole.
+      'writing' || 'queued' => (null, null, null), // A dashed circle: not whole yet, or not its turn yet.
       _ => (c.dotRest, null, null),
     };
     final status = _status(c), body = _folds && !_open ? null : _body(c);
@@ -262,7 +262,7 @@ class _ToolRowState extends State<ToolRow> {
       if (_folds) Padding(padding: const EdgeInsets.only(left: 3, top: 5), child: AnimatedRotation(turns: _open ? .25 : 0, duration: const Duration(milliseconds: 120), child: PanelGlyph(PanelIcon.caretRight, size: 12, color: c.quiet, stroke: 1.67))),
     ]);
     return _Step(
-      above: widget.above, below: widget.below, color: fill, hollow: hollow, ring: ring, dashed: state == 'writing' ? c.ink : null,
+      above: widget.above, below: widget.below, color: fill, hollow: hollow, ring: ring, dashed: state == 'writing' || state == 'queued' ? c.ink : null,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (_folds) InkWell(onTap: _toggle, child: header) else header,
         if (item['note'] case final String note) Text(note, style: c.secondary),

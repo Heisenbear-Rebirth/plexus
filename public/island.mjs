@@ -6,7 +6,7 @@
 // Elements are kept per session and updated in place, so rings glide to new
 // values and nothing restarts on a refresh.
 import { createContextRing, updateContextRing, fillContextRing, countTo, retarget } from './context-ring.mjs';
-import { visibleSessions, islandAlerts, clientApp, keepOrder, messageAlert } from './island-state.mjs';
+import { visibleSessions, islandAlerts, clientApp, keepOrder, messageAlert, detailOf, alertDetail, CLIENT, STATE_LABEL } from './island-state.mjs';
 import { islandRect, growthOf, orientationOf, previewLayout, dragTracker, PILL } from './island-layout.mjs';
 import { Spring, springEasing } from './spring.mjs';
 import { DEFAULTS, REFRESH, sanitizeAppearance, glassUniforms } from './island-appearance.mjs';
@@ -15,29 +15,11 @@ import { createLiquidGlass } from './liquid-glass.mjs';
 const desktop = window.plexusDesktop || null;
 const $ = id => document.getElementById(id);
 const island = $('island');
-const CLIENT = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', grok: 'Grok Build', antigravity: 'Antigravity', desktop: 'Claude 桌面' };
-const STATE_LABEL = { attention: '等你确认', maintaining: '整理上下文', running: '工作中', quota: '等待额度', paused: '已暂停', idle: '空闲' };
 let config = null, list = [], previous = null, alert = null, alertTimer = null, hover = false, online = true;
 
 function thresholds(sample) {
   const fallback = config?.policyDefaults?.[sample.session?.client] || { softPercent: 50, hardPercent: 80 };
   return { soft: sample.policy?.softPercent ?? fallback.softPercent, hard: sample.policy?.hardPercent ?? fallback.hardPercent };
-}
-function relative(iso, now = Date.now()) {
-  const minutes = Math.round((now - Date.parse(iso)) / 60000);
-  if (!Number.isFinite(minutes)) return '';
-  if (minutes < 1) return '刚刚'; if (minutes < 60) return minutes + ' 分钟前';
-  const hours = Math.round(minutes / 60); return hours < 24 ? hours + ' 小时前' : Math.round(hours / 24) + ' 天前';
-}
-function detailOf(entry) {
-  const { sample, state } = entry;
-  if (state === 'attention' && sample.cycle) return sample.restartConsent === 'pending' ? '项目重启后，等你确认是否接续维护' : '维护停下了，需要你处理';
-  if (state === 'attention') return sample.runtime?.activity === 'waiting_permission' ? '等待权限确认' : '等待你的答复';
-  if (state === 'paused') return '你接手了会话，维护已暂停';
-  if (state === 'maintaining') return '正在保存进度并整理上下文';
-  if (state === 'quota') return '额度不足，恢复后自动继续';
-  if (state === 'running') return entry.percent === null ? '正在回复' : `上下文 ${Math.round(entry.percent)}%`;
-  return relative(sample.session?.updatedAt || sample.observedAt);
 }
 const make = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
 const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
@@ -129,8 +111,7 @@ function renderAlert() {
   $('alert-ring').classList.toggle('as-brand', alert.kind === 'message' && !list.some(e => e.address === alert.entry.address));
   updateRing(alertRing, entry);
   setText($('alert-title'), entry.name);
-  setText($('alert-detail'), alert.kind === 'message' ? `发给 ${alert.to.name}${CLIENT[alert.to.client] ? ' · ' + CLIENT[alert.to.client] : ''}`
-    : alert.kind === 'done' ? `${CLIENT[entry.client] || ''} · 这一轮已完成` : `${CLIENT[entry.client] || ''} · ${detailOf({ ...entry, state: alert.kind })}`);
+  setText($('alert-detail'), alertDetail(alert.kind, entry, alert.to));
   const badge = $('alert-badge'); badge.className = 'alert-badge ' + alert.kind; setText(badge, { done: '完成', attention: '需要你', maintaining: '整理中', message: '发信' }[alert.kind]);
 }
 

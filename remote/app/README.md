@@ -6,7 +6,8 @@
 - `lib/session_model.dart`：一个会话的内容。电脑端只发送差异。
 - `lib/ui/motion.dart`：动效。内容的出现、消失和高度变化都用弹簧，列表末尾在同一帧内跟随，所以新内容不会让已有内容跳动；系统关闭动画时只做淡入淡出。
 - `lib/updates.dart`：应用自己的更新。从电脑上的 Plexus 分段下载，可以续传；安装由 `Updates.kt` 交给系统完成。
-- `tool/ring_icons.py`：生成状态栏里的状态圈图标（外圈是上下文用量，中间表示工作中或需要你）。
+- `RingIcons.kt`：状态栏和岛里的圆环图标，最多三个并排。每种样子都是一个资源，由 `android/app/build.gradle.kts` 的 `drawRings` 在构建时画出；有的系统会把运行时现画的图标换成应用图标。
+- `Notices.kt`：通知。常驻的一条对应电脑上灵动岛的内容；状态变化时另发一条短暂的，让系统弹出展开的卡片（岛只为新出现的内容展开，更新已有的不会）。
 - `lib/ui/`：界面。会话内容按 VS Code 里 Claude Code 面板的新外观绘制；各工具显示什么文字由电脑端决定（`src/remote/present.mjs`），Claude Code 新增工具时一般不需要更新应用。
 
 ```

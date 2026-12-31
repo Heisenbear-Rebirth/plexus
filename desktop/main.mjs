@@ -15,6 +15,7 @@ import { defaultDock, dockTarget, normalizeDock, springAt } from './island-dock.
 import { frameParser } from './backdrop-stream.mjs';
 import { createUpdates } from './updates.mjs';
 import { APPS as CLOSE_APPS, createShutdown } from './shutdown.mjs';
+import { createStartup } from './startup.mjs';
 import { checkPlan, runPlan } from './open-client.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -25,7 +26,6 @@ const ADDRESS = /^(claude|codex|opencode|grok|antigravity|desktop):[A-Za-z0-9_-]
 // window under the shape; only dragging and snapping move it.
 const ISLAND = { width: 880, height: 1000 };
 // The installer writes the same Run value when the user picks start at sign-in.
-const LOGIN = { name: 'Plexus', args: ['--hidden'] };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const hidden = process.argv.includes('--hidden'), REST_MS = Number(process.env.PLEXUS_REST_MS) || 5 * 60_000;
 
@@ -266,12 +266,11 @@ function buildTray() {
     ...(ready ? [{ label: `重启以更新到 ${update.version}`, click: () => void updates.install({ relaunch: true }) }, { type: 'separator' }] : []),
     { label: '打开 Plexus', click: () => showMain() },
     { label: '显示灵动岛', type: 'checkbox', checked: settings.island, click: item => setIsland(item.checked) },
-    { label: '设置…', click: () => showSettings('island') },
+    { label: '设置…', click: () => showSettings('general') },
     ...(update?.supported ? [{ label: '检查更新…', click: () => { showSettings('updates'); void updates.check(); } }] : []),
     { label: '灵动岛回到顶部中央', enabled: Boolean(settings.islandDock), click: () => { settings.islandDock = null; void saveSettings(); placeIsland({ glide: true }); buildTray(); } },
     { type: 'separator' },
-    { label: '开机时启动', type: 'checkbox', enabled: app.isPackaged, checked: app.isPackaged && app.getLoginItemSettings(LOGIN).openAtLogin,
-      click: item => app.setLoginItemSettings({ ...LOGIN, openAtLogin: item.checked }) },
+    { label: '开机时启动', type: 'checkbox', enabled: startup.state().supported, checked: startup.state().on, click: item => startup.set(item.checked) },
     { label: '在资源管理器中打开数据目录', click: () => void shell.openPath(join(root, '.plexus')) },
     { type: 'separator' },
     { label: '任务全部结束后关机', type: 'checkbox', checked: power?.afterWork === true, click: item => void powerAct({ action: 'after-work', enabled: item.checked }) },
@@ -287,6 +286,10 @@ function buildTray() {
   tray.setContextMenu(menu);
 }
 function quit() { quitting = true; app.quit(); }
+// Starting with Windows: the tray and the settings page show the same switch.
+const startup = createStartup({ app, changed: state => { if (tray) buildTray(); if (mainAlive()) mainWindow.webContents.send('startup:state', state); } });
+ipcMain.handle('startup:get', event => fromMain(event) ? startup.state() : null);
+ipcMain.handle('startup:set', (event, on) => fromMain(event) ? startup.set(on === true) : null);
 
 // ——— Turning the computer off ———
 // The service decides when (src/shutdown.mjs). This app shows the countdown

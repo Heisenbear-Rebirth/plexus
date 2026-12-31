@@ -72,7 +72,7 @@ class SessionRow extends StatelessWidget {
                 padding: const EdgeInsets.only(left: 10),
                 child: Semantics(
                   label: '上下文 ${percent.round()}%',
-                  child: TweenAnimationBuilder(tween: Tween(end: percent), duration: const Duration(milliseconds: 500), curve: easeOut, builder: (_, value, _) => ContextRing(percent: value, size: 20, color: percent >= (session['threshold'] as num? ?? 80) ? c.attention : c.plexus, track: c.ink.withValues(alpha: .13))),
+                  child: LevelRing(percent: percent, color: c.level(session['level'] as String? ?? (percent >= (session['threshold'] as num? ?? 80) ? 'high' : null)), track: c.ink.withValues(alpha: .13)),
                 ),
               ),
             const SizedBox(width: 6),

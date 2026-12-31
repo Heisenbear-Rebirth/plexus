@@ -57,12 +57,12 @@ export async function createRemote({ root, version, store, service, monitor, con
     if (activity === 'quota_limited') return 'limited';
     return activity === 'running' || countsAsWorking({ client: 'claude', monitoring: { runtime: s.runtime } }, counted) ? 'working' : 'idle';
   };
-  const arrangement = new Arrangement({ store, groups, claudeState, threshold, discover: () => service.sessions({ directories: store.directories(), maxAgeMs: 15000 }),
+  const arrangement = new Arrangement({ store, groups, claudeState, thresholds, discover: () => service.sessions({ directories: store.directories(), maxAgeMs: 15000 }),
     onChange: async (type, device, id) => { await record(type, device, null); publish('groups', { id }); } });
   const sessions = async ({ all = false } = {}) => arrangement.sessions({ all, counted: await backgroundWorking() });
   const find = id => { const found = snapshots().find(s => s.session.id === id)?.session; if (!found) throw new Error('找不到这个会话。'); return found; };
   const record = (type, device, session) => settings.audit({ type, device: device.id, session }).catch(() => {});
-  const alerts = new Alerts({ samples, backgroundWorking, wanted: () => settings.enabled && settings.devices.some(d => d.alerts), onAlert: alert => api.alert(alert), onClosed: alert => api.alertClosed(alert), onIsland: rows => api.island(rows) });
+  const alerts = new Alerts({ samples, thresholds, backgroundWorking, wanted: () => settings.enabled && settings.devices.some(d => d.alerts), onAlert: alert => api.alert(alert), onClosed: alert => api.alertClosed(alert), onIsland: rows => api.island(rows) });
   // A maintenance as its card on the management page shows it, with the same choices.
   const cycleView = s => {
     const cycle = s && service.publicCycle(store.activeCycle(s.session)); if (!cycle) return null;

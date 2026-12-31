@@ -31,6 +31,12 @@ contextBridge.exposeInMainWorld('plexusIslandSettings', {
   // The tray and the island's gear open Settings at a given page.
   onOpen: callback => { if (typeof callback !== 'function') return; openSettings = callback; if (pendingPane) { callback(pendingPane); pendingPane = null; } },
 });
+// Starting with Windows; the tray menu has the same switch.
+contextBridge.exposeInMainWorld('plexusStartup', {
+  get: () => ipcRenderer.invoke('startup:get'),
+  set: on => ipcRenderer.invoke('startup:set', on === true),
+  onChange: callback => { if (typeof callback === 'function') ipcRenderer.on('startup:state', (_event, value) => callback(value)); },
+});
 // Software updates of the desktop app, from GitHub releases. A notice (such
 // as "updated to 0.7.0") that arrives before the page listens is kept for it.
 let showNotice = null, pendingNotice = null;

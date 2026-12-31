@@ -86,7 +86,7 @@ export function mountIslandSettings(container, bridge) {
   const sliders = group(glassSection);
   for (const key of ['glassBlur', 'glassRefraction', 'glassThickness', 'glassDispersion', 'glassSpecular', 'glassDim']) slider(sliders, key);
   note(glassSection, '液态玻璃要读取灵动岛后面的屏幕画面，用来计算折射和模糊。画面只在本机内存里用于绘制，不保存、不上传；开启期间，截图和录屏里不会出现灵动岛。背景不变时几乎不占资源；背景一直在变（比如后面在播视频）时，“实时”会多用一些 CPU，可改用“均衡”或“省电”。');
-  const status = note(glassSection, '', 'settings-note warn'); status.hidden = true;
+  const status = note(glassSection, '', 'settings-note warn fold'); status.hidden = true;
 
   const snapSection = section('island-snap', '吸附'), snap = group(snapSection);
   toggle(row(snap, '松手时吸附到屏幕边缘'), 'autoSnap', '松手时吸附到屏幕边缘');

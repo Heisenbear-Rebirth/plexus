@@ -44,6 +44,11 @@ class _PlexusSheetState extends State<PlexusSheet> {
     if (await confirm(context, title: send ? '发送保留的消息？' : '忽略保留的消息？', detail: send ? '$count 条消息会按原来的顺序发给这个会话。' : '$count 条消息不会再发送。', action: send ? '全部发送' : '全部忽略')) await _run('held', {'action': action, 'count': count});
   }
 
+  static String? _level(Json s, double percent) {
+    final own = (s['thresholds'] as Map?)?.cast<String, dynamic>();
+    return percent >= (own?['hard'] as num? ?? s['threshold'] as num? ?? 80) ? 'high' : percent >= (own?['soft'] as num? ?? 101) ? 'warm' : null;
+  }
+
   static String _count(num n) => n >= 1000000 ? '${(n / 1000000).toStringAsFixed(2)}M' : '${(n / 1000).round()}k';
 
   @override
@@ -59,7 +64,7 @@ class _PlexusSheetState extends State<PlexusSheet> {
             SizedBox.square(
               dimension: 84,
               child: Stack(alignment: Alignment.center, children: [
-                TweenAnimationBuilder(tween: Tween(begin: 0.0, end: percent ?? 0), duration: const Duration(milliseconds: 700), curve: easeOut, builder: (_, value, _) => ContextRing(size: 84, percent: value, color: (percent ?? 0) >= (s['threshold'] as num? ?? 80) ? c.attention : c.plexus, track: c.ink.withValues(alpha: .12))),
+                LevelRing(size: 84, from: 0, percent: percent ?? 0, color: c.level(_level(s, percent ?? 0)), track: c.ink.withValues(alpha: .12), duration: const Duration(milliseconds: 700)),
                 Text(percent == null ? '—' : '${percent.round()}%', style: c.body.copyWith(fontSize: 19, fontWeight: FontWeight.w600, color: c.strong, letterSpacing: -.3)),
               ]),
             ),

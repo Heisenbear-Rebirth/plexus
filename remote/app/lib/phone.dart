@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 
 /// What the phone allows the app to do while it is not on screen.
 class PhoneStatus {
-  const PhoneStatus({required this.allowed, required this.pinned, required this.unrestricted});
+  const PhoneStatus({required this.allowed, required this.pinned, required this.unrestricted, this.obstacle, this.asksFirst = false});
 
   /// Notifications are allowed.
   final bool allowed;
@@ -13,6 +13,13 @@ class PhoneStatus {
 
   /// The battery saver leaves the app alone.
   final bool unrestricted;
+
+  /// Why a notification would not open up: `quiet` (do not disturb is on),
+  /// `off` (switched off for this app), or null as far as Android tells.
+  final String? obstacle;
+
+  /// A phone on which opening up has to be allowed by hand, which it does not tell.
+  final bool asksFirst;
 }
 
 /// This app as it is installed, and what the phone lets it do about updates.
@@ -56,13 +63,16 @@ class Phone {
   Future<String> name() async => await _call<String>('name') ?? '手机';
   Future<PhoneStatus?> status() async {
     final s = await _call<Map<Object?, Object?>>('status');
-    return s == null ? null : PhoneStatus(allowed: s['allowed'] == true, pinned: s['pinned'] as bool?, unrestricted: s['unrestricted'] == true);
+    return s == null ? null : PhoneStatus(allowed: s['allowed'] == true, pinned: s['pinned'] as bool?, unrestricted: s['unrestricted'] == true, obstacle: s['obstacle'] as String?, asksFirst: s['asksFirst'] == true);
   }
 
   /// Asks for permission to notify, if the system still shows that question.
   Future<bool> askNotifications() async => await _call<bool>('ask') ?? false;
 
-  /// Opens one of the system's pages: `notifications`, `pinned`, `battery` or `install`.
+  /// Shows a sample of what opens up, a few seconds from now.
+  Future<void> tryPop() => _call<void>('try');
+
+  /// Opens one of the system's pages: `notifications`, `pinned`, `quiet`, `battery` or `install`.
   Future<void> openSettings(String page) => _call<bool>('settings', page);
 
   /// Keeps the app running, and with it the lasting notification.

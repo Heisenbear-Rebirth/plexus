@@ -13,7 +13,7 @@ import 'package:plexus_remote/ui/widgets.dart' show PrimaryButton;
 import 'fake_link.dart';
 import 'pages_test.dart' show loadFonts, settle, shot;
 
-Json row(String name, String state, {int? percent, String client = 'claude'}) => {'address': '$client:$name-id', 'name': name, 'client': client, 'state': state, 'percent': percent};
+Json row(String name, String state, {int? percent, String level = 'normal', String client = 'claude'}) => {'address': '$client:$name-id', 'name': name, 'client': client, 'state': state, 'percent': percent, 'level': level};
 Json alert(int n, String kind, String name, {String client = 'claude', Json? to}) => {'n': n, 'at': '2026-12-30T12:00:00.000Z', 'kind': kind, 'address': '$client:$name-id', 'name': name, 'client': client, 'to': ?to};
 
 class PasswordRelay extends RelayClient {
@@ -46,22 +46,30 @@ void main() {
     view.devicePixelRatio = 2;
   });
 
-  test('the lasting notification says what the island shows, and is pinned only while something goes on', () {
+  test('the lasting notification says what the island shows, closed and open', () {
     Json live(List<Json> rows, [LinkState state = LinkState.online]) => liveNotice(state: state, computer: 'DESK', sessions: rows);
-    expect(live([row('A', 'idle', percent: 9)]), {'active': false, 'attention': false, 'title': '已连接“DESK”', 'text': '没有会话在工作'});
-    final one = live([row('A', 'running', percent: 67), row('B', 'idle')]);
-    expect([one['active'], one['title'], one['text'], one['chip'], one['percent'], one['session']], [true, 'A · 工作中', '上下文已用 67%', '工作中', 67, 'A-id']);
-    final many = live([row('C', 'attention', percent: 88), row('A', 'running', percent: 67), row('B', 'running', client: 'codex'), row('D', 'idle')]);
-    expect([many['attention'], many['title'], many['text'], many['chip'], many['session']], [true, 'C · 等你处理', 'C、A、B', '需要你', 'C-id']);
-    expect(many['lines'], ['C · 等你处理 · 88%', 'A · 工作中 · 67%', 'B · 工作中', '1 个空闲']);
+    expect(live([]), {'active': false, 'going': false, 'attention': false, 'title': '已连接“DESK”', 'text': '没有正在进行的会话'});
+    final one = live([row('A', 'running', percent: 67, level: 'warm')]);
+    expect([one['active'], one['title'], one['text'], one['chip'], one['rings'], one['rows'], one['session']], [true, 'A', 'Claude · 上下文 67% · 工作中', '1 个工作中', [{'percent': 67, 'level': 'warm', 'state': 'running'}], <Object>[], 'A-id']);
+    final many = live([row('A', 'running', percent: 67), {...row('C', 'attention', percent: 88, level: 'high'), 'detail': '等待权限确认'}, row('B', 'running', client: 'codex'), row('E', 'maintaining', percent: 60), row('D', 'idle', percent: 12)]);
+    expect([many['attention'], many['title'], many['text'], many['chip'], many['session']], [true, '1 等你确认 · 3 工作中 · 1 空闲', 'C', '1 个等你确认', 'C-id']);
+    expect([for (final r in many['rings'] as List) (r['percent'], r['level'], r['state'])], [(67, 'normal', 'running'), (88, 'high', 'attention'), (null, 'normal', 'running')], reason: 'who waits comes in first, three at most, in the order of the island');
+    expect([for (final r in many['rows'] as List) (r['name'], r['detail'], r['word'])], [
+      ('A', 'Claude · 上下文 67% · 工作中', '工作中'), ('C', 'Claude · 等待权限确认 · 等你确认', '等你确认'), ('B', 'Codex · 正在回复 · 工作中', '工作中'), ('E', 'Claude · 上下文 60% · 整理上下文', '整理上下文'), ('D', 'Claude · 上下文 12% · 空闲', '空闲'),
+    ], reason: 'every row of the island, in its order');
     final two = live([row('A', 'running', percent: 67), row('B', 'running', client: 'codex')]);
-    expect([two['title'], two['chip'], two['session']], ['2 个会话在工作', '2 工作中', null]);
-    expect(live([row('A', 'maintaining')])['chip'], '整理中');
-    expect([live([row('A', 'quota')])['active'], live([row('A', 'running')], LinkState.computerOffline)['title'], live([row('A', 'running')], LinkState.connecting)['active']], [false, '“DESK”不在线', false], reason: 'nothing stale is shown as going on');
+    expect([two['title'], two['text'], two['chip'], two['session'], two['going']], ['2 工作中', 'A、B', '2 个工作中', null, true]);
+    final idle = live([row('A', 'idle', percent: 9), row('B', 'idle')]);
+    expect([idle['active'], idle['going'], idle['title'], idle['chip'], idle['rings']], [true, false, '2 空闲', '2 个空闲', <Object>[]], reason: 'the island stays, with the logo');
+    expect(live([row('A', 'quota')])['chip'], 'Plexus');
+    expect([live([row('A', 'running')], LinkState.computerOffline)['title'], live([row('A', 'running')], LinkState.connecting)['active']], ['“DESK”不在线', false], reason: 'nothing stale is shown as going on');
   });
 
   test('each moment has its own words, and only Claude sessions can be opened', () {
     expect([for (final k in ['attention', 'done', 'maintaining']) alertNotice(alert(1, k, 'A'), 'r:1')['text']], ['Claude · 等你确认或回答', 'Claude · 这一轮已完成', 'Claude · 开始整理上下文']);
+    final done = alertNotice({...alert(1, 'done', 'A'), 'percent': 42, 'level': 'warm'}, 'r:1');
+    expect([done['chip'], done['percent'], done['level']], ['✓ 完成', 42, 'warm']);
+    expect(alertNotice({...alert(1, 'attention', 'A'), 'text': 'Claude · 等待权限确认'}, 'r:1')['text'], 'Claude · 等待权限确认', reason: 'the words of the computer, if it sends them');
     final message = alertNotice(alert(2, 'message', 'B', client: 'codex', to: {'name': 'A'}), 'r:2');
     expect([message['title'], message['text'], message['session'], message['mark']], ['B', 'Codex · 给“A”发了一条消息', null, 'r:2']);
   });
@@ -70,7 +78,7 @@ void main() {
     final link = FakeLink()..alerts = {'mark': 'r:3', 'missed': [alert(3, 'attention', 'A')], 'island': [row('A', 'attention')]};
     final (state, phone, _) = await signedIn(tester, link: link, phone: FakePhone()..marked = 'r:1');
     expect(link.calls.firstWhere((c) => c.$1 == 'alerts').$2, {'on': true, 'mark': 'r:1'});
-    expect([phone.running, phone.alerts.single['title'], phone.marked, phone.shown!['chip']], [true, 'A', 'r:3', '需要你']);
+    expect([phone.running, phone.alerts.single['title'], phone.marked, phone.shown!['chip']], [true, 'A', 'r:3', '1 个等你确认']);
     link.deliver({'ev': 'alert', 'mark': 'r:4', 'alert': alert(4, 'maintaining', 'A')});
     link.deliver({'ev': 'alert-closed', 'address': 'claude:A-id', 'n': 3});
     await tester.pump();
@@ -137,6 +145,30 @@ void main() {
     await tester.pump();
     expect(shown(), ['c idle', 'a waiting']);
     state.dispose();
+  });
+
+  testWidgets('the settings say what keeps notifications from opening up, and let the user see one', (tester) async {
+    final (state, phone, _) = await signedIn(tester, phone: FakePhone()..obstacle = 'quiet'..asksFirst = true);
+    await tester.pumpWidget(RepaintBoundary(key: const Key('shot'), child: PlexusApp(app: state, authenticate: (_) async => true)));
+    lifecycle(tester, back);
+    await settle(tester);
+    await tester.tap(find.byTooltip('设置'));
+    await settle(tester);
+    expect(find.textContaining('悬浮通知'), findsOneWidget);
+    await tester.tap(find.text('勿扰模式开着'));
+    await tester.tap(find.text('试一下弹出'));
+    await settle(tester);
+    expect([phone.pages, phone.tries], [['quiet'], 1]);
+    await shot(tester, 'settings-pop');
+    phone
+      ..obstacle = 'off'
+      ..asksFirst = false;
+    await state.refreshPhone();
+    await settle(tester);
+    expect((find.text('状态变化时不会弹出').evaluate().length, find.text('勿扰模式开着').evaluate().length, find.textContaining('悬浮通知').evaluate().length), (1, 0, 0));
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+    await tester.pump(const Duration(seconds: 30));
   });
 
   testWidgets('without notifications the connection ends when the app is left', (tester) async {

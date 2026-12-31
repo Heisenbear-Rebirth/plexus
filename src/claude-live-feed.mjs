@@ -42,14 +42,14 @@ function slimUsage(usage) {
     thinking: usage.output_tokens_details?.thinking_tokens ?? null };
 }
 const SYSTEM = new Set(['compact_boundary', 'status', 'task_started', 'task_notification', 'task_updated', 'task_progress', 'api_retry', 'api_error', 'local_command',
-  'informational', 'thinking_tokens', 'permission_denied', 'model_fallback', 'background_tasks_changed']);
+  'informational', 'thinking_tokens', 'permission_denied', 'permission_check_status', 'model_fallback', 'background_tasks_changed']);
 
 export class LiveFeed {
   constructor({ maxEntries = 500, maxBytes = 3 * 1024 * 1024, now = Date.now } = {}) {
     Object.assign(this, { maxEntries, maxBytes, now });
     this.sequence = 0; this.entries = []; this.bytes = 0; this.listeners = new Set();
     this.partials = new Map(); this.permissions = new Map(); this.queue = new Map();
-    this.models = []; this.commands = []; this.features = []; this.turnStartedAt = null; this.thinkingTokens = null; this.current = null;
+    this.models = []; this.commands = []; this.features = []; this.turnStartedAt = null; this.thinkingTokens = null; this.current = null; this.tasks = [];
   }
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit(kind, data, keep = true) {
@@ -63,7 +63,7 @@ export class LiveFeed {
   }
   snapshot() {
     return { seq: this.sequence, at: this.now(), events: this.entries.map(e => e.event), partials: [...this.partials.values()], permissions: [...this.permissions.values()],
-      queue: [...this.queue.values()], models: this.models, commands: this.commands, features: this.features, turnStartedAt: this.turnStartedAt, thinkingTokens: this.thinkingTokens };
+      queue: [...this.queue.values()], models: this.models, commands: this.commands, features: this.features, turnStartedAt: this.turnStartedAt, thinkingTokens: this.thinkingTokens, tasks: this.tasks };
   }
   // A prompt or a control answer on its way to Claude, from the editor or from us.
   host(message) {
@@ -119,6 +119,8 @@ export class LiveFeed {
     }
     if (message.type === 'system' && SYSTEM.has(message.subtype)) {
       if (message.subtype === 'thinking_tokens') this.thinkingTokens = message.estimated_tokens ?? null;
+      // Which background tasks run right now; a long one outlives the event that started it.
+      if (message.subtype === 'background_tasks_changed') this.tasks = (Array.isArray(message.tasks) ? message.tasks : []).slice(0, 200).map(t => t.task_id);
       const { type, subtype, session_id, uuid, written_at, ...rest } = message;
       const small = JSON.stringify(rest);
       return this.emit('system', { subtype, uuid, ...(small.length > 20000 ? {} : { data: rest }) }, subtype !== 'thinking_tokens');
