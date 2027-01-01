@@ -41,7 +41,7 @@ class PhoneConnection {
     if (this.inFlight >= 32) return this.push({ id, error: '操作太多，请稍后再试。' });
     this.inFlight++;
     const run = Object.hasOwn(OPERATIONS, op) ? OPERATIONS[op] : null;
-    Promise.resolve().then(() => { if (!run) throw new Error('手机应用的版本较新，请先更新电脑上的 Plexus。'); return run.call(this, input); })
+    Promise.resolve().then(() => { if (!run) throw new Error('这个应用的版本较新，请先更新电脑上的 Plexus。'); return run.call(this, input); })
       .then(result => this.push({ id, result: result ?? {} }), error => this.push({ id, error: error?.message || '操作失败。' })).finally(() => { this.inFlight--; });
   }
   async list() { return this.api.sessions({ all: this.all }); }
@@ -89,7 +89,7 @@ const OPERATIONS = {
   'mail-read'({ message }) { return this.api.mail.one(String(message)); },
   'mail-decide'({ message, action }) { return this.api.maintenance.mail(String(message), action, this.device); },
   // Turning the computer off, now or once all work is done; without an action, how things stand.
-  shutdown({ action, enabled }) { if (!this.api.power) throw new Error('这台电脑不能从手机关机。'); return action === undefined ? this.api.power.status() : this.api.power.perform({ action, enabled }, this.device); },
+  shutdown({ action, enabled }) { if (!this.api.power) throw new Error('这台电脑不能远程关机。'); return action === undefined ? this.api.power.status() : this.api.power.perform({ action, enabled }, this.device); },
   // The newest phone app this computer has, and the parts of it.
   async update() { return await this.api.release.offer() ?? {}; },
   async 'update-part'({ sha256, offset }) { return { data: await this.api.release.part(sha256, offset) }; },
@@ -113,8 +113,8 @@ const OPERATIONS = {
   async act({ session, action, request, ...input }) {
     const view = this.watched(session);
     if (!ACTIONS.has(action)) throw new Error(EXPLAIN.invalid_request);
-    if (!view.act) throw new Error('这个会话的面板需要重开一次，才能从手机操作。');
-    if (action === 'send' && /^\s*\/(clear|reset|new)(\s|$)/.test(input.text)) throw new Error('清空会话会换成一个新会话，手机跟不过去。请在电脑上清空。');
+    if (!view.act) throw new Error('这个会话的面板需要重开一次，才能从这里操作。');
+    if (action === 'send' && /^\s*\/(clear|reset|new)(\s|$)/.test(input.text)) throw new Error('清空会话会换成一个新会话，这里跟不过去。请在电脑上清空。');
     const result = await view.act({ action, requestId: SESSION.test(request || '') ? request : randomUUID(), device: this.device.name, ...input });
     if (result.error) throw new Error(EXPLAIN[result.error] ?? '操作失败。');
     return result;

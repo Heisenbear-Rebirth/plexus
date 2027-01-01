@@ -84,5 +84,5 @@ test('a phone turns the computer off through the service, and always hears the l
   go = () => setImmediate(() => { phase = 'asking'; remote.shutdownChanged(); }); // The countdown is up before the answer goes out.
   const answer = await ask('shutdown', { action: 'now' }); const last = inbox.filter(m => m.ev === 'shutdown' || m === answer).at(-1); assert.equal((last.shutdown ?? last.result).phase, 'asking', 'an answer never takes the phone back'); assert.deepEqual(asked, [['now', undefined, 'phone']]);
   assert.match((await ask('shutdown', { action: 'format' })).error, /不支持/); assert.match(await readFile(join(directory, '.plexus', 'remote', 'audit.jsonl'), 'utf8'), /"shutdown-now"/);
-  const without = await setup(t); assert.match((await without.ask('shutdown', { action: 'now' })).error, /不能从手机关机/);
+  const without = await setup(t); assert.match((await without.ask('shutdown', { action: 'now' })).error, /不能远程关机/);
 });

@@ -4,9 +4,9 @@ import { qrMatrix } from './qr.mjs';
 // paired phones. Secrets never reach this page, except the one-time pairing
 // code while it is being shown.
 export function describeRemote(status) {
-  if (!status?.enabled) return { text: '已关闭。手机无法连接，配对过的手机保留。', tone: '' };
+  if (!status?.enabled) return { text: '已关闭。手机和 Mac 无法连接，配对过的设备保留。', tone: '' };
   switch (status.state) {
-    case 'online': { const online = status.devices.filter(d => d.online).length; return { text: online ? `已连上服务器，${online} 台手机正在使用。` : '已连上服务器，等待手机连接。', tone: 'good' }; }
+    case 'online': { const online = status.devices.filter(d => d.online).length; return { text: online ? `已连上服务器，${online} 台设备正在使用。` : '已连上服务器，等待设备连接。', tone: 'good' }; }
     case 'signed-out': return { text: status.error || '还没有登录服务器。', tone: status.error ? 'warn' : '' };
     case 'replaced': return { text: status.error, tone: 'warn' };
     default: return { text: status.error || '正在连接服务器…', tone: status.error ? 'warn' : '' };
@@ -27,8 +27,8 @@ export function mountRemote(container, { request, post, toast, confirm }) {
   const error = make('div', 'notice error fold'); error.setAttribute('role', 'alert'); error.hidden = true;
 
   const server = make('section', 'remote-section fold'), devices = make('section', 'remote-section fold'), pairing = make('div', 'settings-group remote-pairing fold');
-  container.append(make('p', 'settings-pane-description', '在手机上查看和操作这台电脑上的 Claude 会话。电脑主动连到你的服务器，不开放任何端口；内容在手机和电脑之间加密，服务器看不到。'),
-    main, error, server, devices, make('p', 'settings-note', '配对过的手机可以给会话发消息、批准 Claude 的操作，等于能在这台电脑上执行命令。手机丢失时，请在这里移除它。手机不能把会话切换到“绕过权限”。'));
+  container.append(make('p', 'settings-pane-description', '在手机或 Mac 上查看和操作这台电脑上的 Claude 会话。电脑主动连到你的服务器，不开放任何端口；内容在两端之间加密，服务器看不到。'),
+    main, error, server, devices, make('p', 'settings-note', '配对过的设备可以给会话发消息、批准 Claude 的操作，等于能在这台电脑上执行命令。设备丢失时，请在这里移除它。它们不能把会话切换到“绕过权限”。'));
 
   // Signing in to the relay.
   const form = make('form', 'settings-group remote-login fold'), fields = {};
@@ -52,7 +52,7 @@ export function mountRemote(container, { request, post, toast, confirm }) {
   const others = make('button', 'switch'); others.type = 'button'; others.setAttribute('role', 'switch'); others.setAttribute('aria-checked', 'false'); others.setAttribute('aria-label', '让其他设备重新登录');
   others.addEventListener('click', () => others.setAttribute('aria-checked', String(others.getAttribute('aria-checked') !== 'true')));
   const savePassword = make('button', 'button primary', '修改密码'), passwordActions = make('div', 'remote-actions'); savePassword.type = 'submit';
-  passwordActions.append(button('取消', 'button quiet', () => openPassword(false)), savePassword); password.append(row('让其他设备重新登录', '怀疑密码泄露时打开。手机要用新密码重新登录。', others).node, passwordActions);
+  passwordActions.append(button('取消', 'button quiet', () => openPassword(false)), savePassword); password.append(row('让其他设备重新登录', '怀疑密码泄露时打开。手机和 Mac 要用新密码重新登录。', others).node, passwordActions);
   function openPassword(open) { password.hidden = !open; change.hidden = open; if (open) { secrets.current.focus(); savePassword.scrollIntoView({ block: 'nearest' }); } else { password.reset(); others.setAttribute('aria-checked', 'false'); for (const show of Object.values(say)) show(''); change.focus(); } }
   // Once it has unfolded, all of it is brought into view.
   password.addEventListener('transitionend', event => { if (event.target === password && event.propertyName === 'block-size' && !password.hidden) password.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
@@ -69,10 +69,10 @@ export function mountRemote(container, { request, post, toast, confirm }) {
 
   // Nothing of this shows before the first answer says what there is.
   for (const part of [server, devices, form, signedIn, pairing]) part.hidden = true;
-  const list = make('div', 'settings-group fold'), add = button('配对新手机', 'button', () => pair());
-  devices.append(make('h4', 'settings-section-title', '手机'), list, pairing);
-  const picture = make('div', 'remote-qr'), left = make('p', 'settings-note'), copy = button('复制配对码', 'text-button', async () => { try { await navigator.clipboard.writeText(code.code); toast('配对码已复制，十分钟内有效'); } catch { fail('无法复制，请用手机扫码。'); } });
-  const steps = make('div', 'remote-steps'), guide = make('ol'); for (const text of ['在手机上打开 Plexus，登录同一个服务器和账号。', '点“扫码配对”，对准这个二维码。']) guide.append(make('li', '', text));
+  const list = make('div', 'settings-group fold'), add = button('配对新设备', 'button', () => pair());
+  devices.append(make('h4', 'settings-section-title', '手机和 Mac'), list, pairing);
+  const picture = make('div', 'remote-qr'), left = make('p', 'settings-note'), copy = button('复制配对码', 'text-button', async () => { try { await navigator.clipboard.writeText(code.code); toast('配对码已复制，十分钟内有效'); } catch { fail('无法复制，请扫码。'); } });
+  const steps = make('div', 'remote-steps'), guide = make('ol'); for (const text of ['在手机或 Mac 上打开 Plexus，登录同一个服务器和账号。', '手机点“扫码配对”，对准这个二维码。', 'Mac 点“输入配对码”，粘贴从这里复制的配对码。']) guide.append(make('li', '', text));
   const buttons = make('div', 'remote-actions'); buttons.append(copy, button('取消', 'button', () => run({ action: 'cancel-pairing' })));
   steps.append(guide, left, buttons); pairing.append(picture, steps);
 
@@ -105,8 +105,8 @@ export function mountRemote(container, { request, post, toast, confirm }) {
     savePassword.disabled = busy; if (!status.relay) password.hidden = true;
     signIn.disabled = busy; add.disabled = busy || status.state !== 'online';
     list.replaceChildren(...status.devices.map(d => row(d.name, d.online ? '正在使用' : d.lastSeenAt ? `上次使用：${when(d.lastSeenAt)}` : `${when(d.addedAt)} 配对，还没有使用过`, button('移除', 'button danger', async () => {
-      if (await confirm('移除“' + d.name + '”？', '它会立即断开，之后需要重新扫码才能连接。', '移除')) await run({ action: 'remove-device', id: d.id }, '已移除'); })).node),
-      row(status.devices.length ? '再加一台' : '还没有配对的手机', status.state === 'online' ? '会显示一个只能用一次的二维码。' : '连上服务器后才能配对。', add).node);
+      if (await confirm('移除“' + d.name + '”？', '它会立即断开，之后需要重新配对才能连接。', '移除')) await run({ action: 'remove-device', id: d.id }, '已移除'); })).node),
+      row(status.devices.length ? '再加一台' : '还没有配对的设备', status.state === 'online' ? '会显示一个只能用一次的二维码，也可以复制成文字。' : '连上服务器后才能配对。', add).node);
     pairing.hidden = !code; list.hidden = Boolean(code);
     clearInterval(timer); if (code) { tick(); timer = setInterval(tick, 1000); }
   }

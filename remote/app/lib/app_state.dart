@@ -11,17 +11,19 @@ import 'link/relay_client.dart';
 import 'notices.dart';
 import 'phone.dart';
 import 'session_model.dart';
+import 'ui/theme.dart' show onMac;
 import 'updates.dart';
 
 /// Where secrets are kept. On Android the values are encrypted with a key that
-/// stays in the Keystore.
+/// stays in the Keystore; on a Mac they are in the login keychain, since the
+/// other one needs a developer account.
 abstract class SecretStore {
   Future<String?> read(String key);
   Future<void> write(String key, String? value);
 }
 
 class DeviceSecretStore implements SecretStore {
-  static const _storage = FlutterSecureStorage();
+  static const _storage = FlutterSecureStorage(mOptions: MacOsOptions(accountName: 'Plexus', usesDataProtectionKeychain: false));
   @override
   Future<String?> read(String key) => _storage.read(key: key);
   @override
@@ -45,7 +47,9 @@ class AppState extends ChangeNotifier {
   late KeyPair _identity;
   List<Computer> computers = [];
   int _selected = 0;
-  bool lock = true;
+
+  /// A Mac already asks for its own password, and stays open on a desk.
+  bool lock = !onMac;
   ThemeMode theme = ThemeMode.system;
   PairingCode? pendingCode;
   ComputerLink? link;
@@ -78,6 +82,21 @@ class AppState extends ChangeNotifier {
   /// The session on screen, which needs no notification about itself.
   String? viewing;
 
+  /// On a Mac the window can be in sight while the user works in another one.
+  bool attentive = true;
+
+  /// What is chosen in the menu bar of a Mac.
+  final StreamController<String> _menu = StreamController.broadcast();
+  Stream<String> get commands => _menu.stream;
+  bool fullscreen = false;
+
+  /// How wide the list is next to a page.
+  double sidebar = 290;
+
+  /// The keychain of a Mac did not hand out what is stored there, for example
+  /// because the user said no. Nothing may be written before it has.
+  bool sealed = false;
+
   /// A session to open, from a tapped notification.
   String? openRequest;
   bool _onScreen = false;
@@ -96,10 +115,15 @@ class AppState extends ChangeNotifier {
 
   Future<void> load() async {
     Json saved = {};
+    sealed = false;
     try {
       final text = await store.read('plexus');
       if (text != null) saved = jsonDecode(text) as Json;
     } catch (_) {
+      if (onMac) {
+        loaded = sealed = true;
+        return notifyListeners();
+      }
       // The Keystore key is gone, for example after a restore to a new phone.
       // Nothing stored can be read any more, so start again.
     }
@@ -110,7 +134,8 @@ class AppState extends ChangeNotifier {
     _token = relay == null ? null : saved['token'] as String?;
     computers = [for (final c in (saved['computers'] as List?) ?? const []) Computer.fromJson((c as Map).cast())];
     _selected = saved['selected'] as int? ?? 0;
-    lock = saved['lock'] as bool? ?? true;
+    lock = saved['lock'] as bool? ?? !onMac;
+    sidebar = (saved['sidebar'] as num?)?.toDouble() ?? sidebar;
     theme = ThemeMode.values.asNameMap()[saved['theme']] ?? ThemeMode.system;
     notify = saved['notify'] == true;
     askedNotify = saved['askedNotify'] == true;
@@ -121,7 +146,16 @@ class AppState extends ChangeNotifier {
       ..runsAway = notify;
     folded = {...((saved['folded'] as List?) ?? const []).cast<String>()};
     _mark = await phone.mark();
-    phone.listen(check: (reason) async => link?.verify(moved: reason == 'moved'), open: _opened);
+    phone.listen(
+      check: (reason) async => link?.verify(moved: reason == 'moved'),
+      open: _opened,
+      menu: _menu.add,
+      fullscreen: (on) {
+        fullscreen = on;
+        notifyListeners();
+      },
+    );
+    if (onMac) unawaited(phone.setTheme(theme.name));
     loaded = true;
     if (saved['identity'] == null) await _save();
     _connect();
@@ -132,7 +166,7 @@ class AppState extends ChangeNotifier {
   Future<void> _save() => store.write('plexus', jsonEncode({
     'identity': base64Encode(_identity.private), 'relay': relay?.toString(), 'username': username, 'token': _token,
     'computers': [for (final c in computers) c.toJson()], 'selected': _selected, 'lock': lock, 'theme': theme.name,
-    'notify': notify, 'askedNotify': askedNotify, 'view': view, 'folded': [...folded],
+    'notify': notify, 'askedNotify': askedNotify, 'view': view, 'folded': [...folded], if (onMac) 'sidebar': sidebar,
     'autoUpdate': updates.auto, 'laterUpdate': updates.later,
   }));
 
@@ -195,9 +229,15 @@ class AppState extends ChangeNotifier {
     await _save();
   }
 
+  Future<void> setSidebar(double value) async {
+    sidebar = value;
+    await _save();
+  }
+
   Future<void> setTheme(ThemeMode value) async {
     theme = value;
     notifyListeners();
+    if (onMac) unawaited(phone.setTheme(value.name));
     await _save();
   }
 
@@ -355,7 +395,7 @@ class AppState extends ChangeNotifier {
   void _raise(Json alert, String mark) {
     _mark = mark;
     final address = alert['address'] as String;
-    if (_onScreen && viewing != null && viewing == sessionOf(address)) return unawaited(phone.keepMark(mark));
+    if (_onScreen && attentive && viewing != null && viewing == sessionOf(address)) return unawaited(phone.keepMark(mark));
     _alerts[address] = alert['n'] as int;
     unawaited(phone.alert(alertNotice(alert, mark)));
   }
@@ -506,6 +546,7 @@ class AppState extends ChangeNotifier {
     _away?.cancel();
     _offline?.cancel();
     updates.dispose();
+    unawaited(_menu.close());
     unawaited(_events?.cancel());
     link?.dispose();
     super.dispose();

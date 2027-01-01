@@ -34,7 +34,7 @@ class UpdateCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(18, 16, 10, 6),
         decoration: BoxDecoration(color: c.plexus.withValues(alpha: .1), borderRadius: BorderRadius.circular(16)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(u.stage == UpdateStage.available || u.stage == UpdateStage.downloading ? '有新版本 Plexus ${u.version}' : 'Plexus ${u.version} 可以安装了', style: c.body.copyWith(fontSize: 16, fontWeight: FontWeight.w600, color: c.strong)),
+          Text(u.stage == UpdateStage.available || u.stage == UpdateStage.downloading ? '有新版本 Plexus ${u.version}' : 'Plexus ${u.version} 可以安装了', style: c.body.copyWith(fontSize: pt(16), fontWeight: FontWeight.w600, color: c.strong)),
           const SizedBox(height: 2),
           Padding(padding: const EdgeInsets.only(right: 8), child: Text(detail, style: c.body.copyWith(color: u.error == null ? c.ink : c.errorText, fontFeatures: const [FontFeature.tabularFigures()]))),
           if (u.busy)
@@ -85,6 +85,7 @@ class UpdateSettings extends StatelessWidget {
     listenable: app.updates,
     builder: (context, _) {
       final u = app.updates, own = u.own, c = PanelColors.of(context);
+      if (app.phoneStatus?.version case final version? when onMac) return Group(title: '软件更新', children: [GroupRow(title: 'Plexus $version', detail: '新版本发布在 GitHub，下载后替换“应用程序”里的 Plexus', chevron: true, onTap: () => app.phone.openSettings('releases'))]);
       if (own == null) return const SizedBox.shrink();
       final (String text, String? action) = switch (u.stage) {
         UpdateStage.none => (u.supported == true ? '已是最新' : u.supported == false ? '电脑上的 Plexus 版本较旧，更新后才能提供新版应用' : '连上电脑后检查', null),
@@ -95,7 +96,7 @@ class UpdateSettings extends StatelessWidget {
       };
       return Group(title: '软件更新', children: [
         GroupRow(title: 'Plexus ${own.version}', detail: u.error ?? text, trailing: action == null ? null : TextButton(onPressed: u.now, child: Text(action, style: TextStyle(color: c.plexus, fontWeight: FontWeight.w600)))),
-        GroupRow(title: '自动更新', detail: '连着 Wi‑Fi 时从电脑下载，不用应用时安装', onTap: () => app.setAutoUpdate(!u.auto), trailing: Switch(value: u.auto, onChanged: app.setAutoUpdate)),
+        GroupRow(title: '自动更新', detail: '连着 Wi‑Fi 时从电脑下载，不用应用时安装', onTap: () => app.setAutoUpdate(!u.auto), trailing: Toggle(value: u.auto, onChanged: app.setAutoUpdate)),
         if (u.auto && !own.allowed) GroupRow(title: '还不能自动安装', detail: '点这里，允许 Plexus 安装应用', color: c.warning, chevron: true, onTap: () => app.phone.openSettings('install')),
       ]);
     },

@@ -67,7 +67,7 @@ test('a phone follows and operates a real session through the running service', 
 
   const log = await readFile(join(directory, '.plexus', 'remote', 'audit.jsonl'), 'utf8'); for (const type of ['device_paired', 'device_connected', 'auto-compact-on']) assert.ok(log.includes(type), type);
   assert.match(await readFile(join(directory, 'compactions.jsonl'), 'utf8'), /"action":"answer".*"device":"Pixel"/);
-  const { body } = await page('/api/remote'); assert.ok(!JSON.stringify(body).includes('relay-token')); assert.match(describeRemote(body.remote).text, /1 台手机正在使用/);
+  const { body } = await page('/api/remote'); assert.ok(!JSON.stringify(body).includes('relay-token')); assert.match(describeRemote(body.remote).text, /1 台设备正在使用/);
   await change({ action: 'disable' }); await until(() => phone.cut || !phone.secure || server.remote.host.channels.size === 0, 'cut off'); assert.equal(server.remote.api.views.size, 0);
 });
 

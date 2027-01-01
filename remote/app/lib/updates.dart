@@ -131,7 +131,7 @@ class Updates extends ChangeNotifier {
       if (_installNext || link.state == LinkState.online) error = link.state == LinkState.online ? e.message : '连接中断，连上后可以接着下载。';
       _say(UpdateStage.available);
     } on FileSystemException {
-      error = '存不下新版本，请检查手机的存储空间。';
+      error = '存不下新版本，请检查存储空间。';
       _say(UpdateStage.available);
     } finally {
       await file?.close();

@@ -5,12 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../phone.dart';
 import 'icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Claude's Markdown in the panel's style. Links are not opened: tapping one
-/// copies its address, so a page Claude quotes can never be visited by accident.
+/// Claude's Markdown in the panel's style. Tapping a link on the phone copies
+/// its address, so a page Claude quotes is never visited by accident; a click on
+/// a Mac opens it in the browser.
 class MarkdownView extends StatefulWidget {
   const MarkdownView(this.text, {super.key, this.live = false, this.quiet = false});
   final String text;
@@ -105,7 +107,7 @@ class _MarkdownViewState extends State<MarkdownView> {
         Padding(
           padding: EdgeInsets.only(top: index == 0 ? 0 : .25 * chatSize),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Container(constraints: const BoxConstraints(minWidth: 1.5 * chatSize), padding: const EdgeInsets.only(right: 6), child: _marker(item, list.tag == 'ol' ? '${start + index}.' : '•', style, c)),
+            Container(constraints: BoxConstraints(minWidth: 1.5 * chatSize), padding: const EdgeInsets.only(right: 6), child: _marker(item, list.tag == 'ol' ? '${start + index}.' : '•', style, c)),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _blocks((item.children ?? const []).where((n) => !(n is md.Element && n.tag == 'input')).toList(), style, c))),
           ]),
         ),
@@ -179,7 +181,9 @@ class _MarkdownViewState extends State<MarkdownView> {
     }
   }
 
-  void _copyLink(String address) {
+  /// A Mac has a browser at hand; on the phone the address is for wherever it is wanted.
+  Future<void> _copyLink(String address) async {
+    if (onMac && await Phone.browse(address) || !mounted) return;
     unawaited(Clipboard.setData(ClipboardData(text: address)));
     notify(ScaffoldMessenger.of(context), '已复制：$address');
   }
@@ -209,7 +213,7 @@ class CheckMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = PanelColors.of(context);
-    return Container(width: 14, height: 14, alignment: Alignment.center, decoration: BoxDecoration(border: Border.all(color: c.controlBorder), borderRadius: BorderRadius.circular(3)), child: checked ? PanelGlyph(PanelIcon.check, size: 11, color: c.quiet, stroke: 1.8) : working ? Text('…', style: TextStyle(fontSize: 10, height: .6, color: c.ink)) : null);
+    return Container(width: 14, height: 14, alignment: Alignment.center, decoration: BoxDecoration(border: Border.all(color: c.controlBorder), borderRadius: BorderRadius.circular(3)), child: checked ? PanelGlyph(PanelIcon.check, size: 11, color: c.quiet, stroke: 1.8) : working ? Text('…', style: TextStyle(fontSize: pt(10), height: .6, color: c.ink)) : null);
   }
 }
 

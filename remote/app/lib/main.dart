@@ -34,7 +34,7 @@ class PlexusApp extends StatelessWidget {
         value: (Theme.of(context).brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: Colors.transparent),
         child: LockGate(app: app, authenticate: authenticate, child: child!),
       ),
-      home: AnimatedSwitcher(duration: const Duration(milliseconds: 240), child: app.signedIn ? HomePage(key: ValueKey('home-${app.computer?.id}'), app: app) : LoginPage(key: const ValueKey('login'), app: app)),
+      home: AnimatedSwitcher(duration: const Duration(milliseconds: 240), child: app.sealed ? SealedPage(app: app) : app.signedIn ? HomePage(key: ValueKey('home-${app.computer?.id}'), app: app) : LoginPage(key: const ValueKey('login'), app: app)),
     ),
   );
 }

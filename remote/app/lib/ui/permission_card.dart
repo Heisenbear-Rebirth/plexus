@@ -82,7 +82,7 @@ class _PermissionCardState extends State<PermissionCard> {
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (card['agent'] == true) Text('From an agent', style: c.meta),
-            Row(children: [Expanded(child: Text(card['title'] as String, style: c.body.copyWith(fontSize: 16, height: 1.35, fontWeight: FontWeight.w600, color: c.strong))), if (widget.waiting > 0) Text('+${widget.waiting}', style: c.secondary)]),
+            Row(children: [Expanded(child: Text(card['title'] as String, style: c.body.copyWith(fontSize: pt(16), height: 1.35, fontWeight: FontWeight.w600, color: c.strong))), if (widget.waiting > 0) Text('+${widget.waiting}', style: c.secondary)]),
           ]),
         ),
         Flexible(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: kind == 'questions' ? _questions(c) : _details(c)))),
@@ -130,8 +130,9 @@ class _PermissionCardState extends State<PermissionCard> {
         decoration: InputDecoration(
           hintText: 'Tell Claude what to do instead',
           isDense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          suffixIcon: _reason.text.trim().isEmpty ? null : Padding(padding: const EdgeInsets.all(5), child: _SendDot(onTap: _refuse, label: 'Send')),
+          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: onMac ? 9 : 12),
+          suffixIconConstraints: onMac ? const BoxConstraints(minHeight: 32) : null,
+          suffixIcon: _reason.text.trim().isEmpty ? null : Padding(padding: EdgeInsets.all(onMac ? 3 : 5), child: _SendDot(onTap: _refuse, label: 'Send')),
         ),
       ),
     ]);
@@ -142,9 +143,9 @@ class _PermissionCardState extends State<PermissionCard> {
     scale: .985,
     highlight: !main,
     child: Container(
-      constraints: const BoxConstraints(minHeight: 46),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(color: main ? c.button : c.fill, borderRadius: BorderRadius.circular(10)),
+      constraints: BoxConstraints(minHeight: hit(46)),
+      padding: EdgeInsets.symmetric(horizontal: onMac ? 11 : 14, vertical: onMac ? 5 : 10),
+      decoration: BoxDecoration(color: main ? c.button : c.fill, borderRadius: BorderRadius.circular(onMac ? 8 : 10)),
       alignment: Alignment.centerLeft,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(text, style: c.body.copyWith(fontWeight: FontWeight.w500, color: main ? c.buttonText : c.ink)), ?below]),
     ),
@@ -227,7 +228,7 @@ class _PermissionCardState extends State<PermissionCard> {
   Widget _submit(PanelColors c) {
     final questions = [for (final q in (card['questions'] as List).cast<Json>()) q['question'] as String], answers = {for (final q in questions) q: ?_answerTo(q)}, ready = answers.length == questions.length;
     return Row(children: [
-      Expanded(child: TextButton(style: TextButton.styleFrom(foregroundColor: c.quiet, minimumSize: const Size.fromHeight(46)), onPressed: () => _answer({'behavior': 'deny'}), child: const Text('Cancel'))),
+      Expanded(child: TextButton(style: TextButton.styleFrom(foregroundColor: c.quiet, minimumSize: Size.fromHeight(hit(46))), onPressed: () => _answer({'behavior': 'deny'}), child: const Text('Cancel'))),
       const SizedBox(width: 8),
       Expanded(flex: 2, child: FilledButton(onPressed: ready ? () => _answer({'behavior': 'allow', 'answers': answers}) : null, child: Text(ready || questions.length == 1 ? questions.length == 1 ? 'Submit answer' : 'Submit answers' : '${answers.length} of ${questions.length} answered'))),
     ]);
@@ -239,5 +240,5 @@ class _SendDot extends StatelessWidget {
   final VoidCallback onTap;
   final String label;
   @override
-  Widget build(BuildContext context) => Pressable(onTap: onTap, label: label, scale: .9, radius: 8, child: Container(width: 32, height: 32, alignment: Alignment.center, decoration: BoxDecoration(color: PanelColors.sendFill, borderRadius: BorderRadius.circular(8)), child: const PanelGlyph(PanelIcon.arrowUp, size: 16, color: PanelColors.sendIcon, stroke: 1.56)));
+  Widget build(BuildContext context) => Pressable(onTap: onTap, label: label, scale: .9, radius: 8, child: Container(width: onMac ? 26 : 32, height: onMac ? 26 : 32, alignment: Alignment.center, decoration: BoxDecoration(color: PanelColors.sendFill, borderRadius: BorderRadius.circular(8)), child: const PanelGlyph(PanelIcon.arrowUp, size: 16, color: PanelColors.sendIcon, stroke: 1.56)));
 }

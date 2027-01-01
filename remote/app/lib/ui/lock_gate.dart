@@ -3,12 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 
 import '../app_state.dart';
+import 'desk.dart';
 import 'login_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Asks for the fingerprint, face or screen lock of the phone. A phone without
-/// any of them has nothing to ask for, so it passes.
+/// Asks for the fingerprint, face or screen lock of the phone, or for Touch ID or
+/// the password of a Mac. Where there is none of them, there is nothing to ask for.
 Future<bool> unlock(String reason) async {
   final auth = LocalAuthentication();
   try {
@@ -45,7 +46,7 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
     // A focused text field keeps its cursor blinking, also where nobody sees it.
     widget.app.onRest = () => FocusManager.instance.primaryFocus?.unfocus();
     if (_locked) WidgetsBinding.instance.addPostFrameCallback((_) => _askOnScreen());
-    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) widget.app.foreground();
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed || onMac) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? widget.app.foreground() : null);
   }
 
   /// The app may have been started for its background work, with nobody there to ask.
@@ -63,10 +64,13 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
+    // The window of a Mac can be in sight without being the one in use, and it
+    // is only ever hidden, never paused.
+    if (onMac) widget.app.attentive = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.paused || onMac && state == AppLifecycleState.hidden) {
       _left ??= DateTime.now();
       widget.app.background();
-    } else if (state == AppLifecycleState.resumed) {
+    } else if (state == AppLifecycleState.resumed || onMac && state == AppLifecycleState.inactive && _left != null) {
       final away = _left == null ? Duration.zero : DateTime.now().difference(_left!);
       _left = null;
       widget.app.foreground();
@@ -105,14 +109,44 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
                   const Spacer(),
                   const Center(child: PlexusMark(size: 72)),
                   const SizedBox(height: 20),
-                  Text('Plexus 已锁定', textAlign: TextAlign.center, style: c.body.copyWith(fontSize: 22, fontWeight: FontWeight.w600, letterSpacing: -.2, color: c.strong)),
+                  Text('Plexus 已锁定', textAlign: TextAlign.center, style: c.body.copyWith(fontSize: pt(22), fontWeight: FontWeight.w600, letterSpacing: -.2, color: c.strong)),
                   const Spacer(),
-                  PrimaryButton('解锁', onTap: _ask),
+                  if (onMac) Center(child: SizedBox(width: 180, child: PrimaryButton('解锁', onTap: _ask))) else PrimaryButton('解锁', onTap: _ask),
                 ]),
               ),
             ),
           ),
         ),
+      if (_locked && onMac) const Positioned(left: 0, right: 0, top: 0, height: DeskShell.bar, child: WindowHandle()),
     ]);
+  }
+}
+
+/// Shown when the Mac's keychain does not hand out what this app keeps there.
+/// Nothing is lost: it can be asked again.
+class SealedPage extends StatelessWidget {
+  const SealedPage({super.key, required this.app});
+  final AppState app;
+  @override
+  Widget build(BuildContext context) {
+    final c = PanelColors.of(context);
+    return Scaffold(
+      appBar: const PageBar(title: SizedBox()),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 340),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Align(alignment: Alignment.centerLeft, child: PlexusMark(size: 52)),
+            const SizedBox(height: 20),
+            Text('读不到钥匙串', style: c.body.copyWith(fontSize: pt(32), height: 1.2, fontWeight: FontWeight.w700, letterSpacing: -.5, color: c.strong)),
+            const SizedBox(height: 10),
+            Text('登录和配对信息存在这台 Mac 的钥匙串里。更新 Plexus 后，系统会再问一次是否允许：输入 Mac 的登录密码，点“始终允许”。', style: c.body.copyWith(color: c.quiet)),
+            const SizedBox(height: 20),
+            PrimaryButton('再试一次', onTap: app.load),
+            const SizedBox(height: DeskShell.bar),
+          ]),
+        ),
+      ),
+    );
   }
 }

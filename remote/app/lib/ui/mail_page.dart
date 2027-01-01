@@ -6,6 +6,7 @@ import '../link/computer_link.dart';
 import '../mail_model.dart';
 import '../session_model.dart';
 import 'arrange.dart';
+import 'desk.dart';
 import 'icons.dart';
 import 'markdown_view.dart' show CopyButton;
 import 'motion.dart';
@@ -43,30 +44,29 @@ class _MailPageState extends State<MailPage> {
     super.dispose();
   }
 
-  void _open(Json message) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LetterPage(model: _model, message: message)));
+  void _open(Json message) => openPage<void>(context, LetterPage(model: _model, message: message));
 
   @override
   Widget build(BuildContext context) {
     final c = PanelColors.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageBar(
         title: widget.name == null
             ? const Text('通信记录')
-            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('通信记录'), Text(widget.name!, maxLines: 1, overflow: TextOverflow.ellipsis, style: c.meta.copyWith(height: 1.3))]),
+            : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('通信记录'), Text(widget.name!, maxLines: 1, overflow: TextOverflow.ellipsis, style: c.meta.copyWith(height: 1.3))]),
       ),
       body: ListenableBuilder(
         listenable: Listenable.merge([_model, widget.link]),
-        builder: (context, _) => ListView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.only(bottom: 32 + MediaQuery.paddingOf(context).bottom),
+        builder: (context, _) => PageList(
+          dismiss: ScrollViewKeyboardDismissBehavior.onDrag,
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(gutter, 6, gutter, 0),
-              child: TextField(onChanged: _model.search, autocorrect: false, style: c.body.copyWith(fontSize: 16, height: 1.25), decoration: InputDecoration(hintText: '搜索通信内容', isDense: true, filled: true, fillColor: c.fillControl, prefixIcon: Icon(Icons.search_rounded, size: 20, color: c.quiet), prefixIconConstraints: const BoxConstraints(minWidth: 40), contentPadding: const EdgeInsets.symmetric(vertical: 11), enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none))),
+              child: TextField(onChanged: _model.search, autocorrect: false, style: c.body.copyWith(fontSize: pt(16), height: 1.25), decoration: InputDecoration(hintText: '搜索通信内容', isDense: true, filled: true, fillColor: c.fillControl, prefixIcon: Icon(Icons.search_rounded, size: onMac ? 15 : 20, color: c.quiet), prefixIconConstraints: BoxConstraints(minWidth: onMac ? 30 : 40), contentPadding: EdgeInsets.symmetric(vertical: onMac ? 8 : 11), enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(onMac ? 8 : 12), borderSide: BorderSide.none))),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(gutter, 12, gutter, 0),
-              child: Container(padding: const EdgeInsets.all(4), decoration: BoxDecoration(color: c.fillControl, borderRadius: BorderRadius.circular(15)), child: Choice(options: const {false: '全部', true: '未送达'}, value: _model.unsent, onChanged: (only) => _model.show(onlyUnsent: only))),
+              padding: EdgeInsets.fromLTRB(gutter, onMac ? 8 : 12, gutter, 0),
+              child: Container(padding: EdgeInsets.all(onMac ? 2 : 4), decoration: BoxDecoration(color: c.fillControl, borderRadius: BorderRadius.circular(onMac ? 8 : 15)), child: Choice(options: const {false: '全部', true: '未送达'}, value: _model.unsent, onChanged: (only) => _model.show(onlyUnsent: only))),
             ),
             ..._content(c),
           ],
@@ -102,7 +102,7 @@ class _LetterRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PanelColors.of(context), from = message['from'] as Json, to = message['to'] as Json, status = message['status'] as String, name = c.body.copyWith(fontSize: 15.5, height: 1.35, fontWeight: FontWeight.w500, color: c.strong);
+    final c = PanelColors.of(context), from = message['from'] as Json, to = message['to'] as Json, status = message['status'] as String, name = c.body.copyWith(fontSize: pt(15.5), height: 1.35, fontWeight: FontWeight.w500, color: c.strong);
     Text text(Object? value, TextStyle style) => Text('$value', maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
     final own = session == null ? null : from['address'] == 'claude:$session';
     return Semantics(
@@ -208,7 +208,7 @@ class _LetterPageState extends State<LetterPage> {
     final c = PanelColors.of(context), m = _message, text = m['text'] as String?, at = _at(m), choices = ((m['choices'] as List?) ?? const []).cast<Json>();
     GroupRow party(String title, Object? who) => GroupRow(title: ((who as Json)['name']) as String, detail: '$title · ${clientName(who['client'])}');
     return Scaffold(
-      appBar: AppBar(title: const Text('通信'), actions: [if (text != null) CopyButton(text), const SizedBox(width: 8)]),
+      appBar: PageBar(title: const Text('通信'), actions: [if (text != null) CopyButton(text), const SizedBox(width: 8)]),
       body: ListView(padding: EdgeInsets.only(top: 6, bottom: 32 + MediaQuery.paddingOf(context).bottom), children: [
         Group(children: [party('发送方', m['from']), party('接收方', m['to'])]),
         Padding(
@@ -222,7 +222,7 @@ class _LetterPageState extends State<LetterPage> {
             if (choices.isNotEmpty) ...[
               const SizedBox(height: 16),
               Padding(padding: const EdgeInsets.symmetric(horizontal: gutter), child: PrimaryButton(choices.first['label'] as String, busy: _busy, onTap: () => _decide(choices.first['action'] as String))),
-              for (final choice in choices.skip(1)) Center(child: TextButton(style: TextButton.styleFrom(minimumSize: const Size(120, 48), foregroundColor: c.ink), onPressed: _busy ? null : () => _decide(choice['action'] as String), child: Text(choice['label'] as String))),
+              for (final choice in choices.skip(1)) Center(child: TextButton(style: TextButton.styleFrom(minimumSize: Size(120, hit(48)), foregroundColor: c.ink), onPressed: _busy ? null : () => _decide(choice['action'] as String), child: Text(choice['label'] as String))),
             ],
           ]),
         ),

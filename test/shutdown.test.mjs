@@ -39,7 +39,7 @@ test('the switch waits for all work, counts down on the computer, and is used on
 
 test('refusing ends it, an app that stays open ends it, and so does a missing desktop app', async () => {
   const x = setup(), { s } = x; await s.desktop({}); const begin = async () => { s.perform({ action: 'now' }, 'phone'); await s.desktop({ shown: true }); };
-  await begin(); assert.match(s.status().view.detail, /手机/); assert.throws(() => s.perform({ action: 'now' }), /已经在准备/); s.perform({ action: 'cancel' }); assert.deepEqual([s.phase, s.result], ['off', null]); await x.pass(120e3); assert.equal(s.phase, 'off');
+  await begin(); assert.match(s.status().view.detail, /配对过的设备/); assert.throws(() => s.perform({ action: 'now' }), /已经在准备/); s.perform({ action: 'cancel' }); assert.deepEqual([s.phase, s.result], ['off', null]); await x.pass(120e3); assert.equal(s.phase, 'off');
   await begin(); s.perform({ action: 'go-now' }); assert.equal(s.phase, 'closing'); s.perform({ action: 'cancel' }); assert.equal((await s.desktop({ closed: true })).go, false, 'stopped at the last moment');
   s.perform({ action: 'after-work', enabled: true }); await begin(); s.perform({ action: 'go-now' }); await s.desktop({ blocked: ['Code', 'Cursor'] }); assert.deepEqual([s.phase, s.afterWork, s.status().view.title, s.result.text], ['off', false, '电脑没有关机', 'VS Code、Grok Build 没有退出，可能在等你保存文件或确认，所以没有关机。']);
   s.perform({ action: 'dismiss' }); assert.equal(s.result, null);

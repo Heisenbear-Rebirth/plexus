@@ -5,7 +5,19 @@ import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../link/pairing.dart';
+import 'theme.dart';
 import 'widgets.dart';
+
+/// How a Mac gets the code, which has no camera at hand that could look at another screen.
+const List<String> pairingSteps = ['在电脑上打开 Plexus 的“设置 → 远程控制”。', '打开开关，登录同一个服务器和账号。', '开始配对，点“复制配对码”，把它发到这台 Mac。'];
+
+/// The code from the computer: read by the camera of a phone, pasted on a Mac.
+Future<PairingCode?> askForCode(BuildContext context) async {
+  Future<PairingCode?> scan() => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<PairingCode>(builder: (_) => const ScanPage()));
+  if (!onMac) return scan();
+  final answer = await showPanelSheet<Object>(context, width: 420, (_) => const _CodeSheet());
+  return answer == 'scan' && context.mounted ? scan() : answer is PairingCode ? answer : null;
+}
 
 /// Reads the pairing code from the computer's screen, or from a pasted text.
 class ScanPage extends StatefulWidget {
@@ -47,7 +59,7 @@ class _ScanPageState extends State<ScanPage> {
     return Scaffold(
       backgroundColor: Colors.black,
       extendBodyBehindAppBar: true,
-      appBar: AppBar(backgroundColor: Colors.transparent, foregroundColor: ink, systemOverlayStyle: SystemUiOverlayStyle.light),
+      appBar: AppBar(backgroundColor: Colors.transparent, foregroundColor: ink, leadingWidth: onMac ? 140 : null, leading: onMac ? const Padding(padding: EdgeInsets.only(left: 84), child: BackButton()) : null, systemOverlayStyle: SystemUiOverlayStyle.light),
       body: Stack(fit: StackFit.expand, children: [
         MobileScanner(controller: _camera, onDetect: (capture) => _use(capture.barcodes.firstOrNull?.rawValue), errorBuilder: (context, error) {
           if (!_noCamera) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => _noCamera = true) : null);
@@ -89,4 +101,59 @@ class _FramePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_FramePainter old) => false;
+}
+
+class _CodeSheet extends StatefulWidget {
+  const _CodeSheet();
+  @override
+  State<_CodeSheet> createState() => _CodeSheetState();
+}
+
+class _CodeSheetState extends State<_CodeSheet> {
+  final TextEditingController _text = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _use(String text) {
+    final code = PairingCode.parse(text);
+    if (code != null) return Navigator.of(context).pop(code);
+    setState(() => _error = text.trim().isEmpty ? null : '这不是 Plexus 的配对码。');
+  }
+
+  Future<void> _paste() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+    if (!mounted) return;
+    _text.text = text;
+    _use(text);
+    if (text.trim().isEmpty) setState(() => _error = '剪贴板是空的。');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PanelColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 18),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('输入配对码', style: c.body.copyWith(fontSize: pt(19), height: 1.35, fontWeight: FontWeight.w600, color: c.strong)),
+        const SizedBox(height: 4),
+        Text('在电脑的“设置 → 远程控制”里开始配对，再复制配对码。它只能用一次，十分钟内有效。', style: c.body.copyWith(color: c.quiet)),
+        const SizedBox(height: 14),
+        TextField(controller: _text, autofocus: true, minLines: 4, maxLines: 4, autocorrect: false, enableSuggestions: false, onChanged: _use, style: c.code, decoration: const InputDecoration(hintText: 'plexus1:…', isDense: true, contentPadding: EdgeInsets.all(10))),
+        if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: c.secondary.copyWith(color: c.errorText))),
+        const SizedBox(height: 16),
+        Row(children: [
+          TextButton(onPressed: () => Navigator.of(context).pop('scan'), child: Text('用摄像头扫描', style: c.body.copyWith(color: c.plexus))),
+          const Spacer(),
+          OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+          const SizedBox(width: 10),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: c.plexus, foregroundColor: c.onPlexus), onPressed: _paste, child: const Text('粘贴')),
+        ]),
+      ]),
+    );
+  }
 }

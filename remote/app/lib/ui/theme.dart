@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 /// Colours of the Claude Code panel's new look, as computed for VS Code's
@@ -59,25 +60,40 @@ class PanelColors extends ThemeExtension<PanelColors> {
   PanelColors lerp(PanelColors? other, double t) => t < .5 || other == null ? this : other;
 }
 
+/// A window with a pointer and a keyboard instead of a screen under a finger.
+bool get onMac => defaultTargetPlatform == TargetPlatform.macOS;
+
+/// What this app runs on, in a sentence.
+String get device => onMac ? '这台 Mac' : '这台手机';
+
+/// A text size. They are given for the phone; a Mac has the sizes of its own apps.
+double pt(double phone) => !onMac ? phone : switch (phone) { >= 32 => 26, >= 22 => 18, >= 19 => 15, >= 17 => 14, _ => phone * 13 / 14.5 };
+
+/// The height of something to press: a pointer needs less than a finger.
+double hit(double phone) => onMac ? (phone * .66).roundToDouble() : phone;
+
 /// The panel uses 13 px on a desktop screen; a phone is held closer but needs
 /// a little more. All other sizes keep the panel's proportions.
-const double chatSize = 14.5;
-const double secondarySize = chatSize * 12 / 13;
-const double metaSize = chatSize * .85;
-const double codeSize = chatSize * .87;
-const String monoFont = 'monospace';
+double get chatSize => onMac ? 13 : 14.5;
+double get secondarySize => chatSize * 12 / 13;
+double get metaSize => chatSize * .85;
+double get codeSize => chatSize * .87;
+String get monoFont => onMac ? 'Menlo' : 'monospace';
 const double gutter = 16;
 
 ThemeData panelTheme(Brightness brightness) {
   final c = brightness == Brightness.dark ? PanelColors.dark : PanelColors.light;
   final scheme = ColorScheme.fromSeed(seedColor: c.brand, brightness: brightness).copyWith(surface: c.ground, onSurface: c.ink, primary: c.button, onPrimary: c.buttonText, error: c.error, outline: c.controlBorder);
-  final base = ThemeData(brightness: brightness, colorScheme: scheme, useMaterial3: true);
-  OutlineInputBorder border(Color color) => OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: color));
+  final plain = ThemeData(brightness: brightness, colorScheme: scheme, useMaterial3: true, visualDensity: VisualDensity.standard);
+  // Without it, a Mac set to English would take Chinese characters from a Japanese font.
+  final words = plain.textTheme.apply(fontFamilyFallback: const ['PingFang SC']);
+  final base = onMac ? plain.copyWith(textTheme: words.copyWith(bodyLarge: words.bodyLarge!.copyWith(fontSize: chatSize, letterSpacing: 0), labelLarge: words.labelLarge!.copyWith(fontSize: chatSize, letterSpacing: 0))) : plain;
+  OutlineInputBorder border(Color color) => OutlineInputBorder(borderRadius: BorderRadius.circular(onMac ? 8 : 10), borderSide: BorderSide(color: color));
   return base.copyWith(
     scaffoldBackgroundColor: c.ground,
     splashFactory: InkSparkle.splashFactory,
     textTheme: base.textTheme.apply(bodyColor: c.ink, displayColor: c.strong).copyWith(bodyMedium: base.textTheme.bodyMedium!.copyWith(fontSize: chatSize, height: 1.5, letterSpacing: 0, color: c.ink)),
-    appBarTheme: AppBarTheme(backgroundColor: c.ground, surfaceTintColor: Colors.transparent, foregroundColor: c.strong, elevation: 0, scrolledUnderElevation: 0, titleTextStyle: base.textTheme.titleMedium!.copyWith(fontSize: 16, height: 1.35, letterSpacing: -.1, fontWeight: FontWeight.w600, color: c.strong)),
+    appBarTheme: AppBarTheme(backgroundColor: c.ground, surfaceTintColor: Colors.transparent, foregroundColor: c.strong, elevation: 0, scrolledUnderElevation: 0, titleTextStyle: base.textTheme.titleMedium!.copyWith(fontSize: pt(16), height: 1.35, letterSpacing: -.1, fontWeight: FontWeight.w600, color: c.strong)),
     bottomSheetTheme: BottomSheetThemeData(backgroundColor: c.raised, surfaceTintColor: Colors.transparent, modalBarrierColor: c.scrim, showDragHandle: true, dragHandleColor: c.controlBorder),
     dialogTheme: DialogThemeData(backgroundColor: c.raised, surfaceTintColor: Colors.transparent),
     snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, elevation: 3, backgroundColor: c.strong, contentTextStyle: base.textTheme.bodyMedium!.copyWith(fontSize: chatSize, color: c.ground), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
@@ -88,9 +104,10 @@ ThemeData panelTheme(Brightness brightness) {
       thumbIcon: const WidgetStatePropertyAll(Icon(null)), // Keeps the knob the same size in both states.
     ),
     dividerColor: c.hairline,
-    inputDecorationTheme: InputDecorationTheme(filled: true, fillColor: c.raised, border: border(c.hairlineStrong), enabledBorder: border(c.hairlineStrong), focusedBorder: border(c.plexus), hintStyle: TextStyle(color: c.quiet, letterSpacing: 0), labelStyle: TextStyle(color: c.quiet, letterSpacing: 0)),
-    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 46), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
-    outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size(64, 46), foregroundColor: c.ink, side: BorderSide(color: c.hairlineStrong), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
+    inputDecorationTheme: InputDecorationTheme(isDense: onMac, contentPadding: onMac ? const EdgeInsets.symmetric(horizontal: 10, vertical: 9) : null, filled: true, fillColor: c.raised, border: border(c.hairlineStrong), enabledBorder: border(c.hairlineStrong), focusedBorder: border(c.plexus), hintStyle: TextStyle(color: c.quiet, letterSpacing: 0), labelStyle: TextStyle(color: c.quiet, letterSpacing: 0)),
+    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: Size(64, hit(46)), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(onMac ? 8 : 10)))),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: Size(64, hit(46)), foregroundColor: c.ink, side: BorderSide(color: c.hairlineStrong), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
+    textButtonTheme: onMac ? TextButtonThemeData(style: TextButton.styleFrom(minimumSize: const Size(0, 28), padding: const EdgeInsets.symmetric(horizontal: 8))) : null,
     extensions: [c],
   );
 }

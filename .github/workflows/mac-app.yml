@@ -1,0 +1,80 @@
+# Builds the Mac app (remote/app/macos) and tries it on a Mac. No secrets: the
+# app is signed ad hoc, without a developer account.
+name: Mac app
+on:
+  push:
+    branches: [main]
+    paths: ['remote/app/lib/**', 'remote/app/macos/**', 'remote/app/tool/**', 'remote/app/pubspec.*', '.github/workflows/mac-app.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.38.9
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Only for the relay of the try-out; it is not part of the app.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: remote/relay/go.mod
+          cache: false
+
+      # A change of the try-out alone does not build the app again.
+      - id: built
+        uses: actions/cache/restore@v4
+        with:
+          path: remote/app/build/macos/Build/Products/Release/Plexus.app
+          key: mac-app-${{ env.FLUTTER_VERSION }}-${{ hashFiles('remote/app/lib/**', 'remote/app/macos/**', 'remote/app/pubspec.*') }}
+
+      - name: Flutter
+        if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" config --no-analytics --enable-macos-desktop
+          sw_vers; xcodebuild -version
+
+      - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
+        working-directory: remote/app
+        run: flutter build macos --release
+
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: remote/app/build/macos/Build/Products/Release/Plexus.app
+          key: ${{ steps.built.outputs.cache-primary-key }}
+
+      - name: Package
+        working-directory: remote/app/build/macos/Build/Products/Release
+        run: |
+          codesign --verify --deep --strict --verbose=2 Plexus.app
+          codesign -dv Plexus.app 2>&1 | grep -E 'Identifier|Signature|flags'
+          lipo -archs Plexus.app/Contents/MacOS/Plexus
+          du -sh Plexus.app
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/disk"
+          cp -R Plexus.app "$RUNNER_TEMP/disk/" && ln -s /Applications "$RUNNER_TEMP/disk/Applications"
+          version=$(defaults read "$PWD/Plexus.app/Contents/Info" CFBundleShortVersionString)
+          hdiutil create -quiet -volname Plexus -srcfolder "$RUNNER_TEMP/disk" -fs HFS+ -format UDZO "$RUNNER_TEMP/out/Plexus-Mac-$version.dmg"
+          shasum -a 256 "$RUNNER_TEMP/out/"*.dmg
+
+      - name: Try it
+        run: bash remote/app/tool/mac-try.sh "$RUNNER_TEMP/out"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-app
+          path: ${{ runner.temp }}/out
+          retention-days: 7

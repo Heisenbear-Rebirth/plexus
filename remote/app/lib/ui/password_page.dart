@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../link/relay_client.dart';
+import 'desk.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -67,10 +68,11 @@ class _PasswordPageState extends State<PasswordPage> {
   Widget build(BuildContext context) {
     final c = PanelColors.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('修改密码')),
-      body: AutofillGroup(
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 24 + MediaQuery.paddingOf(context).bottom),
+      appBar: const PageBar(title: Text('修改密码')),
+      body: LayoutBuilder(builder: (context, box) {
+        final side = sideOf(box.maxWidth, 420);
+        return AutofillGroup(child: ListView(
+          padding: EdgeInsets.fromLTRB(gutter + side, 8, gutter + side, 24 + MediaQuery.paddingOf(context).bottom),
           children: [
             Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 20), child: Text('账号“${widget.app.username}”，服务器 ${widget.app.relay?.host}。已经登录的设备不受影响，以后登录用新密码。', style: c.body.copyWith(color: c.quiet))),
             _field(_current, _currentFocus, '当前密码', _currentError, const [AutofillHints.password], () => _nextFocus.requestFocus(), key: 'current'),
@@ -83,9 +85,9 @@ class _PasswordPageState extends State<PasswordPage> {
               children: [
                 GroupRow(
                   title: '让其他设备重新登录',
-                  detail: _signOutOthers ? '电脑也会退出。在电脑上重新登录之前，手机连不上它。' : '怀疑密码泄露时打开',
+                  detail: _signOutOthers ? '电脑也会退出。在电脑上重新登录之前，${onMac ? '这台 Mac ' : '手机'}连不上它。' : '怀疑密码泄露时打开',
                   onTap: _busy ? null : () => setState(() => _signOutOthers = !_signOutOthers),
-                  trailing: Switch(value: _signOutOthers, onChanged: _busy ? null : (on) => setState(() => _signOutOthers = on)),
+                  trailing: Toggle(value: _signOutOthers, onChanged: _busy ? null : (on) => setState(() => _signOutOthers = on)),
                 ),
               ],
             ),
@@ -93,8 +95,8 @@ class _PasswordPageState extends State<PasswordPage> {
             const SizedBox(height: 24),
             PrimaryButton('修改密码', busy: _busy, onTap: _submit),
           ],
-        ),
-      ),
+        ));
+      }),
     );
   }
 

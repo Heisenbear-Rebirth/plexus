@@ -24,11 +24,25 @@ import 'fake_link.dart';
 final String? shots = Platform.environment['PLEXUS_SHOTS'];
 Future<void> shot(WidgetTester tester, String name) async {
   if (shots == null) return;
+  debugDisableShadows = false;
+  await reassembled(tester);
   await tester.runAsync(() async {
     final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(const Key('shot'))), image = await boundary.toImage(pixelRatio: 2);
     final bytes = await image.toByteData(format: ImageByteFormat.png);
     File('$shots/$name.png')..createSync(recursive: true)..writeAsBytesSync(bytes!.buffer.asUint8List());
   });
+  debugDisableShadows = true;
+}
+
+/// Everything is painted again, with its shadows.
+Future<void> reassembled(WidgetTester tester) async {
+  void paint(RenderObject object) {
+    object.markNeedsPaint();
+    object.visitChildren(paint);
+  }
+
+  paint(tester.renderObject(find.byKey(const Key('shot'))));
+  await tester.pump();
 }
 
 Widget frame(Widget child, {Brightness brightness = Brightness.dark}) => RepaintBoundary(key: const Key('shot'), child: MaterialApp(debugShowCheckedModeBanner: false, theme: panelTheme(brightness), home: child));
@@ -67,6 +81,9 @@ Future<void> loadFonts() async {
   }
 
   await font('Roboto', ['C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/msyhbd.ttc']);
+  // Stand-ins for the fonts of a Mac.
+  await font('.AppleSystemUIFont', ['C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/msyhbd.ttc']);
+  await font('Menlo', ['C:/Windows/Fonts/consola.ttf', 'C:/Windows/Fonts/consolab.ttf']);
   await font('monospace', ['C:/Windows/Fonts/consola.ttf', 'C:/Windows/Fonts/consolab.ttf']);
   await font('MaterialIcons', ['${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf']);
 }

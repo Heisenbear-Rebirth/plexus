@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../link/computer_link.dart';
 import '../session_model.dart';
+import 'desk.dart';
 import 'icons.dart';
 import 'markdown_view.dart';
 import 'motion.dart';
@@ -225,7 +226,7 @@ class _ToolRowState extends State<ToolRow> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       final detail = await widget.model.detail(item['k'] as String);
-      if (mounted) await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TextPage(title: '${item['name']} ${item['subject'] ?? ''}'.trim(), detail: detail)));
+      if (mounted) await openPage<void>(context, TextPage(title: '${item['name']} ${item['subject'] ?? ''}'.trim(), detail: detail));
     } on LinkException catch (e) {
       notify(messenger, e.message);
     }

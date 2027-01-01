@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import 'beat.dart';
+import 'desk.dart';
 import 'icons.dart';
 import 'motion.dart';
 import 'theme.dart';
@@ -13,6 +14,7 @@ import 'theme.dart';
 const Cubic easeOut = Cubic(.23, 1, .32, 1);
 
 /// Reacts the moment the finger lands: a little smaller, a little darker.
+/// Under a pointer it also shows that it can be pressed, and what it is for.
 class Pressable extends StatefulWidget {
   const Pressable({super.key, required this.child, this.onTap, this.scale = .97, this.radius = 10, this.highlight = true, this.label});
   final Widget child;
@@ -25,15 +27,15 @@ class Pressable extends StatefulWidget {
 }
 
 class _PressableState extends State<Pressable> {
-  bool _down = false;
+  bool _down = false, _over = false;
   void _set(bool down) {
     if (_down != down) setState(() => _down = down);
   }
 
   @override
   Widget build(BuildContext context) {
-    final still = MediaQuery.disableAnimationsOf(context), enabled = widget.onTap != null;
-    return Semantics(
+    final still = MediaQuery.disableAnimationsOf(context), enabled = widget.onTap != null, fill = PanelColors.of(context).fillHover, tint = !widget.highlight || !enabled ? 0.0 : _down ? 1.0 : _over ? .55 : 0.0;
+    final body = Semantics(
       button: true,
       enabled: enabled,
       label: widget.label,
@@ -48,13 +50,50 @@ class _PressableState extends State<Pressable> {
           duration: Duration(milliseconds: _down ? 90 : 220),
           curve: easeOut,
           child: AnimatedContainer(
-            duration: Duration(milliseconds: _down ? 40 : 220),
-            decoration: BoxDecoration(color: _down && widget.highlight ? PanelColors.of(context).fillHover : PanelColors.of(context).fillHover.withValues(alpha: 0), borderRadius: BorderRadius.circular(widget.radius)),
+            // Lists are passed over all the time: what is under the pointer shows at once.
+            duration: Duration(milliseconds: _down ? 40 : onMac ? 90 : 220),
+            decoration: BoxDecoration(color: fill.withValues(alpha: fill.a * tint), borderRadius: BorderRadius.circular(widget.radius)),
             child: widget.child,
           ),
         ),
       ),
     );
+    if (!onMac) return body;
+    final region = MouseRegion(onEnter: (_) => setState(() => _over = true), onExit: (_) => setState(() => _over = false), child: body);
+    return widget.label == null || !enabled ? region : Hint(widget.label!, child: region);
+  }
+}
+
+/// What something is for, while the pointer rests on it.
+class Hint extends StatelessWidget {
+  const Hint(this.text, {super.key, required this.child});
+  final String text;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final c = PanelColors.of(context);
+    return Tooltip(
+      message: text,
+      excludeFromSemantics: true,
+      waitDuration: const Duration(milliseconds: 500),
+      verticalOffset: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(color: c.raised, borderRadius: BorderRadius.circular(6), border: Border.all(color: c.hairlineStrong), boxShadow: const [BoxShadow(color: Color(0x29000000), blurRadius: 10, offset: Offset(0, 3))]),
+      textStyle: c.meta.copyWith(color: c.ink),
+      child: child,
+    );
+  }
+}
+
+/// On or off. The one of a phone is too large next to a Mac's text.
+class Toggle extends StatelessWidget {
+  const Toggle({super.key, required this.value, required this.onChanged});
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  @override
+  Widget build(BuildContext context) {
+    final toggle = Switch(value: value, onChanged: onChanged);
+    return onMac ? SizedBox(width: 38, height: 24, child: FittedBox(child: toggle)) : toggle;
   }
 }
 
@@ -88,16 +127,16 @@ class PrimaryButton extends StatelessWidget {
         duration: const Duration(milliseconds: 160),
         opacity: enabled || busy ? 1 : .45,
         child: Container(
-          height: 52,
-          decoration: BoxDecoration(color: c.plexus, borderRadius: BorderRadius.circular(14)),
+          height: hit(52),
+          decoration: BoxDecoration(color: c.plexus, borderRadius: BorderRadius.circular(onMac ? 8 : 14)),
           alignment: Alignment.center,
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 160),
             child: busy
                 ? WorkingDots(key: const ValueKey('busy'), color: c.onPlexus, size: 18)
                 : Row(key: const ValueKey('text'), mainAxisSize: MainAxisSize.min, children: [
-                    if (icon != null) Padding(padding: const EdgeInsets.only(right: 8), child: Icon(icon, size: 20, color: c.onPlexus)),
-                    Text(text, style: c.body.copyWith(fontSize: 16, fontWeight: FontWeight.w600, color: c.onPlexus)),
+                    if (icon != null) Padding(padding: const EdgeInsets.only(right: 8), child: Icon(icon, size: onMac ? 16 : 20, color: c.onPlexus)),
+                    Text(text, style: c.body.copyWith(fontSize: pt(16), fontWeight: FontWeight.w600, color: c.onPlexus)),
                   ]),
           ),
         ),
@@ -121,7 +160,7 @@ class Group extends StatelessWidget {
         if (title != null) Padding(padding: const EdgeInsets.fromLTRB(14, 22, 14, 8), child: Text(title!, style: c.secondary.copyWith(fontWeight: FontWeight.w600))),
         Container(
           clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(color: dark ? c.raised : const Color(0xFFF6F5F3), borderRadius: BorderRadius.circular(16)),
+          decoration: BoxDecoration(color: dark ? c.raised : const Color(0xFFF6F5F3), borderRadius: BorderRadius.circular(onMac ? 10 : 16)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             for (final (index, child) in children.indexed) ...[if (index > 0) Padding(padding: const EdgeInsets.only(left: 16), child: Divider(height: 1, thickness: .7, color: c.hairline)), child],
           ]),
@@ -148,10 +187,10 @@ class GroupRow extends StatelessWidget {
       scale: 1,
       radius: 0,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        padding: EdgeInsets.symmetric(horizontal: onMac ? 14 : 16, vertical: onMac ? 9 : 13),
         child: Row(children: [
           if (leading != null) Padding(padding: const EdgeInsets.only(right: 12), child: leading),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: c.body.copyWith(fontSize: 15.5, height: 1.35, color: color ?? c.strong)), if (detail != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(detail!, style: c.secondary.copyWith(height: 1.4)))])),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: c.body.copyWith(fontSize: pt(15.5), height: 1.35, color: color ?? c.strong)), if (detail != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(detail!, style: c.secondary.copyWith(height: 1.4)))])),
           if (trailing != null) Padding(padding: const EdgeInsets.only(left: 12), child: trailing),
           if (chevron) Padding(padding: const EdgeInsets.only(left: 6), child: PanelGlyph(PanelIcon.caretRight, size: 14, color: c.quiet)),
         ]),
@@ -259,8 +298,9 @@ class _ChoiceState<T> extends State<Choice<T>> with SingleTickerProviderStateMix
   @override
   Widget build(BuildContext context) {
     final c = PanelColors.of(context), keys = _keys, dark = Theme.of(context).brightness == Brightness.dark;
+    final height = onMac ? 24.0 : 44.0, round = onMac ? 6.0 : 11.0;
     return SizedBox(
-      height: 44,
+      height: height,
       child: LayoutBuilder(
         builder: (context, box) {
           final part = box.maxWidth / keys.length;
@@ -280,7 +320,7 @@ class _ChoiceState<T> extends State<Choice<T>> with SingleTickerProviderStateMix
                   scale: _drag == null ? 1 : 1.04,
                   duration: const Duration(milliseconds: 160),
                   curve: easeOut,
-                  child: SizedBox(width: part, height: 44, child: DecoratedBox(decoration: BoxDecoration(color: dark ? c.fillHover : Colors.white, borderRadius: BorderRadius.circular(11), boxShadow: dark ? null : const [BoxShadow(color: Color(0x1A000000), blurRadius: 6, offset: Offset(0, 1))]))),
+                  child: SizedBox(width: part, height: height, child: DecoratedBox(decoration: BoxDecoration(color: dark ? c.fillHover : Colors.white, borderRadius: BorderRadius.circular(round), boxShadow: dark ? null : const [BoxShadow(color: Color(0x1A000000), blurRadius: 6, offset: Offset(0, 1))]))),
                 ),
               ),
               Row(children: [
@@ -294,9 +334,9 @@ class _ChoiceState<T> extends State<Choice<T>> with SingleTickerProviderStateMix
                           _way.bounce = 0;
                           widget.onChanged(key);
                         },
-                        radius: 11,
+                        radius: round,
                         highlight: false,
-                        child: SizedBox(height: 44, child: Center(child: AnimatedDefaultTextStyle(duration: const Duration(milliseconds: 160), style: DefaultTextStyle.of(context).style.merge(c.body).copyWith(fontWeight: index == shown ? FontWeight.w600 : FontWeight.w400, color: index == shown ? c.strong : c.quiet), child: Text(widget.options[key]!)))),
+                        child: SizedBox(height: height, child: Center(child: AnimatedDefaultTextStyle(duration: const Duration(milliseconds: 160), style: DefaultTextStyle.of(context).style.merge(c.body).copyWith(fontWeight: index == shown ? FontWeight.w600 : FontWeight.w400, color: index == shown ? c.strong : c.quiet), child: Text(widget.options[key]!)))),
                       ),
                     ),
                   ),
@@ -345,9 +385,23 @@ class _DotsPainter extends CustomPainter {
 /// A short notice at the bottom, `above` whatever has its controls there.
 void notify(ScaffoldMessengerState messenger, String text, {double above = 12}) => messenger
   ..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(text, maxLines: 3, overflow: TextOverflow.ellipsis), margin: EdgeInsets.fromLTRB(16, 0, 16, above), duration: const Duration(seconds: 3)));
+  ..showSnackBar(SnackBar(content: Text(text, maxLines: 3, overflow: TextOverflow.ellipsis), width: onMac ? 360 : null, margin: onMac ? null : EdgeInsets.fromLTRB(16, 0, 16, above), duration: const Duration(seconds: 3)));
 
-Future<T?> showPanelSheet<T>(BuildContext context, WidgetBuilder builder) => showModalBottomSheet<T>(
+/// Waits for the answer to a question of the system. A Mac asks in the corner of
+/// the screen, where it is easily missed, so this says where to look.
+Future<bool> hinted(ScaffoldMessengerState messenger, Future<bool> answer) async {
+  final hint = !onMac ? null : Timer(const Duration(milliseconds: 1200), () => notify(messenger, '请在屏幕右上角的系统提示里点“允许”'));
+  try {
+    return await answer;
+  } finally {
+    hint?.cancel();
+  }
+}
+
+/// A sheet from below. On a Mac it is a popover at `from`, or stands in the middle.
+Future<T?> showPanelSheet<T>(BuildContext context, WidgetBuilder builder, {BuildContext? from, double width = 340}) => onMac
+    ? Navigator.of(context, rootNavigator: true).push(PopoverRoute<T>(builder: builder, anchor: placeOf(from), width: width, themes: InheritedTheme.capture(from: context, to: Navigator.of(context, rootNavigator: true).context)))
+    : showModalBottomSheet<T>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
@@ -358,12 +412,13 @@ Future<T?> showPanelSheet<T>(BuildContext context, WidgetBuilder builder) => sho
 
 Future<bool> confirm(BuildContext context, {required String title, required String detail, required String action, bool danger = false}) async {
   final c = PanelColors.of(context);
+  if (onMac) return await showPanelSheet<bool>(context, width: 380, (context) => _Question(title: title, detail: detail, action: action, danger: danger)) ?? false;
   return await showPanelSheet<bool>(
         context,
         (context) => Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(title, style: c.body.copyWith(fontSize: 19, height: 1.35, fontWeight: FontWeight.w600, color: c.strong)),
+            Text(title, style: c.body.copyWith(fontSize: pt(19), height: 1.35, fontWeight: FontWeight.w600, color: c.strong)),
             const SizedBox(height: 6),
             Text(detail, style: c.body.copyWith(color: c.quiet)),
             const SizedBox(height: 20),
@@ -374,4 +429,30 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
         ),
       ) ??
       false;
+}
+
+/// Asks in the middle of the window, with the answers where a Mac has them.
+class _Question extends StatelessWidget {
+  const _Question({required this.title, required this.detail, required this.action, required this.danger});
+  final String title, detail, action;
+  final bool danger;
+  @override
+  Widget build(BuildContext context) {
+    final c = PanelColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 18),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: c.body.copyWith(fontSize: pt(19), height: 1.35, fontWeight: FontWeight.w600, color: c.strong)),
+        const SizedBox(height: 6),
+        Text(detail, style: c.body.copyWith(color: c.quiet)),
+        const SizedBox(height: 18),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          // The safe answer has the focus, so Return does no harm.
+          OutlinedButton(autofocus: true, onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          const SizedBox(width: 10),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: danger ? c.error : c.plexus, foregroundColor: danger ? Colors.white : c.onPlexus), onPressed: () => Navigator.pop(context, true), child: Text(action)),
+        ]),
+      ]),
+    );
+  }
 }

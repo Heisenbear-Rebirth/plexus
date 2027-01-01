@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../link/computer_link.dart';
 import '../session_model.dart';
+import 'desk.dart';
 import 'icons.dart';
 import 'mail_page.dart';
 import 'maintenance.dart';
@@ -59,19 +60,19 @@ class _PlexusSheetState extends State<PlexusSheet> {
       final percent = (usage?['windowPercent'] as num?)?.toDouble(), online = widget.model.link.state == LinkState.online && s['connected'] == true;
       return ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 16), children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 4, 24, 20),
+          padding: onMac ? const EdgeInsets.fromLTRB(20, 0, 20, 16) : const EdgeInsets.fromLTRB(24, 4, 24, 20),
           child: Row(children: [
             SizedBox.square(
-              dimension: 84,
+              dimension: onMac ? 68 : 84,
               child: Stack(alignment: Alignment.center, children: [
-                LevelRing(size: 84, from: 0, percent: percent ?? 0, color: c.level(_level(s, percent ?? 0)), track: c.ink.withValues(alpha: .12), duration: const Duration(milliseconds: 700)),
-                Text(percent == null ? '—' : '${percent.round()}%', style: c.body.copyWith(fontSize: 19, fontWeight: FontWeight.w600, color: c.strong, letterSpacing: -.3)),
+                LevelRing(size: onMac ? 68 : 84, from: 0, percent: percent ?? 0, color: c.level(_level(s, percent ?? 0)), track: c.ink.withValues(alpha: .12), duration: const Duration(milliseconds: 700)),
+                Text(percent == null ? '—' : '${percent.round()}%', style: c.body.copyWith(fontSize: pt(19), fontWeight: FontWeight.w600, color: c.strong, letterSpacing: -.3)),
               ]),
             ),
             const SizedBox(width: 20),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('上下文', style: c.body.copyWith(fontSize: 19, height: 1.3, fontWeight: FontWeight.w600, color: c.strong)),
+                Text('上下文', style: c.body.copyWith(fontSize: pt(19), height: 1.3, fontWeight: FontWeight.w600, color: c.strong)),
                 const SizedBox(height: 2),
                 Text(usage == null ? '会话打开并回复一次后显示用量。' : '已用 ${_count(usage['used'] as num)}，共 ${_count(usage['window'] as num)} tokens', style: c.secondary),
               ]),
@@ -84,7 +85,7 @@ class _PlexusSheetState extends State<PlexusSheet> {
               ? Padding(
                   padding: const EdgeInsets.fromLTRB(24, 0, 24, 0),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Text('重启后等你确认', style: c.body.copyWith(fontSize: 17, height: 1.35, fontWeight: FontWeight.w600, color: c.attention)),
+                    Text('重启后等你确认', style: c.body.copyWith(fontSize: pt(17), height: 1.35, fontWeight: FontWeight.w600, color: c.attention)),
                     Padding(padding: const EdgeInsets.only(top: 4, bottom: 16), child: Text('${restart['work']}。确认前不会继续，也不会收到排队的消息。', style: c.body)),
                     PrimaryButton('选择是否接续', busy: _busy, onTap: online ? () => askToContinue(context, widget.app!, [restart]) : null),
                   ]),
@@ -109,14 +110,14 @@ class _PlexusSheetState extends State<PlexusSheet> {
         Group(
           note: background > 0 ? '有 $background 个后台任务在运行，结束后才能整理。' : '整理前会先让 Claude 写好交接，整理后自动接着工作。',
           children: [
-            GroupRow(title: '自动管理', detail: '保存进度、整理上下文并接续任务', onTap: _busy || !online ? null : () => _run('auto-compact', {'enabled': s['autoCompact'] != true}), trailing: Switch(value: s['autoCompact'] == true, onChanged: _busy || !online ? null : (on) => _run('auto-compact', {'enabled': on}))),
+            GroupRow(title: '自动管理', detail: '保存进度、整理上下文并接续任务', onTap: _busy || !online ? null : () => _run('auto-compact', {'enabled': s['autoCompact'] != true}), trailing: Toggle(value: s['autoCompact'] == true, onChanged: _busy || !online ? null : (on) => _run('auto-compact', {'enabled': on}))),
             if ((s['thresholds'] as Map?)?.cast<String, dynamic>() case final thresholds?) ThresholdSettings(thresholds: thresholds, percent: percent, automatic: s['autoCompact'] == true, online: widget.model.link.state == LinkState.online, onSave: (next) => widget.model.plexus('thresholds', next)),
           ],
         ),
         const SizedBox(height: 16),
         Group(
           children: [
-            GroupRow(title: '通信记录', detail: '这个会话与其他会话互发的消息', chevron: true, onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MailPage(link: widget.model.link, session: widget.model.id, name: widget.name)))),
+            GroupRow(title: '通信记录', detail: '这个会话与其他会话互发的消息', chevron: true, onTap: () => openPage<void>(context, MailPage(link: widget.model.link, session: widget.model.id, name: widget.name), above: true)),
             if (waiting > held) GroupRow(title: '等待送达的消息', trailing: Text('${waiting - held}', style: c.body.copyWith(color: c.quiet))),
           ],
         ),

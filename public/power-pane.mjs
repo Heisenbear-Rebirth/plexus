@@ -11,7 +11,7 @@ export function mountPower(container, { request, post, toast }) {
   after.detail.setAttribute('role', 'status');
   const note = make('p', 'settings-note warn fold'); note.setAttribute('role', 'status'); note.hidden = true;
   container.append(make('p', 'settings-pane-description', '关机前会弹出提示并倒计时 60 秒。没有取消的话，先正常退出 VS Code、ChatGPT、Antigravity、Grok Build 和 Plexus，全部退出后再关机。'), group, note,
-    make('p', 'settings-note', '不会强制结束任何应用。如果有应用在等你保存文件或确认，电脑就不关机，并在这里和手机上说明是哪一个。“任务全部结束”指 Plexus 能看到的会话都没有在工作、没有等你处理，也没有在等额度恢复；开关用过一次后自动关闭，重新启动电脑后也是关闭的。'));
+    make('p', 'settings-note', '不会强制结束任何应用。如果有应用在等你保存文件或确认，电脑就不关机，并在这里和配对过的设备上说明是哪一个。“任务全部结束”指 Plexus 能看到的会话都没有在工作、没有等你处理，也没有在等额度恢复；开关用过一次后自动关闭，重新启动电脑后也是关闭的。'));
 
   function render(status) {
     const { view } = status, going = status.phase !== 'off';

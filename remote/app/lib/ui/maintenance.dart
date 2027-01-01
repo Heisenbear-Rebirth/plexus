@@ -59,7 +59,7 @@ class CycleCard extends StatelessWidget {
       Padding(
         padding: const EdgeInsets.fromLTRB(24, 0, 24, 18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(cycle['title'] as String, style: c.body.copyWith(fontSize: 17, height: 1.35, fontWeight: FontWeight.w600, color: waits ? c.attention : c.strong)),
+          Text(cycle['title'] as String, style: c.body.copyWith(fontSize: pt(17), height: 1.35, fontWeight: FontWeight.w600, color: waits ? c.attention : c.strong)),
           if (description != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(description, style: c.body)),
           if (hint != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(hint, style: c.secondary)),
           if (stages.isNotEmpty)
@@ -87,7 +87,7 @@ class CycleCard extends StatelessWidget {
       if (primary != null)
         Padding(padding: const EdgeInsets.symmetric(horizontal: gutter), child: PrimaryButton(primary['label'] as String, busy: busy, onTap: ready && primary['disabled'] != true ? () => _choose(context, primary['action'] as String) : null))
       else if (!waits)
-        Padding(padding: const EdgeInsets.symmetric(horizontal: gutter), child: OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))), onPressed: ready ? onStop : null, child: const Text('停止整理'))),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: gutter), child: OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: Size.fromHeight(hit(52)), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))), onPressed: ready ? onStop : null, child: const Text('停止整理'))),
       if (waits && more.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 16), child: Group(children: [for (final choice in more) GroupRow(title: choice['label'] as String, onTap: ready ? () => _choose(context, choice['action'] as String) : null)])),
     ]);
   }
@@ -102,14 +102,14 @@ Future<void> askToContinue(BuildContext context, AppState app, List<Json> items)
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(one == null ? '接续这 ${items.length} 个会话？' : '接续“${one['name']}”？', style: c.body.copyWith(fontSize: 19, height: 1.35, fontWeight: FontWeight.w600, color: c.strong)),
+        Text(one == null ? '接续这 ${items.length} 个会话？' : '接续“${one['name']}”？', style: c.body.copyWith(fontSize: pt(19), height: 1.35, fontWeight: FontWeight.w600, color: c.strong)),
         const SizedBox(height: 6),
         Text('Plexus 重启前，${one == null ? '它们还有工作没做完' : '它还有工作没做完：${one['work']}'}。确认后会先核对连接和额度，再接着做。', style: c.body.copyWith(color: c.quiet)),
         const SizedBox(height: 20),
         PrimaryButton('接续', onTap: () => Navigator.pop(context, 'approve')),
         const SizedBox(height: 8),
-        TextButton(style: TextButton.styleFrom(minimumSize: const Size.fromHeight(48), foregroundColor: c.ink), onPressed: () => Navigator.pop(context, 'defer'), child: const Text('稍后')),
-        TextButton(style: TextButton.styleFrom(minimumSize: const Size.fromHeight(48), foregroundColor: c.errorText), onPressed: () => Navigator.pop(context, 'end'), child: const Text('不再接续')),
+        TextButton(style: TextButton.styleFrom(minimumSize: Size.fromHeight(hit(48)), foregroundColor: c.ink), onPressed: () => Navigator.pop(context, 'defer'), child: const Text('稍后')),
+        TextButton(style: TextButton.styleFrom(minimumSize: Size.fromHeight(hit(48)), foregroundColor: c.errorText), onPressed: () => Navigator.pop(context, 'end'), child: const Text('不再接续')),
       ]),
     );
   });

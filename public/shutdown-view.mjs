@@ -1,6 +1,6 @@
 // What the page, the countdown window and a phone say about turning the
 // computer off. The service adds it to every status it gives out.
-const SOURCES = { work: '所有任务都已结束。', phone: '手机发来了关机请求。', computer: '你在电脑上选择了关机。' };
+const SOURCES = { work: '所有任务都已结束。', phone: '配对过的设备发来了关机请求。', computer: '你在电脑上选择了关机。' };
 export function shutdownView(s) {
   const open = s.apps.filter(a => !['closed', 'background'].includes(a.state)).map(a => a.name);
   switch (s.phase) {

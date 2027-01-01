@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../link/pairing.dart';
 import '../link/relay_client.dart';
+import 'desk.dart';
 import 'scan_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -37,7 +38,7 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _scan() async {
-    final code = await Navigator.of(context).push(MaterialPageRoute<PairingCode>(builder: (_) => const ScanPage()));
+    final code = await askForCode(context);
     if (code != null && mounted) _use(code);
   }
 
@@ -73,6 +74,7 @@ class _LoginPageState extends State<LoginPage> {
   Widget build(BuildContext context) {
     final c = PanelColors.of(context), scanned = widget.app.pendingCode != null;
     return Scaffold(
+      appBar: onMac ? const PageBar(title: SizedBox()) : null,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, box) => SingleChildScrollView(
@@ -81,18 +83,18 @@ class _LoginPageState extends State<LoginPage> {
               constraints: BoxConstraints(minHeight: box.maxHeight),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
+                  constraints: BoxConstraints(maxWidth: onMac ? 320 : 420),
                   child: AutofillGroup(
                     child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      const SizedBox(height: 40),
+                      if (!onMac) const SizedBox(height: 40),
                       const Align(alignment: Alignment.centerLeft, child: PlexusMark(size: 56)),
                       const SizedBox(height: 24),
-                      Text('登录 Plexus', style: c.body.copyWith(fontSize: 32, height: 1.2, fontWeight: FontWeight.w700, letterSpacing: -.6, color: c.strong)),
+                      Text('登录 Plexus', style: c.body.copyWith(fontSize: pt(32), height: 1.2, fontWeight: FontWeight.w700, letterSpacing: -.6, color: c.strong)),
                       const SizedBox(height: 8),
-                      Text(scanned ? '已识别电脑，输入密码即可完成配对。' : '在手机上查看和操作电脑里的 Claude 会话。', style: c.body.copyWith(fontSize: 16, color: c.quiet)),
+                      Text(scanned ? '已识别电脑，输入密码即可完成配对。' : onMac ? '查看和操作电脑里的 Claude 会话。' : '在手机上查看和操作电脑里的 Claude 会话。', style: c.body.copyWith(fontSize: pt(16), color: c.quiet)),
                       const SizedBox(height: 32),
                       if (!scanned) ...[
-                        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))), onPressed: _busy ? null : _scan, icon: const Icon(Icons.qr_code_scanner_rounded, size: 20), label: const Text('扫描电脑上的二维码')),
+                        OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: Size.fromHeight(hit(52)), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(onMac ? 8 : 14))), onPressed: _busy ? null : _scan, icon: Icon(onMac ? Icons.key_rounded : Icons.qr_code_scanner_rounded, size: onMac ? 15 : 20), label: Text(onMac ? '输入电脑上的配对码' : '扫描电脑上的二维码')),
                         Padding(padding: const EdgeInsets.symmetric(vertical: 20), child: Row(children: [Expanded(child: Divider(color: c.hairline)), Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text('或手动填写', style: c.secondary)), Expanded(child: Divider(color: c.hairline))])),
                       ],
                       _field(_server, '服务器', hint: 'plexus.example.com', keyboard: TextInputType.url, key: 'server'),
@@ -138,12 +140,13 @@ class _LoginPageState extends State<LoginPage> {
     keyboardType: keyboard,
     autofillHints: hints,
     textInputAction: secret ? TextInputAction.done : TextInputAction.next,
-    onSubmitted: secret ? (_) => _submit() : null,
+    onSubmitted: secret || onMac ? (_) => _submit() : null,
     decoration: InputDecoration(
       labelText: label,
       hintText: hint,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 17),
-      suffixIcon: secret ? IconButton(tooltip: _visible ? '隐藏密码' : '显示密码', icon: Icon(_visible ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 20), onPressed: () => setState(() => _visible = !_visible)) : null,
+      isDense: onMac,
+      contentPadding: onMac ? const EdgeInsets.symmetric(horizontal: 12, vertical: 12) : const EdgeInsets.symmetric(horizontal: 16, vertical: 17),
+      suffixIcon: secret ? IconButton(tooltip: _visible ? '隐藏密码' : '显示密码', icon: Icon(_visible ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: onMac ? 16 : 20), onPressed: () => setState(() => _visible = !_visible)) : null,
     ),
   );
 }

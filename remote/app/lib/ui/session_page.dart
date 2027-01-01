@@ -8,6 +8,7 @@ import '../app_state.dart';
 import '../link/computer_link.dart';
 import '../session_model.dart';
 import 'composer.dart';
+import 'desk.dart';
 import 'icons.dart';
 import 'maintenance.dart';
 import 'motion.dart';
@@ -152,22 +153,24 @@ class _SessionPageState extends State<SessionPage> with SingleTickerProviderStat
   Widget build(BuildContext context) {
     final c = PanelColors.of(context), permissions = _model.list('permissions'), limit = (_model.status['limit'] as Map?)?.cast<String, dynamic>();
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      appBar: PageBar(
+        spacing: 0,
+        title: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(widget.session['name'] as String, maxLines: 1, overflow: TextOverflow.ellipsis),
           SoftText(_subtitle(), style: Theme.of(context).textTheme.bodySmall!.merge(c.meta).copyWith(height: 1.3)),
         ]),
-        actions: [IconButton(tooltip: 'Plexus', icon: Icon(Icons.more_horiz_rounded, color: c.quiet), onPressed: _plexus), const SizedBox(width: 4)],
+        actions: [
+          if (onMac) Builder(builder: (at) => Pressable(label: 'Plexus', radius: 7, scale: .92, onTap: () => _plexus(at), child: SizedBox(width: 30, height: 28, child: Icon(Icons.more_horiz_rounded, size: 18, color: c.quiet)))) else ...[IconButton(tooltip: 'Plexus', icon: Icon(Icons.more_horiz_rounded, color: c.quiet), onPressed: _plexus), const SizedBox(width: 4)],
+        ],
       ),
       body: SafeArea(
         top: false,
         child: LayoutBuilder(builder: (context, box) => Column(children: [
-          Expanded(child: _model.loading || _model.error != null && _model.isEmpty ? _placeholder(c) : Appear(child: _transcript(c))),
-          Presence(child: limit == null ? null : _LimitBanner(limit)),
+          Expanded(child: _model.loading || _model.error != null && _model.isEmpty ? _placeholder(c) : Appear(child: _transcript(c, sideOf(box.maxWidth, _wide)))),
+          Presence(child: limit == null ? null : Padding(padding: EdgeInsets.symmetric(horizontal: sideOf(box.maxWidth, _wide)), child: _LimitBanner(limit))),
           Presence(child: _waits ? MaintenanceBanner(text: widget.app?.restartOf(_model.id) != null ? '重启后等你确认是否接续' : '整理上下文需要你处理', onTap: _plexus) : null),
           ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: box.maxHeight),
+            constraints: BoxConstraints(maxHeight: box.maxHeight, maxWidth: onMac ? _wide : double.infinity),
             child: Unfold(child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
               switchInCurve: easeOut,
@@ -175,7 +178,7 @@ class _SessionPageState extends State<SessionPage> with SingleTickerProviderStat
               transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: SlideTransition(position: Tween(begin: const Offset(0, .08), end: Offset.zero).animate(animation), child: child)),
               child: permissions.isNotEmpty && _model.canAct
                   ? PermissionCard(key: ValueKey(permissions.first['id']), card: permissions.first, model: _model, waiting: permissions.length - 1, room: box.maxHeight)
-                  : Composer(key: const ValueKey('composer'), model: _model, text: _text, onContext: _plexus, onSend: _follow),
+                  : Composer(key: const ValueKey('composer'), model: _model, text: _text, onContext: _plexus, onSend: _follow, commands: widget.app?.commands),
             )),
           ),
         ])),
@@ -210,7 +213,11 @@ class _SessionPageState extends State<SessionPage> with SingleTickerProviderStat
         : Padding(padding: const EdgeInsets.all(32), child: Column(mainAxisSize: MainAxisSize.min, children: [Text(_model.error!, textAlign: TextAlign.center, style: c.body.copyWith(color: c.quiet)), const SizedBox(height: 16), OutlinedButton(onPressed: _model.reload, child: const Text('重试'))])),
   );
 
-  Widget _transcript(PanelColors c) {
+  /// As wide as a conversation gets in a large window.
+  static const double _wide = 840;
+
+  Widget _transcript(PanelColors c, double side) {
+    Widget within(Widget sliver, {Key? key}) => SliverPadding(key: key, padding: EdgeInsets.symmetric(horizontal: side), sliver: sliver);
     final keys = [..._model.earlier, ..._model.latest, for (final prompt in _model.sending) if (prompt['queued'] != true) prompt['k'] as String], split = _model.earlier.length;
     final places = {for (final (index, key) in keys.indexed) key: index};
     return Stack(children: [
@@ -228,15 +235,15 @@ class _SessionPageState extends State<SessionPage> with SingleTickerProviderStat
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
             if (_model.hasOlder) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(20), child: Center(child: WorkingDots(color: c.quiet)))),
-            SliverList.builder(itemCount: split, itemBuilder: (_, i) => _item(keys, split - 1 - i), findChildIndexCallback: (key) => switch (places[(key as ValueKey).value]) { final int at when at < split => split - 1 - at, _ => null }),
-            SliverList.builder(key: _center, itemCount: keys.length - split, itemBuilder: (_, i) => _item(keys, split + i), findChildIndexCallback: (key) => switch (places[(key as ValueKey).value]) { final int at when at >= split => at - split, _ => null }),
-            SliverToBoxAdapter(
+            within(SliverList.builder(itemCount: split, itemBuilder: (_, i) => _item(keys, split - 1 - i), findChildIndexCallback: (key) => switch (places[(key as ValueKey).value]) { final int at when at < split => split - 1 - at, _ => null })),
+            within(key: _center, SliverList.builder(itemCount: keys.length - split, itemBuilder: (_, i) => _item(keys, split + i), findChildIndexCallback: (key) => switch (places[(key as ValueKey).value]) { final int at when at >= split => at - split, _ => null })),
+            within(SliverToBoxAdapter(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Presence(child: _model.busy && _model.list('permissions').isEmpty ? WorkingLine(model: _model) : null),
                 QueuedMessages(model: _model, onEdit: (text) => _text.text = [text, _text.text].where((t) => t.isNotEmpty).join('\n')),
                 const SizedBox(height: 20),
               ]),
-            ),
+            )),
           ],
         ),
         ),
@@ -244,7 +251,7 @@ class _SessionPageState extends State<SessionPage> with SingleTickerProviderStat
       // Text fades out above the message box instead of being cut off.
       Positioned(left: 0, right: 0, bottom: 0, height: 20, child: IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [c.ground.withValues(alpha: 0), c.ground]))))),
       Positioned(
-        right: 16,
+        right: 16 + side,
         bottom: 14,
         child: IgnorePointer(
           ignoring: _following,
@@ -269,7 +276,7 @@ class _SessionPageState extends State<SessionPage> with SingleTickerProviderStat
     ]);
   }
 
-  void _plexus() => showPanelSheet<void>(context, (_) => PlexusSheet(model: _model, app: widget.app, name: widget.session['name'] as String));
+  void _plexus([BuildContext? at]) => showPanelSheet<void>(context, from: at, width: 380, (_) => PlexusSheet(model: _model, app: widget.app, name: widget.session['name'] as String));
 }
 
 String dayLabel(DateTime day) {

@@ -95,7 +95,7 @@ class _ThresholdSettingsState extends State<ThresholdSettings> {
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(padding: const EdgeInsets.only(top: 6, right: 10), child: Container(width: 10, height: 10, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)))),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: c.body.copyWith(height: 1.4, color: c.strong)), Text(detail, style: c.secondary.copyWith(height: 1.4))])),
-        Text(percentText(value), style: c.body.copyWith(fontSize: 17, height: 1.3, fontWeight: FontWeight.w600, letterSpacing: -.2, color: c.strong, fontFeatures: const [FontFeature.tabularFigures()])),
+        Text(percentText(value), style: c.body.copyWith(fontSize: pt(17), height: 1.3, fontWeight: FontWeight.w600, letterSpacing: -.2, color: c.strong, fontFeatures: const [FontFeature.tabularFigures()])),
       ]),
     );
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

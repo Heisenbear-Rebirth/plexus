@@ -23,10 +23,10 @@ class PowerCard extends StatelessWidget {
     final tone = waits ? c.plexus : c.attention, asking = phase == 'asking';
     return Presence(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(gutter, 16, gutter, 0),
+        padding: onMac ? const EdgeInsets.fromLTRB(12, 10, 12, 0) : const EdgeInsets.fromLTRB(gutter, 16, gutter, 0),
         child: Container(
-          padding: const EdgeInsets.fromLTRB(18, 14, 10, 14),
-          decoration: BoxDecoration(color: tone.withValues(alpha: .12), borderRadius: BorderRadius.circular(16)),
+          padding: onMac ? const EdgeInsets.fromLTRB(12, 9, 6, 9) : const EdgeInsets.fromLTRB(18, 14, 10, 14),
+          decoration: BoxDecoration(color: tone.withValues(alpha: .12), borderRadius: BorderRadius.circular(onMac ? 10 : 16)),
           child: Row(children: [
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -38,7 +38,7 @@ class PowerCard extends StatelessWidget {
             const SizedBox(width: 6),
             if (phase != 'leaving')
               TextButton(
-                style: TextButton.styleFrom(minimumSize: const Size(64, 48), foregroundColor: tone),
+                style: TextButton.styleFrom(minimumSize: Size(onMac ? 52 : 64, hit(48)), foregroundColor: tone),
                 onPressed: online ? () => actOnPower(context, app, {'action': failed ? 'dismiss' : 'cancel'}) : null,
                 child: Text(failed ? '知道了' : waits ? '取消' : '不关机', style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
@@ -48,7 +48,7 @@ class PowerCard extends StatelessWidget {
     );
   }
 
-  Widget _title(PanelColors c, String text) => Text(text, style: c.body.copyWith(fontSize: 16, height: 1.4, fontWeight: FontWeight.w600, color: c.strong, fontFeatures: const [FontFeature.tabularFigures()]));
+  Widget _title(PanelColors c, String text) => Text(text, style: c.body.copyWith(fontSize: pt(16), height: 1.4, fontWeight: FontWeight.w600, color: c.strong, fontFeatures: const [FontFeature.tabularFigures()]));
 }
 
 /// The seconds that are left, counted here from what the computer said last.
@@ -125,11 +125,11 @@ class PowerSheet extends StatelessWidget {
       return ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 16), children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-          child: Text('关闭“${app.computer?.name ?? '电脑'}”', style: c.body.copyWith(fontSize: 19, height: 1.35, fontWeight: FontWeight.w600, color: c.strong)),
+          child: Text('关闭“${app.computer?.name ?? '电脑'}”', style: c.body.copyWith(fontSize: pt(19), height: 1.35, fontWeight: FontWeight.w600, color: c.strong)),
         ),
         Group(
           note: power == null
-              ? '电脑上的 Plexus 版本较旧，更新后才能从手机关机。'
+              ? '电脑上的 Plexus 版本较旧，更新后才能从这里关机。'
               : power['available'] != true
               ? '电脑上的 Plexus 桌面应用没有运行，无法显示关机提示，所以不能关机。'
               : '关机前会先正常退出 VS Code、ChatGPT、Antigravity、Grok Build 和 Plexus，不强制结束。有应用退不出来就不关机，并在这里告诉你。',
@@ -138,7 +138,7 @@ class PowerSheet extends StatelessWidget {
               title: '任务全部结束后关机',
               detail: armed && off ? (power!['view'] as Json)['detail'] as String : '所有会话都完成后执行，只执行一次',
               onTap: ready || online && armed ? () => arm(!armed) : null,
-              trailing: Switch(value: armed, onChanged: ready || online && armed ? arm : null),
+              trailing: Toggle(value: armed, onChanged: ready || online && armed ? arm : null),
             ),
             if (off || power == null) GroupRow(title: '现在关机', color: ready ? c.errorText : c.quiet, onTap: ready ? () => _now(context, busy) : null) else GroupRow(title: '不关机了', color: c.plexus, onTap: online && power['phase'] != 'leaving' ? () => actOnPower(context, app, {'action': 'cancel'}) : null),
           ],

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../link/computer_link.dart';
 import '../session_model.dart';
 import 'beat.dart';
+import 'desk.dart';
 import 'icons.dart';
 import 'motion.dart';
 import 'theme.dart';
@@ -28,17 +29,21 @@ String effortName(String? effort) => switch (effort) { 'xhigh' => 'Extra high', 
 /// The message box with the panel's footer: commands, context, model, cache
 /// countdown, mode, and send or stop.
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.model, required this.text, required this.onContext, this.onSend});
+  const Composer({super.key, required this.model, required this.text, required this.onContext, this.onSend, this.commands});
   final SessionModel model;
   final TextEditingController text;
-  final VoidCallback onContext;
+  final ValueChanged<BuildContext> onContext;
   final VoidCallback? onSend;
+
+  /// From the menu bar of a Mac.
+  final Stream<String>? commands;
   @override
   State<Composer> createState() => _ComposerState();
 }
 
 class _ComposerState extends State<Composer> {
-  final FocusNode _focus = FocusNode();
+  late final FocusNode _focus = FocusNode(onKeyEvent: (_, event) => sendOnReturn(event, widget.text, _send));
+  StreamSubscription<String>? _commands;
   bool _sending = false;
 
   SessionModel get model => widget.model;
@@ -49,10 +54,29 @@ class _ComposerState extends State<Composer> {
     widget.text.text = _drafts[model.id] ?? '';
     widget.text.addListener(_changed);
     _focus.addListener(_changed);
+    _begin();
+    _commands = widget.commands?.listen((command) {
+      if (command == 'stop' && model.busy) unawaited(_stop());
+    });
+  }
+
+  /// With a keyboard at hand, writing can start as soon as the session is there.
+  bool _begun = false;
+  void _begin() {
+    if (!onMac || _begun || !model.canAct) return;
+    _begun = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _focus.requestFocus() : null);
+  }
+
+  @override
+  void didUpdateWidget(Composer old) {
+    super.didUpdateWidget(old);
+    _begin();
   }
 
   @override
   void dispose() {
+    unawaited(_commands?.cancel());
     widget.text.removeListener(_changed);
     _focus.dispose();
     super.dispose();
@@ -137,11 +161,11 @@ class _ComposerState extends State<Composer> {
         Padding(
           padding: const EdgeInsets.fromLTRB(5, 0, 6, 6),
           child: Row(children: [
-            GlyphButton(PanelIcon.slash, label: 'Show command menu', extent: 36, onTap: ready ? _commands : null),
+            Builder(builder: (at) => GlyphButton(PanelIcon.slash, label: 'Show command menu', size: onMac ? 16 : 18, extent: _extent, onTap: ready ? () => _showCommands(at) : null)),
             _context(c),
             Expanded(child: Align(alignment: Alignment.centerLeft, child: _modelPill(c))),
             OnBeat(beat: Beat.slow, builder: (_) => _cache(c)),
-            GlyphButton(modes[mode]?.$3 ?? PanelIcon.hand, label: modes[mode]?.$1 ?? 'Mode', extent: 36, color: mode == 'default' || mode == null ? c.quiet : tone, onTap: ready ? _pickMode : null),
+            Builder(builder: (at) => GlyphButton(modes[mode]?.$3 ?? PanelIcon.hand, label: modes[mode]?.$1 ?? 'Mode', size: onMac ? 16 : 18, extent: _extent, color: mode == 'default' || mode == null ? c.quiet : tone, onTap: ready ? () => _pickMode(at) : null)),
             const SizedBox(width: 4),
             _action(c, tone, mode, stops: stops, enabled: ready && (stops || !empty)),
           ]),
@@ -151,12 +175,15 @@ class _ComposerState extends State<Composer> {
   }
 
   String _hint() => switch (model.status['mode']) {
-    'outdated' => '重开电脑上的这个面板后，才能从手机操作',
+    'outdated' => '重开电脑上的这个面板后，才能从这里操作',
     'not-allowed' => '这个目录没有允许 Claude 连接',
     'offline' => '会话没有在电脑上打开',
     _ when model.link.state != LinkState.online => '正在连接电脑…',
     _ => model.busy ? 'Queue another message…' : 'Ask Claude',
   };
+
+  /// Of the buttons below the text.
+  double get _extent => onMac ? 28 : 36;
 
   Widget _action(PanelColors c, Color tone, String? mode, {required bool stops, required bool enabled}) {
     final (Color fill, Color ink) = switch (mode) { 'acceptEdits' => (c.ink, c.ground), 'plan' => (c.button, c.buttonText), 'bypassPermissions' => (c.bypass, c.raised), _ => (PanelColors.sendFill, PanelColors.sendIcon) };
@@ -168,14 +195,14 @@ class _ComposerState extends State<Composer> {
       onTap: enabled ? (stops ? _stop : _send) : null,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        width: 36,
-        height: 36,
+        width: _extent,
+        height: _extent,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: enabled ? fill : tone.withValues(alpha: .18), borderRadius: BorderRadius.circular(9)),
+        decoration: BoxDecoration(color: enabled ? fill : tone.withValues(alpha: .18), borderRadius: BorderRadius.circular(onMac ? 7 : 9)),
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 140),
           transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: ScaleTransition(scale: Tween(begin: .8, end: 1.0).animate(animation), child: child)),
-          child: PanelGlyph(stops ? PanelIcon.stop : PanelIcon.arrowUp, key: ValueKey(stops), size: 18, stroke: 1.56, color: enabled ? ink : tone.withValues(alpha: .7)),
+          child: PanelGlyph(stops ? PanelIcon.stop : PanelIcon.arrowUp, key: ValueKey(stops), size: onMac ? 15 : 18, stroke: 1.56, color: enabled ? ink : tone.withValues(alpha: .7)),
         ),
       ),
     );
@@ -183,31 +210,31 @@ class _ComposerState extends State<Composer> {
 
   Widget _context(PanelColors c) {
     final percent = ((model.status['context'] as Map?)?['percent'] as num?)?.toDouble();
-    return Pressable(
+    return Builder(builder: (at) => Pressable(
       label: 'Context usage',
       scale: .94,
       radius: 8,
-      onTap: widget.onContext,
+      onTap: () => widget.onContext(at),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+        padding: EdgeInsets.symmetric(horizontal: 7, vertical: onMac ? 5 : 8),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           TweenAnimationBuilder(tween: Tween(end: percent ?? 0), duration: const Duration(milliseconds: 500), curve: easeOut, builder: (_, value, _) => ContextRing(percent: value, color: (percent ?? 0) >= 100 ? c.error : c.brand, track: c.ink.withValues(alpha: .16))),
           if (percent != null) Padding(padding: const EdgeInsets.only(left: 5), child: Text('${percent.round()}%', style: c.meta)),
         ]),
       ),
-    );
+    ));
   }
 
   Widget _modelPill(PanelColors c) {
     final name = model.status['modelName'] as String?, effort = effortName(model.status['effort'] as String?);
     if (name == null) return const SizedBox();
-    return Pressable(
+    return Builder(builder: (at) => Pressable(
       label: 'Switch model or effort',
       scale: .97,
       radius: 8,
-      onTap: model.canAct ? _pickModel : null,
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 9), child: Text.rich(TextSpan(children: [TextSpan(text: name, style: TextStyle(color: c.ink)), if (effort.isNotEmpty) TextSpan(text: ' $effort')]), style: c.meta.copyWith(height: 1.2), maxLines: 1, overflow: TextOverflow.ellipsis)),
-    );
+      onTap: model.canAct ? () => _pickModel(at) : null,
+      child: Padding(padding: EdgeInsets.symmetric(horizontal: 7, vertical: onMac ? 6 : 9), child: Text.rich(TextSpan(children: [TextSpan(text: name, style: TextStyle(color: c.ink)), if (effort.isNotEmpty) TextSpan(text: ' $effort')]), style: c.meta.copyWith(height: 1.2), maxLines: 1, overflow: TextOverflow.ellipsis)),
+    ));
   }
 
   /// The clock with the minutes left, or the clock alone once it has run out.
@@ -224,7 +251,8 @@ class _ComposerState extends State<Composer> {
         : 'This session has been idle for $since.\nYour next message can be slower and cost more (about $amount tokens).';
     return Tooltip(
       message: hint,
-      triggerMode: TooltipTriggerMode.tap,
+      triggerMode: onMac ? null : TooltipTriggerMode.tap,
+      waitDuration: onMac ? const Duration(milliseconds: 500) : null,
       showDuration: const Duration(seconds: 4),
       margin: const EdgeInsets.symmetric(horizontal: 24),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -242,9 +270,9 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  Future<void> _pickMode() async {
+  Future<void> _pickMode(BuildContext at) async {
     final current = model.status['permissionMode'] as String?, names = ['default', 'acceptEdits', 'plan', if (model.status['autoMode'] == true) 'auto', if (current == 'bypassPermissions' || current == 'dontAsk') current!];
-    final picked = await showPanelSheet<String>(context, (context) {
+    final picked = await showPanelSheet<String>(context, from: at, (context) {
       final c = PanelColors.of(context);
       return ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 0, 8, 12), children: [
         const _SheetTitle('Mode'),
@@ -262,14 +290,15 @@ class _ComposerState extends State<Composer> {
               ]),
             ),
           ),
-        if (current == 'bypassPermissions') Padding(padding: const EdgeInsets.fromLTRB(12, 6, 12, 0), child: Text('从手机切换到其他模式后，只能在电脑上切回 Bypass permissions。', style: c.meta)),
+        if (current == 'bypassPermissions') Padding(padding: const EdgeInsets.fromLTRB(12, 6, 12, 0), child: Text('从这里切换到其他模式后，只能在电脑上切回 Bypass permissions。', style: c.meta)),
       ]);
     });
     if (picked != null && picked != current) await _change('mode', {'mode': picked});
   }
 
-  Future<void> _pickModel() => showPanelSheet<void>(
+  Future<void> _pickModel(BuildContext at) => showPanelSheet<void>(
     context,
+    from: at,
     (context) => ListenableBuilder(
       listenable: model,
       builder: (context, _) {
@@ -297,7 +326,7 @@ class _ComposerState extends State<Composer> {
     ),
   );
 
-  Future<void> _commands() async {
+  Future<void> _showCommands(BuildContext at) async {
     final List<Json> commands;
     try {
       commands = await model.commands();
@@ -305,11 +334,11 @@ class _ComposerState extends State<Composer> {
       return _tell(e.message);
     }
     if (!mounted) return;
-    final picked = await showPanelSheet<Json>(context, (context) => _CommandList(commands));
+    final picked = await showPanelSheet<Json>(context, from: at.mounted ? at : null, width: 420, (context) => _CommandList(commands));
     if (picked == null || !mounted) return;
     final name = picked['name'] as String, typed = widget.text.text.trim();
     // As in the panel, picking runs it. One that takes words waits for them.
-    if (name == 'model' || name == 'effort') return _pickModel();
+    if (name == 'model' || name == 'effort') return _pickModel(at.mounted ? at : context);
     if (typed.isEmpty && (picked['hint'] as String? ?? '').isEmpty) {
       widget.text.text = '/$name';
       return _send();
@@ -324,7 +353,7 @@ class _SheetTitle extends StatelessWidget {
   const _SheetTitle(this.text);
   final String text;
   @override
-  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 8), child: Text(text, style: PanelColors.of(context).body.copyWith(fontSize: 19, height: 1.3, fontWeight: FontWeight.w600, color: PanelColors.of(context).strong)));
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 8), child: Text(text, style: PanelColors.of(context).body.copyWith(fontSize: pt(19), height: 1.3, fontWeight: FontWeight.w600, color: PanelColors.of(context).strong)));
 }
 
 /// A notch per level, with the thumb following the finger and settling on the
@@ -407,7 +436,7 @@ class _CommandListState extends State<_CommandList> {
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: TextField(onChanged: (v) => setState(() => _filter = v), autocorrect: false, style: c.body, decoration: const InputDecoration(hintText: 'Filter commands…', isDense: true))),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: TextField(autofocus: onMac, onChanged: (v) => setState(() => _filter = v), onSubmitted: onMac ? (_) => shown.isEmpty ? null : Navigator.pop(context, rows.whereType<Json>().first) : null, autocorrect: false, style: c.body, decoration: const InputDecoration(hintText: 'Filter commands…', isDense: true))),
         Flexible(
           child: ListView.builder(
             shrinkWrap: true,

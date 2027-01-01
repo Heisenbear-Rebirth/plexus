@@ -37,6 +37,7 @@ class FakePhone extends Phone {
     return outcome;
   }
 
+  String? version;
   bool allow, running = false, asksFirst = false, overlay = false;
   bool? island, opens;
   String? obstacle;
@@ -50,16 +51,24 @@ class FakePhone extends Phone {
   int lives = 0;
   late Future<void> Function(String) check;
   late Future<void> Function() onOpen;
+  void Function(String)? onMenu;
+  bool? login;
   @override
-  void listen({required Future<void> Function(String reason) check, required Future<void> Function() open}) {
+  void listen({required Future<void> Function(String reason) check, required Future<void> Function() open, void Function(String item)? menu, void Function(bool on)? fullscreen}) {
     this.check = check;
     onOpen = open;
+    onMenu = menu;
   }
+
+  @override
+  Future<void> setLogin(bool on) async => login = on;
+  @override
+  Future<void> setTheme(String name) async {}
 
   @override
   Future<String> name() async => 'Pixel';
   @override
-  Future<PhoneStatus?> status() async => PhoneStatus(allowed: allow, pinned: true, unrestricted: true, obstacle: obstacle, asksFirst: asksFirst, island: island, overlay: overlay, opens: opens);
+  Future<PhoneStatus?> status() async => PhoneStatus(allowed: allow, pinned: true, unrestricted: true, obstacle: obstacle, asksFirst: asksFirst, island: island, overlay: overlay, opens: opens, login: login, version: version);
   @override
   Future<void> setIsland(bool on) async => island = on;
   @override
