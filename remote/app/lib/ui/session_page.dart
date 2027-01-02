@@ -16,6 +16,7 @@ import 'permission_card.dart';
 import 'plexus_sheet.dart';
 import 'theme.dart';
 import 'transcript.dart';
+import 'wake_card.dart';
 import 'widgets.dart';
 import 'working_line.dart';
 
@@ -178,6 +179,8 @@ class _SessionPageState extends State<SessionPage> with SingleTickerProviderStat
               transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: SlideTransition(position: Tween(begin: const Offset(0, .08), end: Offset.zero).animate(animation), child: child)),
               child: permissions.isNotEmpty && _model.canAct
                   ? PermissionCard(key: ValueKey(permissions.first['id']), card: permissions.first, model: _model, waiting: permissions.length - 1, room: box.maxHeight)
+                  : _model.status['mode'] == 'offline'
+                  ? WakeCard(key: const ValueKey('wake'), model: _model)
                   : Composer(key: const ValueKey('composer'), model: _model, text: _text, onContext: _plexus, onSend: _follow, commands: widget.app?.commands),
             )),
           ),

@@ -5,6 +5,7 @@ import '../link/pairing.dart';
 import 'desk.dart';
 import 'lock_gate.dart';
 import 'password_page.dart';
+import 'text_size.dart';
 import 'theme.dart';
 import 'traffic_page.dart';
 import 'update_card.dart';
@@ -112,7 +113,7 @@ class SettingsPage extends StatelessWidget {
           _notices(c),
           if (app.link case final link?) Group(title: '流量', children: [GroupRow(title: '流量统计', detail: '远程控制用了多少流量，可以按天、周、月查看', chevron: true, onTap: () => openPage<void>(context, TrafficPage(link: link)))]),
           Group(title: '安全', note: onMac ? 'Plexus 在系统的沙盒里运行，只会连接你的服务器，没有权限读取你的文件、相机、麦克风和屏幕。登录和配对信息存在钥匙串里。' : null, children: [GroupRow(title: '应用锁', detail: onMac ? '打开应用，或离开一分钟后回来时，验证触控 ID 或登录密码' : '打开应用时验证指纹、面容或锁屏密码', onTap: () => _setLock(context, !app.lock), trailing: Toggle(value: app.lock, onChanged: (on) => _setLock(context, on)))]),
-          Group(title: '外观', children: [Padding(padding: const EdgeInsets.all(5), child: Choice(options: const {ThemeMode.system: '跟随系统', ThemeMode.light: '浅色', ThemeMode.dark: '深色'}, value: app.theme, onChanged: app.setTheme))]),
+          Group(title: '外观', children: [Padding(padding: const EdgeInsets.all(5), child: Choice(options: const {ThemeMode.system: '跟随系统', ThemeMode.light: '浅色', ThemeMode.dark: '深色'}, value: app.theme, onChanged: app.setTheme)), GroupRow(title: '字体大小', trailing: Text(textSizeName(app.textSize), style: c.secondary), chevron: true, onTap: () => openPage<void>(context, TextSizePage(app: app)))]),
           UpdateSettings(app: app),
           Group(title: '账号', children: [
             GroupRow(title: app.username ?? '', detail: app.relay?.host),

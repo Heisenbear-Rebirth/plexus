@@ -19,11 +19,11 @@ async function setup(t, extra = {}) {
   const known = [session('claude', 1), session('claude', 2), session('codex', 3)], published = [], drained = [];
   known.forEach(s => store.saveSnapshot(s, { session: s, runtime: {}, observedAt: now() }));
   const service = { publicCycle: c => c ?? null, sessions: async () => ({ sessions: known }), adapters: { claude: { find: async () => null } }, mailbox: { drain: async key => { drained.push(key); } } };
-  const remote = await createRemote({ root: directory, version: '1', store, service, monitor: {}, controller: {}, ...extra, publish: (event, data) => published.push([event, data]), options: { openLive: async () => ({ state: 'offline' }), phoneFolder: join(directory, 'phone') } });
+  const remote = await createRemote({ root: directory, version: '1', store, service, monitor: {}, controller: {}, ...extra, publish: (event, data) => published.push([event, data]), options: { openLive: async () => ({ state: 'offline' }), phoneFolder: join(directory, 'phone'), waker: extra.waker } });
   t.after(async () => { remote.close(); store.close(); await rm(directory, { recursive: true, force: true }); });
   const inbox = []; let n = 0, closed = false; const connection = remote.api.connect({ device: { id: 'd', name: 'Pixel' }, send: m => inbox.push(m), close() { closed = true; } });
   const ask = async (op, input = {}) => { const mine = ++n; connection.receive({ id: mine, op, ...input }); for (let i = 0; i < 400; i++) { const m = inbox.find(x => x.id === mine); if (m) return m; await new Promise(done => setTimeout(done, 5)); } throw new Error('no answer to ' + op); };
-  return { directory, store, known, remote, inbox, ask, published, drained, closed: () => closed };
+  return { directory, store, known, remote, service, inbox, ask, published, drained, closed: () => closed };
 }
 let sequence = 0;
 function send(store, from, to, text, status = 'submitted', more = {}) {
@@ -62,6 +62,16 @@ test('a phone reads the messages between sessions and decides about one that wai
   const news = () => inbox.filter(m => m.ev === 'mail').length, tick = () => { remote.changed(); return new Promise(done => setTimeout(done, 1100)); };
   await ask('sessions', { differences: true }); await ask('mail'); await tick(); assert.equal(news(), 0); send(store, a, b, '新的'); await tick(); await tick(); assert.equal(news(), 1);
   await ask('mail-close'); send(store, a, b, '没人看'); await tick(); assert.equal(news(), 1); await ask('mail'); await ask('rest'); send(store, a, b, '手机收起来了'); await tick(); assert.equal(news(), 1);
+});
+
+test('a phone opens a session it looks at in VS Code, and only one that is closed', async t => {
+  const woken = [], waker = { wake: async session => { woken.push(session); return { window: 2 }; } };
+  const { known: [a, , c], ask, directory, service } = await setup(t, { waker });
+  assert.match((await ask('wake', { session: a.id })).error, /先打开/, 'not one it does not look at'); await ask('open', { session: a.id });
+  assert.deepEqual((await ask('wake', { session: a.id, cwd: 'C:\\', command: 'x' })).result, { window: 2 }); assert.deepEqual(woken.map(s => [s.id, s.cwd]), [[a.id, a.cwd]], 'the computer knows where it belongs');
+  assert.match(await readFile(join(directory, '.plexus', 'remote', 'audit.jsonl'), 'utf8'), /"wake"/);
+  const find = service.adapters.claude.find; service.adapters.claude.find = async id => ({ ...await find(id), live: true }); assert.match((await ask('wake', { session: a.id })).error, /已经在电脑上运行/); assert.equal(woken.length, 1);
+  assert.match((await ask('wake', { session: 'x' })).error, /先打开/);
 });
 
 test('a phone gets the app that came with Plexus, part by part, and nothing else', async t => {

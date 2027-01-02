@@ -164,7 +164,8 @@ class PageBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     if (!onMac) return AppBar(title: title, titleSpacing: spacing, actions: actions);
     final back = ModalRoute.of(context)?.canPop ?? false, inset = PageInset.of(context);
-    return SizedBox(
+    // The bar keeps its height, so its text grows only a little.
+    return MediaQuery.withClampedTextScaling(maxScaleFactor: 1.15, child: SizedBox(
       height: DeskShell.bar,
       child: Stack(children: [
         const Positioned.fill(child: WindowHandle()),
@@ -176,7 +177,7 @@ class PageBar extends StatelessWidget implements PreferredSizeWidget {
           const SizedBox(width: 10),
         ])),
       ]),
-    );
+    ));
   }
 }
 

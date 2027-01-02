@@ -298,7 +298,7 @@ class _ChoiceState<T> extends State<Choice<T>> with SingleTickerProviderStateMix
   @override
   Widget build(BuildContext context) {
     final c = PanelColors.of(context), keys = _keys, dark = Theme.of(context).brightness == Brightness.dark;
-    final height = onMac ? 24.0 : 44.0, round = onMac ? 6.0 : 11.0;
+    final height = math.max(onMac ? 24.0 : 44.0, MediaQuery.textScalerOf(context).scale(chatSize) * 1.5 + 4.5), round = onMac ? 6.0 : 11.0;
     return SizedBox(
       height: height,
       child: LayoutBuilder(

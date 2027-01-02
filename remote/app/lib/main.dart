@@ -32,7 +32,10 @@ class PlexusApp extends StatelessWidget {
       themeMode: app.theme,
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: (Theme.of(context).brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: Colors.transparent),
-        child: LockGate(app: app, authenticate: authenticate, child: child!),
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: ChosenScaler(MediaQuery.textScalerOf(context), app.textSize)),
+          child: LockGate(app: app, authenticate: authenticate, child: child!),
+        ),
       ),
       home: AnimatedSwitcher(duration: const Duration(milliseconds: 240), child: app.sealed ? SealedPage(app: app) : app.signedIn ? HomePage(key: ValueKey('home-${app.computer?.id}'), app: app) : LoginPage(key: const ValueKey('login'), app: app)),
     ),

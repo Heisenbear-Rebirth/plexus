@@ -122,6 +122,8 @@ const OPERATIONS = {
     if (result.error) throw new Error(EXPLAIN[result.error] ?? '操作失败。');
     return result;
   },
+  // Opens a known session in VS Code on the computer, where it is closed now.
+  async wake({ session }) { this.watched(session); return this.api.maintenance.wake(session, this.device); },
   // Plexus's own actions.
   async compact({ session }) { this.watched(session); return this.api.maintenance.compact(session, this.device); },
   // What the user decides about a maintenance that stopped; `cycle` is the one shown on the phone.

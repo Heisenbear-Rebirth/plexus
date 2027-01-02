@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:plexus_remote/link/computer_link.dart';
 import 'package:plexus_remote/main.dart';
 import 'package:plexus_remote/session_model.dart';
 import 'package:plexus_remote/ui/motion.dart';
+import 'package:plexus_remote/ui/text_size.dart';
 
 import 'fake_link.dart';
 import 'pages_test.dart' show loadFonts, openSession, settle, shot;
@@ -47,6 +49,26 @@ void main() {
     final view = TestWidgetsFlutterBinding.instance.platformDispatcher.views.first;
     view.physicalSize = const Size(412 * 2, 892 * 2);
     view.devicePixelRatio = 2;
+  });
+
+  testWidgets('the largest text breaks no page of a phone', (tester) async {
+    final (state, _) = await home(tester, layout: layoutOf(), theme: 'light');
+    await state.setTextSize(1.5);
+    await settle(tester);
+    await shot(tester, 'phone-text-home');
+    await tester.tap(find.text('main').first);
+    await settle(tester);
+    await shot(tester, 'phone-text-session');
+    final pages = tester.state<NavigatorState>(find.byType(Navigator).first)..popUntil((route) => route.isFirst);
+    await settle(tester);
+    unawaited(pages.push(MaterialPageRoute<void>(builder: (_) => TextSizePage(app: state))));
+    await settle(tester);
+    await shot(tester, 'phone-text-page');
+    final slider = tester.getRect(find.byType(Slider));
+    await tester.dragFrom(slider.centerRight - const Offset(24, 0), Offset(-slider.width / 2 + 24, 0));
+    await settle(tester);
+    expect(state.textSize, 1.1);
+    await end(tester, state);
   });
 
   testWidgets('the list can be arranged by state, directory and group, and remembers which', (tester) async {

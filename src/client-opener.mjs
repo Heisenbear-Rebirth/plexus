@@ -23,7 +23,7 @@ const samePath = (a, b) => fold(a) === fold(b);
 function filePath(uri) {
   try { return typeof uri === 'string' && uri.startsWith('file:') ? fileURLToPath(uri) : null; } catch { return null; }
 }
-async function directory(path) {
+export async function directory(path) {
   try { return typeof path === 'string' && path && (await stat(path)).isDirectory() ? resolve(path) : null; } catch { return null; }
 }
 
@@ -42,14 +42,20 @@ async function workspaceFolders(file) {
   } catch { return []; }   // a workspace file with comments is not plain JSON: it does not match
 }
 
-// The folder, or workspace file, of an open VS Code window that holds `cwd`,
-// from VS Code's own record of its windows; null when none does. Remote
-// windows are left out.
-export async function openWindowFor(stateFile, cwd) {
+// VS Code's own record of its windows. Remote ones are left out.
+async function recordedWindows(stateFile) {
   let state;
-  try { state = JSON.parse(await readFile(stateFile, 'utf8')).windowsState; } catch { return null; }
-  const windows = [state?.lastActiveWindow, ...(Array.isArray(state?.openedWindows) ? state.openedWindows : [])]
+  try { state = JSON.parse(await readFile(stateFile, 'utf8')).windowsState; } catch { return []; }
+  return [state?.lastActiveWindow, ...(Array.isArray(state?.openedWindows) ? state.openedWindows : [])]
     .filter(window => window && typeof window === 'object' && !window.remoteAuthority);
+}
+/** The folders and workspace files that are open in VS Code. */
+export const openFolders = async stateFile => (await recordedWindows(stateFile)).map(w => filePath(w.folder) ?? filePath(w.workspaceIdentifier?.configURIPath)).filter(Boolean);
+
+// The folder, or workspace file, of an open VS Code window that holds `cwd`;
+// null when none does.
+export async function openWindowFor(stateFile, cwd) {
+  const windows = await recordedWindows(stateFile);
   for (const window of windows) {
     const folder = filePath(window.folder);
     if (folder && samePath(folder, cwd)) return folder;

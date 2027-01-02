@@ -16,6 +16,7 @@ import 'package:plexus_remote/ui/markdown_view.dart';
 import 'package:plexus_remote/ui/plexus_sheet.dart';
 import 'package:plexus_remote/ui/session_page.dart';
 import 'package:plexus_remote/ui/theme.dart';
+import 'package:plexus_remote/ui/wake_card.dart';
 import 'package:plexus_remote/ui/working_line.dart';
 
 import 'fake_link.dart';
@@ -290,6 +291,34 @@ void main() {
     final link = await openSession(tester, status: {'mode': 'outdated', 'canAct': false});
     expect(find.textContaining('重开'), findsWidgets);
     expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    link.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a closed session is opened on the computer, and then written to', (tester) async {
+    final link = await openSession(tester, status: {'mode': 'offline', 'canAct': false});
+    expect((find.byType(TextField).evaluate().length, find.textContaining('没有在电脑上打开').evaluate().length), (0, 1));
+    await shot(tester, 'closed');
+    link.failure = const LinkException('VS Code 没有打开这个项目的窗口，可能在等电脑上的确认。');
+    await tester.tap(find.text('在电脑上打开'));
+    await settle(tester);
+    expect(find.textContaining('可能在等电脑上的确认'), findsOneWidget);
+    await shot(tester, 'closed-failed');
+    link.failure = null;
+    await tester.tap(find.text('再试一次'));
+    await settle(tester);
+    expect(link.calls.where((call) => call.$1 == 'wake').map((call) => call.$2), [for (var i = 0; i < 2; i++) {'session': session('main', 'working')['id']}]);
+    expect(find.text('已经打开，正在接入…'), findsOneWidget);
+    await shot(tester, 'closed-opening');
+    // It never connects: the user hears of it instead of waiting for ever.
+    await tester.pump(WakeCard.patience);
+    await settle(tester);
+    expect(find.textContaining('没有接入 Plexus'), findsOneWidget);
+    await tester.tap(find.text('再试一次'));
+    await settle(tester);
+    link.patch({'status': {'mode': 'live', 'canAct': true}});
+    await settle(tester);
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
     link.dispose();
     await tester.pumpWidget(const SizedBox());
   });

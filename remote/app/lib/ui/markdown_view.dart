@@ -212,8 +212,8 @@ class CheckMark extends StatelessWidget {
   final bool checked, working;
   @override
   Widget build(BuildContext context) {
-    final c = PanelColors.of(context);
-    return Container(width: 14, height: 14, alignment: Alignment.center, decoration: BoxDecoration(border: Border.all(color: c.controlBorder), borderRadius: BorderRadius.circular(3)), child: checked ? PanelGlyph(PanelIcon.check, size: 11, color: c.quiet, stroke: 1.8) : working ? Text('…', style: TextStyle(fontSize: pt(10), height: .6, color: c.ink)) : null);
+    final c = PanelColors.of(context), by = MediaQuery.textScalerOf(context).scale(chatSize) / chatSize;
+    return Container(width: 14 * by, height: 14 * by, alignment: Alignment.center, decoration: BoxDecoration(border: Border.all(color: c.controlBorder), borderRadius: BorderRadius.circular(3)), child: checked ? PanelGlyph(PanelIcon.check, size: 11 * by, color: c.quiet, stroke: 1.8) : working ? Text('…', style: TextStyle(fontSize: pt(10), height: .6, color: c.ink)) : null);
   }
 }
 

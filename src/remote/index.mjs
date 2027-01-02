@@ -16,6 +16,7 @@ import { countsAsWorking } from '../../public/background-work.mjs';
 import { POLICY_DEFAULTS } from '../context-policy.mjs';
 import { sessionKey } from '../management-store.mjs';
 import { maintenanceView, maintenanceChoices } from '../../public/maintenance-view.mjs';
+import { createWaker } from '../session-waker.mjs';
 
 const PHONE_FOLDER = resolve(dirname(fileURLToPath(import.meta.url)), '../../phone');
 
@@ -81,6 +82,7 @@ export async function createRemote({ root, version, store, service, monitor, con
     extras.delete(id); extras.set(id, { runtime, changes, at: Date.now(), value }); while (extras.size > 16) extras.delete(extras.keys().next().value);
     return value;
   };
+  const waker = options.waker ?? createWaker();
   const mail = new Mail({ store, drain: key => service.mailbox.drain(key), onChange: id => { publish('message', { id }); api.changed(); } });
   const power = shutdown && { status: () => shutdown.status(), // What it is by then: the phone has heard of later changes already.
     async perform(input, device) { shutdown.perform(input, 'phone'); await record('shutdown-' + input.action, device, null); return shutdown.status(); } };
@@ -93,6 +95,11 @@ export async function createRemote({ root, version, store, service, monitor, con
       connect: options.openLive ? () => options.openLive(id) : () => openLive(id),
       extra: runtime => extra(id, runtime) }),
     maintenance: {
+      async wake(id, device) {
+        const session = find(id), now = await service.adapters.claude.find(id);
+        if (now?.live) throw new Error('这个会话已经在电脑上运行，但没有接入 Plexus。请在电脑上处理。');
+        await record('wake', device, id); return waker.wake(session);
+      },
       async compact(id, device) { const session = find(id); await record('compact', device, id); await controller.startNow(session); publish('management', { client: 'claude', id }); return { status: 'started' }; },
       async stop(id, device) { const cycle = store.activeCycle(find(id)); if (!cycle) throw new Error('这个会话没有在整理上下文。'); await record('stop-compact', device, id); await controller.cancel(cycle.id, true); publish('management', { client: 'claude', id }); return { status: 'stopped' }; },
       async act(id, cycleId, action, device) {

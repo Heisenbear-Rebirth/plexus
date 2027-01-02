@@ -290,6 +290,45 @@ void main() {
     await end(tester, state);
   }, variant: mac);
 
+  testWidgets('the text grows from the menu and from the settings, and stays so', (tester) async {
+    final (state, link, phone) = await desk(tester);
+    double height() => tester.getSize(find.text('论文修改').first).height;
+    final usual = height();
+    phone.onMenu!('larger');
+    await settle(tester);
+    expect(state.textSize, 1.1);
+    expect(height(), greaterThan(usual));
+    for (var i = 0; i < 9; i++) {
+      phone.onMenu!('larger');
+    }
+    await settle(tester);
+    expect(state.textSize, 1.5);
+    // The largest size breaks no page.
+    await choose(tester, 'main');
+    await shot(tester, 'mac-text-largest');
+    phone.onMenu!('settings');
+    await settle(tester);
+    await shot(tester, 'mac-text-largest-settings');
+    await tester.scrollUntilVisible(find.text('字体大小'), 200, scrollable: find.byType(Scrollable).last);
+    await tester.ensureVisible(find.text('字体大小'));
+    await settle(tester);
+    await tester.tap(find.text('字体大小'));
+    await settle(tester);
+    await shot(tester, 'mac-text-page');
+    final slider = find.byType(Slider), before = tester.getRect(slider);
+    await tester.tapAt(before.centerLeft + const Offset(20, 0));
+    await settle(tester);
+    expect((state.textSize, tester.getRect(slider)), (.85, before), reason: 'what is dragged does not move');
+    await shot(tester, 'mac-text-smallest');
+    final store = state.store as MemoryStore;
+    expect(jsonDecode(store.values['plexus']!)['textSize'], .85);
+    phone.onMenu!('standard');
+    await settle(tester);
+    expect(state.textSize, 1);
+    expect(find.text('标准'), findsWidgets);
+    await end(tester, state);
+  }, variant: mac);
+
   testWidgets('what only decorates rests behind another app and while power is saved', (tester) async {
     final (state, _, phone) = await desk(tester);
     final beats = Beat.dots.count;

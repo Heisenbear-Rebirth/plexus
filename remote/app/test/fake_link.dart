@@ -189,7 +189,7 @@ class FakeLink extends ComputerLink {
     // These two belong to the request itself; the computer would hang up.
     if (input.containsKey('id') || input.containsKey('op')) throw StateError('$op: a field has the name of the request’s own');
     calls.add((op, input));
-    if (failure != null && op == 'act') throw failure!;
+    if (failure != null && (op == 'act' || op == 'wake')) throw failure!;
     if (op == 'alerts' && alerts == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     if (['layout', 'group-save', 'group-remove', 'group-order', 'restart'].contains(op) && layout == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     if (op == 'update-part') onPart?.call(input['offset']! as int);

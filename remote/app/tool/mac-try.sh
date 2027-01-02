@@ -37,6 +37,9 @@ paste '你好，从 Mac 发来'; key 'key code 36'; sleep 1.5
 check 'Return sent it' 'did "你好，从 Mac 发来"'
 happen '{"ask":"npm run build"}'; shot 4-permission .2; happen '{"status":{"permissions":[]}}'
 key 'keystroke "," using command down'; shot 5-settings 1
+list() { screencapture -x -R 345,130,250,110 "$work/list.png"; md5 -q "$work/list.png"; }
+usual=$(list); key 'keystroke "=" using command down'; sleep .8; larger=$(list); shot 5b-larger .2; key 'keystroke "0" using command down'; sleep .8
+check 'the text grows with Command = and goes back with Command 0' "[ $usual != $larger ] && [ $usual = $(list) ]"
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; shot 6-dark 2
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
 key 'keystroke "[" using command down'; mouse click 100 300; sleep 1

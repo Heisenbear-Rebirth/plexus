@@ -30,6 +30,11 @@ enum MainMenu {
     let help = NSMenuItem(title: "Plexus 项目主页", action: #selector(AppDelegate.help(_:)), keyEquivalent: "")
     help.target = target
 
+    // ⌘= without the shift key does the same as ⌘+, as in the system's own apps.
+    let plain = own("放大文字", "larger", "=")
+    plain.isHidden = true
+    plain.allowsKeyEquivalentWhenHidden = true
+
     let windows = menu("窗口", [
       usual("最小化", "performMiniaturize:", "m"), usual("缩放", "performZoom:"), usual("关闭", "performClose:", "w"),
       line(), usual("全部置于最前", "arrangeInFront:"),
@@ -46,7 +51,7 @@ enum MainMenu {
         usual("撤销", "undo:", "z"), usual("重做", "redo:", "z", [.command, .shift]), line(),
         usual("剪切", "cut:", "x"), usual("拷贝", "copy:", "c"), usual("粘贴", "paste:", "v"), usual("全选", "selectAll:", "a"),
       ]),
-      menu("显示", [own("显示或隐藏边栏", "sidebar", "s", [.command, .control]), own("重新载入会话", "refresh", "r"), line(), usual("进入或退出全屏幕", "toggleFullScreen:", "f", [.command, .control])]),
+      menu("显示", [own("显示或隐藏边栏", "sidebar", "s", [.command, .control]), own("重新载入会话", "refresh", "r"), line(), own("放大文字", "larger", "+"), plain, own("缩小文字", "smaller", "-"), own("标准大小", "standard", "0"), line(), usual("进入或退出全屏幕", "toggleFullScreen:", "f", [.command, .control])]),
       menu("会话", [
         own("搜索会话", "search", "f"), line(),
         own("上一个会话", "previous", up, [.command, .option]), own("下一个会话", "next", down, [.command, .option]), line(),

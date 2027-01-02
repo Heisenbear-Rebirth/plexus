@@ -118,3 +118,24 @@ extension PanelText on PanelColors {
   TextStyle get meta => TextStyle(fontSize: metaSize, height: 1.45, color: quiet, fontFeatures: const [FontFeature.tabularFigures()]);
   TextStyle get code => TextStyle(fontSize: codeSize, height: 1.5, color: ink, fontFamily: monoFont);
 }
+
+/// The sizes that can be chosen, next to the usual one.
+const List<double> textSizes = [.85, .92, 1, 1.1, 1.2, 1.35, 1.5];
+
+String textSizeName(double size) => size == 1 ? '标准' : '${(size * 100).round()}%';
+
+/// The system's own text size, and on top of it the one that was chosen here.
+@immutable
+class ChosenScaler extends TextScaler {
+  const ChosenScaler(this.system, this.size);
+  final TextScaler system;
+  final double size;
+  @override
+  double scale(double fontSize) => system.scale(fontSize) * size;
+  @override
+  double get textScaleFactor => scale(14) / 14;
+  @override
+  bool operator ==(Object other) => other is ChosenScaler && other.system == system && other.size == size;
+  @override
+  int get hashCode => Object.hash(system, size);
+}

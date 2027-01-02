@@ -12,7 +12,7 @@ import 'notices.dart';
 import 'phone.dart';
 import 'session_model.dart';
 import 'ui/beat.dart';
-import 'ui/theme.dart' show onMac;
+import 'ui/theme.dart' show onMac, textSizes;
 import 'updates.dart';
 
 /// Where secrets are kept. On Android the values are encrypted with a key that
@@ -52,6 +52,9 @@ class AppState extends ChangeNotifier {
   /// A Mac already asks for its own password, and stays open on a desk.
   bool lock = !onMac;
   ThemeMode theme = ThemeMode.system;
+
+  /// How large the text is, next to what the system has; one of [textSizes].
+  double textSize = 1;
   PairingCode? pendingCode;
   ComputerLink? link;
   List<Json>? sessions;
@@ -138,6 +141,7 @@ class AppState extends ChangeNotifier {
     lock = saved['lock'] as bool? ?? !onMac;
     sidebar = (saved['sidebar'] as num?)?.toDouble() ?? sidebar;
     theme = ThemeMode.values.asNameMap()[saved['theme']] ?? ThemeMode.system;
+    if (saved['textSize'] case final num size when textSizes.contains(size)) textSize = size.toDouble();
     notify = saved['notify'] == true;
     askedNotify = saved['askedNotify'] == true;
     view = saved['view'] as String? ?? 'state';
@@ -150,7 +154,12 @@ class AppState extends ChangeNotifier {
     phone.listen(
       check: (reason) async => link?.verify(moved: reason == 'moved'),
       open: _opened,
-      menu: _menu.add,
+      menu: (item) => switch (item) {
+        'larger' => _stepText(1),
+        'smaller' => _stepText(-1),
+        'standard' => setTextSize(1),
+        _ => _menu.add(item),
+      },
       fullscreen: (on) {
         fullscreen = on;
         notifyListeners();
@@ -167,7 +176,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _save() => store.write('plexus', jsonEncode({
     'identity': base64Encode(_identity.private), 'relay': relay?.toString(), 'username': username, 'token': _token,
-    'computers': [for (final c in computers) c.toJson()], 'selected': _selected, 'lock': lock, 'theme': theme.name,
+    'computers': [for (final c in computers) c.toJson()], 'selected': _selected, 'lock': lock, 'theme': theme.name, 'textSize': textSize,
     'notify': notify, 'askedNotify': askedNotify, 'view': view, 'folded': [...folded], if (onMac) 'sidebar': sidebar,
     'autoUpdate': updates.auto, 'laterUpdate': updates.later,
   }));
@@ -242,6 +251,15 @@ class AppState extends ChangeNotifier {
     if (onMac) unawaited(phone.setTheme(value.name));
     await _save();
   }
+
+  Future<void> setTextSize(double value) async {
+    if (value == textSize) return;
+    textSize = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> _stepText(int by) => setTextSize(textSizes[(textSizes.indexOf(textSize) + by).clamp(0, textSizes.length - 1)]);
 
   Future<void> setAutoUpdate(bool value) async {
     updates
