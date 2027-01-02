@@ -27,7 +27,7 @@ flutter build apk --release --split-per-abi --target-platform android-arm64
 
 ## Mac 应用
 
-由 GitHub 构建，不需要自己有 Mac：`main` 上的应用代码有改动时，或手动运行 [Mac app](../../.github/workflows/mac-app.yml) 流程后，产物里的 `Plexus-Mac-*.dmg` 就是安装文件。流程里没有密钥，应用用临时签名，所以没有苹果公证。应用只有 Apple 芯片的版本，开启沙盒和强化运行时，权限写在 `macos/Runner/Release.entitlements`。
+由 GitHub 构建，不需要自己有 Mac：把应用代码的改动推送到 `mac-app` 分支，或手动运行 [Mac app](../../.github/workflows/mac-app.yml) 流程后，产物里的 `Plexus-Mac-*.dmg` 就是安装文件。流程里没有密钥，应用用临时签名，所以没有苹果公证。应用只有 Apple 芯片的版本，开启沙盒和强化运行时，权限写在 `macos/Runner/Release.entitlements`。
 
 同一个流程还会在构建机上使用它，三项并行，都用真实的中继和 `tool/demo-computer.mjs`（一台虚构的电脑）：
 

@@ -3,7 +3,7 @@
 name: Mac app
 on:
   push:
-    branches: [main, mac-app]
+    branches: [mac-app] # main only gets what has passed here
     paths: ['remote/app/lib/**', 'remote/app/macos/**', 'remote/app/tool/**', 'remote/app/pubspec.*', '.github/workflows/mac-app.yml']
   workflow_dispatch:
 permissions:
