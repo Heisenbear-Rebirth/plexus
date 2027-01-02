@@ -2,9 +2,10 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename, unlink, appendFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { JsonLineObserver, ClaudeProtocolState, launchOption } from './claude-wrapper-state.mjs';
+import { JsonLineObserver, ClaudeProtocolState, launchOption, knowsMessageBox } from './claude-wrapper-state.mjs';
 import { NativeContextChannel } from './claude-context-channel.mjs';
 import { PeerMessageVisibility } from './claude-peer-visibility.mjs';
 import { claudeDisplayLabel } from './prompt-settings.mjs';
@@ -22,7 +23,7 @@ const dataDirectory = process.env.PLEXUS_WRAPPER_DATA_DIRECTORY ? resolve(proces
 if (!normalize(dataDirectory).startsWith(normalize(root) + '/')) throw new Error('Wrapper data must stay inside the Plexus project.');
 const [binary, ...args] = process.argv.slice(2);
 if (!binary) { process.stderr.write('[Plexus] Missing original Claude executable.\n'); process.exit(1); }
-let enabled = false;
+let enabled = false, messageBox = false;
 let peerMessageVisibility = process.env.PLEXUS_PEER_MESSAGE_VISIBILITY !== '0';
 // Reopening must not append old messages as if they were new arrivals.
 let peerHistoryVisibility = process.env.PLEXUS_PEER_HISTORY_VISIBILITY === '1';
@@ -32,8 +33,11 @@ try {
   peerHistoryVisibility = process.env.PLEXUS_PEER_HISTORY_VISIBILITY !== '0'
     && (peerHistoryVisibility || config.peerHistoryVisibility === true);
   enabled = wrapperEnabledFor(config, process.cwd()) && launchOption(args, '--input-format') === 'stream-json';
+  messageBox = enabled && config.messageBox !== false && knowsMessageBox(binary);
 } catch { /* No project configuration means pure passthrough. */ }
-const child = spawn(binary, args, { cwd: process.cwd(), env: process.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+// A plugin of ours for this process alone; nothing is installed or written to Claude's settings.
+const plugin = join(root, 'plugins', 'message-box'), own = messageBox && existsSync(plugin) ? ['--plugin-dir', plugin] : [];
+const child = spawn(binary, [...args, ...own], { cwd: process.cwd(), env: process.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
 const resumeArg = launchOption(args, '--resume');
 const resumed = /^[0-9a-f-]{36}$/i.test(resumeArg || '') ? resumeArg.toLowerCase() : null;
 const state = new ClaudeProtocolState(resumed, args);

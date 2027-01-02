@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { SessionView } from './session-view.mjs';
 
 // Everything a paired phone can ask for. There is no operation that runs a
-// command, opens a file by name or reaches an address the phone chooses.
+// command or reaches an address the phone chooses. Files are in files.mjs.
 const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACTIONS = new Set(['send', 'send-now', 'take-back', 'interrupt', 'answer', 'mode', 'model', 'effort']);
 const DECISIONS = new Set(['reconcile', 'retry', 'restart-current', 'cancel-release', 'cancel-hold']);
@@ -15,8 +15,9 @@ export class PhoneApi {
   // `maintenance` holds Plexus's own actions.
   // `arrangement` holds the directories and the user's groups, `mail` the messages
   // between sessions, `release` the phone app that came with this Plexus, `power` turns the computer off, `programs` closes what runs on it,
-  // `traffic` knows how much all this sends, `kind` hears what a device is.
-  constructor({ sessions, open, maintenance, about, alerts, arrangement, mail, release, power, programs, traffic, kind }) { Object.assign(this, { sessions, open, maintenance, about, alerts, arrangement, mail, release, power, programs, traffic, kind }); this.views = new Map(); this.phones = new Set(); }
+  // `traffic` knows how much all this sends, `kind` hears what a device is, `files()` are those of the computer unless the user has closed them,
+  // `boxes` keep what is written in a session and not sent.
+  constructor({ sessions, open, maintenance, about, alerts, arrangement, mail, release, power, programs, traffic, kind, files = () => null, boxes = null }) { Object.assign(this, { sessions, open, maintenance, about, alerts, arrangement, mail, release, power, programs, traffic, kind, files, boxes }); this.views = new Map(); this.phones = new Set(); }
   connect({ device, send, close }) { const phone = new PhoneConnection(this, { device, send, close }); this.phones.add(phone); return phone; }
   view(id) {
     let view = this.views.get(id);
@@ -27,6 +28,8 @@ export class PhoneApi {
   alertClosed(alert) { for (const phone of this.phones) if (phone.alerting) phone.push({ ev: 'alert-closed', address: alert.address, n: alert.n }); }
   // Also for a phone that rests: that the computer goes off, or could not, is news.
   shutdown() { if (this.power) for (const phone of this.phones) if (phone.listing || phone.alerting) phone.push({ ev: 'shutdown', shutdown: this.power.status() }); }
+  // What is in a session's message box, to all who look at it but the one who wrote it.
+  draft(session, draft, from) { for (const phone of this.phones) if (phone.watching.has(session) && phone.device.id !== from) phone.push({ ev: 'draft', session, draft }); }
   island(sessions) { for (const phone of this.phones) if (phone.alerting) phone.push({ ev: 'island', sessions }); }
   // Something about the sessions changed; watching phones get a new list soon.
   changed() { if (![...this.phones].some(p => p.listing)) return; this.timer ??= setTimeout(() => { this.timer = null; for (const phone of this.phones) if (phone.listing) { void phone.pushList(); phone.pushMail(); } }, LIST_MS); for (const view of this.views.values()) view.changed(); }
@@ -35,7 +38,7 @@ export class PhoneApi {
 
 class PhoneConnection {
   constructor(api, { device, send, close }) { Object.assign(this, { api, device, send, disconnect: close }); this.watching = new Set(); this.listing = this.alerting = this.all = false; this.lastList = ''; this.lastLayout = this.mailSeen = null; this.inFlight = 0; }
-  push(event) { try { this.send(event); } catch { this.disconnect(); } }
+  push(event, part) { try { this.send(event, part); } catch { this.disconnect(); } }
   receive(message) {
     const { id, op, ...input } = message ?? {};
     if (!Number.isSafeInteger(id) || typeof op !== 'string') return this.disconnect();
@@ -43,7 +46,7 @@ class PhoneConnection {
     this.inFlight++;
     const run = Object.hasOwn(OPERATIONS, op) ? OPERATIONS[op] : null;
     Promise.resolve().then(() => { if (!run) throw new Error('这个应用的版本较新，请先更新电脑上的 Plexus。'); return run.call(this, input); })
-      .then(result => this.push({ id, result: result ?? {} }), error => this.push({ id, error: error?.message || '操作失败。' })).finally(() => { this.inFlight--; });
+      .then(result => Buffer.isBuffer(result) ? this.push({ id }, result) : this.push({ id, result: result ?? {} }), error => this.push({ id, error: error?.message || '操作失败。' })).finally(() => { this.inFlight--; });
   }
   async list() { return this.api.sessions({ all: this.all }); }
   layout() { const layout = this.api.arrangement.layout(); this.lastLayout = JSON.stringify(layout); return layout; }
@@ -62,8 +65,9 @@ class PhoneConnection {
       this.push({ ev: 'sessions', ...(set.length ? { set } : {}), ...(moved ? { order } : {}) });
     } catch { /* sent with the next change */ }
   }
+  files() { const files = this.api.files(); if (!files) throw new Error('电脑上关闭了文件访问。'); return files; }
   watched(session) { const view = SESSION.test(session || '') && this.watching.has(session) ? this.api.views.get(session) : null; if (!view) throw new Error('请先打开这个会话。'); return view; }
-  close() { this.listing = this.alerting = false; this.mailSeen = null; for (const id of this.watching) this.api.views.get(id)?.detach(this); this.watching.clear(); this.api.phones.delete(this); }
+  close() { this.listing = this.alerting = false; this.mailSeen = null; for (const id of this.watching) this.api.views.get(id)?.detach(this); this.watching.clear(); this.api.phones.delete(this); this.api.files()?.left(this.device); }
 }
 
 const OPERATIONS = {
@@ -101,6 +105,18 @@ const OPERATIONS = {
   async 'update-part'({ sha256, offset }) { return { data: await this.api.release.part(sha256, offset) }; },
   // The network traffic of remote control in a day, a week or a month.
   traffic({ period, at }) { return this.api.traffic.report({ period, at }); },
+  // The files of the computer: looking into a folder, fetching, and bringing new ones (files.mjs).
+  files({ path, from, hidden }) { return path === undefined ? this.files().places() : this.files().list({ path, from, hidden }); },
+  'file-info'({ path }) { return this.files().info({ path }); },
+  'file-tree'({ path }) { return this.files().tree({ path }); },
+  'file-read'(input) { return this.files().read(input, this.device); },
+  'file-sum'(input) { return this.files().sum(input, this.device); },
+  'file-folder'(input) { return this.files().folder(input, this.device); },
+  'file-new'(input) { return this.files().begin(input, this.device); },
+  'file-write'(input) { return this.files().write(input, this.device); },
+  'file-state'(input) { return this.files().state(input, this.device); },
+  'file-done'(input) { return this.files().finish(input, this.device); },
+  'file-cancel'(input) { return this.files().cancel(input, this.device); },
   // `mark` is where the phone is up to; without one, nothing counts as missed.
   async alerts({ on, mark }) {
     if (typeof on !== 'boolean') throw new Error(EXPLAIN.invalid_request);
@@ -112,7 +128,7 @@ const OPERATIONS = {
     const known = (await this.list()).find(s => s.id === session); if (!known) throw new Error('找不到这个会话。');
     if (this.watching.size >= 4 && !this.watching.has(session)) throw new Error('同时打开的会话太多。');
     this.watching.add(session);
-    try { return await this.api.view(session).attach(this); } catch (error) { this.watching.delete(session); throw error; }
+    try { const page = await this.api.view(session).attach(this); if (!this.api.boxes) return page; this.api.boxes.refresh(session); return { ...page, draft: this.api.boxes.read(session) }; } catch (error) { this.watching.delete(session); throw error; }
   },
   close({ session }) { if (this.watching.delete(session)) this.api.views.get(session)?.detach(this); },
   older({ session, cursor }) { return this.watched(session).older(cursor); },
@@ -125,8 +141,11 @@ const OPERATIONS = {
     if (action === 'send' && /^\s*\/(clear|reset|new)(\s|$)/.test(input.text)) throw new Error('清空会话会换成一个新会话，这里跟不过去。请在电脑上清空。');
     const result = await view.act({ action, requestId: SESSION.test(request || '') ? request : randomUUID(), device: this.device.name, ...input });
     if (result.error) throw new Error(EXPLAIN[result.error] ?? '操作失败。');
+    if (action === 'send') this.api.boxes?.sent(session, input.text);
     return result;
   },
+  // What is written in the message box, before it is sent.
+  draft({ session, text, revision }) { this.watched(session); if (!this.api.boxes) throw new Error(EXPLAIN.unsupported); return this.api.boxes.write(session, { text, revision }, this.device.id); },
   // Opens a known session in VS Code on the computer, where it is closed now.
   async wake({ session }) { this.watched(session); return this.api.maintenance.wake(session, this.device); },
   // Plexus's own actions.

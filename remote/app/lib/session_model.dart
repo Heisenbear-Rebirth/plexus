@@ -20,6 +20,7 @@ class SessionModel extends ChangeNotifier {
   SessionModel(this.link, this.id) {
     _events = link.events.listen((event) {
       if (event['ev'] == 'view' && event['session'] == id) _patch(event);
+      if (event['ev'] == 'draft' && event['session'] == id) _drafted(event['draft'] as Json);
     });
     link.addListener(_linkChanged);
     _linkChanged();
@@ -44,6 +45,14 @@ class SessionModel extends ChangeNotifier {
   String? error;
   Duration _clock = Duration.zero;
   bool _opened = false, _disposed = false;
+
+  /// What is in its message box on the computer; null while unknown, or if that keeps none.
+  Json? draft;
+  void Function(Json draft)? onDraft;
+  void _drafted(Json next) {
+    draft = next;
+    onDraft?.call(next);
+  }
 
   Json item(String key) => _items[key] ?? _sending[key]!;
   List<Json> get sending => _sending.values.toList();
@@ -77,6 +86,7 @@ class SessionModel extends ChangeNotifier {
     try {
       final result = await link.ask('open', {'session': id});
       if (_disposed) return;
+      if (result['draft'] case final Map<dynamic, dynamic> next) _drafted(next.cast());
       final items = (result['items'] as List).cast<Json>(), keys = [for (final i in items) i['k'] as String], cursor = (result['cursor'] as Map?)?.cast<String, dynamic>();
       _clock = DateTime.fromMillisecondsSinceEpoch(result['now'] as int).difference(DateTime.now());
       loading = false;

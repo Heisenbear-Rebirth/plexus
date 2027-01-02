@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:plexus_remote/app_state.dart';
+import 'package:plexus_remote/file_bridge.dart';
 import 'package:plexus_remote/link/computer_link.dart';
 import 'package:plexus_remote/link/noise.dart';
 import 'package:plexus_remote/link/pairing.dart';
@@ -107,6 +110,152 @@ class FakePhone extends Phone {
   }
 }
 
+/// A file of a phone, in memory.
+class MemorySource implements LocalSource {
+  MemorySource(this.name, this.bytes);
+  @override
+  final String name;
+  final Uint8List bytes;
+  int _next = 0;
+  bool closed = false;
+  @override
+  int get size => bytes.length;
+  @override
+  int? get at => 1767000000000;
+  @override
+  Future<Uint8List> read(int length) async {
+    final part = bytes.sublist(_next, _next + length > bytes.length ? bytes.length : _next + length);
+    _next += part.length;
+    return part;
+  }
+
+  @override
+  Future<void> seek(int offset) async => _next = offset;
+  @override
+  Future<void> close() async => closed = true;
+}
+
+class MemoryTarget implements LocalTarget {
+  MemoryTarget(this._keep);
+  final void Function(Uint8List? bytes) _keep;
+  final BytesBuilder _bytes = BytesBuilder();
+  @override
+  Future<void> write(Uint8List data) async => _bytes.add(data);
+  @override
+  Future<String?> finish() async {
+    _keep(_bytes.toBytes());
+    return 'content://kept';
+  }
+
+  @override
+  Future<void> discard() async => _keep(null);
+}
+
+/// The files that the user hands over, and those that are kept; `null` for one that was given up.
+class FakeBridge extends FileBridge {
+  final Map<String, Uint8List?> kept = {};
+  List<LocalSource> picks = [];
+  final List<String> shown = [];
+  final List<bool> accepts = [];
+  List<({String name, bool folder})> dragged = [];
+  late void Function(bool on) hover;
+  late void Function(List<String> paths) drop;
+  late Future<void> Function(int item, String path) promise;
+  @override
+  void listen({required void Function(bool on) hover, required void Function(List<String> paths) drop, required Future<void> Function(int item, String path) promise}) {
+    this.hover = hover;
+    this.drop = drop;
+    this.promise = promise;
+  }
+
+  @override
+  Future<void> accept(bool on) async => accepts.add(on);
+  @override
+  Future<List<LocalSource>> pick() async => picks;
+  @override
+  Future<List<String>> pickPaths() async => [];
+  @override
+  Future<String?> ask({String? name}) async => '/chosen/${name ?? ''}';
+  @override
+  Future<LocalTarget> download(String name, {String folder = ''}) async => MemoryTarget((b) => kept[folder.isEmpty ? name : '$folder/$name'] = b);
+  @override
+  Future<void> show(String where) async => shown.add(where);
+  @override
+  Future<void> drag(List<({String name, bool folder})> items) async => dragged = items;
+  @override
+  LocalTarget target(String path, {int? at}) => MemoryTarget((b) => kept[path] = b);
+}
+
+/// The files of a computer, by their paths; a folder is one without bytes.
+class FakeFiles {
+  final Map<String, Uint8List?> all = {};
+  final Map<String, (String, int, BytesBuilder)> uploads = {};
+  int _next = 0;
+
+  /// Runs before each part, either way, with its offset.
+  void Function(int offset)? onPart;
+  String _free(String path) {
+    var free = path;
+    for (var n = 2; all.containsKey(free); n++) {
+      free = '$path ($n)';
+    }
+    return free;
+  }
+
+  List<Json> rows(String folder) {
+    final start = folder.endsWith(r'\') ? folder : '$folder\\';
+    final rows = [for (final MapEntry(key: path, value: bytes) in all.entries) if (path.startsWith(start) && !path.substring(start.length).contains(r'\')) {'name': path.substring(start.length), 'dir': bytes == null, 'at': 1767000000000, if (bytes != null) 'size': bytes.length}];
+    return rows..sort((a, b) => a['dir'] == b['dir'] ? (a['name']! as String).compareTo(b['name']! as String) : a['dir'] == true ? -1 : 1);
+  }
+
+  Json? answer(String op, Json input) {
+    final path = input['path'] as String?, offset = input['offset'] as int?;
+    switch (op) {
+      case 'files' when path == null:
+        return {'places': [{'name': '桌面', 'path': r'C:\Users\me\Desktop'}, {'name': '下载', 'path': r'C:\Users\me\Downloads'}, {'name': '文档', 'path': r'C:\Users\me\Documents'}], 'projects': [{'name': 'api', 'path': r'C:\work\api'}], 'drives': [{'name': 'C:', 'path': r'C:\', 'free': 69793218560, 'size': 511101108224}]};
+      case 'files':
+        final rows = this.rows(path!), from = input['from'] as int? ?? 0;
+        return {'path': path, 'parent': null, 'entries': rows.skip(from).take(500).toList(), 'total': rows.length};
+      case 'file-info':
+        return {'name': path!.split(r'\').last, 'size': all[path]!.length, 'at': 7};
+      case 'file-read':
+        onPart?.call(offset!);
+        return {'data': Uint8List.sublistView(all[path]!, offset!, offset + 64000 > all[path]!.length ? all[path]!.length : offset + 64000)};
+      case 'file-sum':
+        return {'sha256': sha256.convert(all[path]!).toString()};
+      case 'file-tree':
+        final inside = [for (final p in all.keys) if (p.startsWith('$path\\')) p.substring(path!.length + 1)];
+        return {'folders': [for (final p in inside) if (all['$path\\$p'] == null) p.replaceAll(r'\', '/')], 'files': [for (final p in inside) if (all['$path\\$p'] != null) {'name': p.replaceAll(r'\', '/'), 'size': all['$path\\$p']!.length, 'at': 7}], 'size': [for (final p in inside) all['$path\\$p']?.length ?? 0].fold(0, (a, b) => a + b)};
+      case 'file-folder':
+        final wanted = '$path\\${input['name']}', made = input['shared'] == true ? wanted : _free(wanted);
+        all[made] = null;
+        return {'path': made, 'name': made.split(r'\').last};
+      case 'file-new':
+        uploads['u${++_next}'] = ('$path\\${input['name']}', input['size'] as int, BytesBuilder());
+        return {'upload': 'u$_next'};
+      case 'file-write':
+        onPart?.call(offset!);
+        final bytes = uploads[input['upload']]!.$3;
+        if (offset != bytes.length) throw const LinkException('传送的顺序不对，请重新传。');
+        bytes.add(input['data'] as Uint8List);
+        return {'done': bytes.length};
+      case 'file-state':
+        return {'done': uploads[input['upload']]!.$3.length};
+      case 'file-done':
+        final (to, size, bytes) = uploads.remove(input['upload'])!;
+        final data = bytes.toBytes();
+        if (data.length != size || sha256.convert(data).toString() != input['sha256']) throw const LinkException('传来的文件不完整，没有保存。请重新传。');
+        final made = _free(to);
+        all[made] = data;
+        return {'name': made.split(r'\').last, 'path': made, 'size': size};
+      case 'file-cancel':
+        uploads.remove(input['upload']);
+        return {};
+    }
+    return null;
+  }
+}
+
 Computer testComputer([String name = 'DESKTOP']) => Computer(name: name, key: KeyPair.generate().public, secret: randomBytes(32));
 
 /// A computer that answers without a network, and records what was asked.
@@ -121,8 +270,19 @@ class FakeLink extends ComputerLink {
   late List<dynamic> items;
   final List<(String, Json)> calls = [];
   LinkException? failure;
+  final FakeFiles files = FakeFiles();
   Json programs = {'windows': <Json>[], 'tray': <Json>[], 'icons': <String, dynamic>{}};
   List<Json> closing = [];
+
+  /// What is written in the session's message box; null for a computer that keeps none.
+  Json? draft;
+
+  /// Somebody writes there on the computer, or on another device.
+  void writes(String text) => deliver({'ev': 'draft', 'session': sessionId, 'draft': draft = {'text': text, 'revision': (draft!['revision'] as int) + 1}});
+  Json _write(Json input) {
+    final now = draft!['text'] as String, text = input['text'] as String;
+    return draft = {'text': input['revision'] == draft!['revision'] || now.isEmpty || text.contains(now) ? text : '$now\n\n$text', 'revision': (draft!['revision'] as int) + 1};
+  }
 
   /// What the computer answers to `alerts`; null for one that does not know it.
   Json? alerts = {'mark': 'r:0', 'missed': <Json>[], 'island': <Json>[]};
@@ -198,6 +358,7 @@ class FakeLink extends ComputerLink {
     if (op.startsWith('update') && release == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     if (op == 'shutdown' && power == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     if (op == 'traffic' && traffic == null) throw const LinkException('这个应用的版本较新，请先更新电脑上的 Plexus。');
+    if (files.answer(op, input) case final Json answer) return answer;
     return switch (op) {
       'programs' => programs,
       'programs-close' => {'results': closing},
@@ -209,7 +370,8 @@ class FakeLink extends ComputerLink {
       'thresholds' => _thresholds(input),
       'update' => release!,
       'update-part' => {'data': base64Encode(package.skip(input['offset']! as int).take(release!['part'] as int).toList())},
-      'open' => {'items': items, 'cursor': null, 'status': status, 'now': DateTime.now().millisecondsSinceEpoch},
+      'open' => {'items': items, 'cursor': null, 'status': status, 'now': DateTime.now().millisecondsSinceEpoch, 'draft': ?draft},
+      'draft' => _write(input),
       'commands' => {'commands': [{'name': 'compact', 'description': 'Free up context', 'hint': '<instructions>', 'builtin': true}, {'name': 'model', 'description': 'Set the model', 'hint': '[<model>]', 'builtin': true}, {'name': 'usage', 'description': 'Show usage', 'hint': '', 'builtin': true}, {'name': 'review', 'description': 'Review the changes', 'hint': '', 'builtin': false}]},
       'detail' => {'in': 'npm test', 'out': List.generate(24, (i) => 'line $i').join('\n')},
       'alerts' => alerts!,

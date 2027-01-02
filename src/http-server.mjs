@@ -27,6 +27,7 @@ import { grokSetupStatus, installGrok, uninstallGrok } from './grok-setup.mjs';
 import { antigravitySetupStatus, installAntigravity, uninstallAntigravity } from './antigravity-setup.mjs';
 import { openPlan } from './client-opener.mjs';
 import { createRemote } from './remote/index.mjs';
+import { MessageBoxes } from './message-box.mjs';
 import { Shutdown } from './shutdown.mjs';
 import { Programs } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
@@ -42,9 +43,9 @@ export function briefMessage(message) {
     preview: text.slice(0, PREVIEW_CHARS), textLength: text.length, ...(message.error ? { error: message.error } : {}), ...(message.detail ? { detail: message.detail } : {}) };
 }
 
-const VERSION = '0.19.0';
+const VERSION = '0.20.0';
 
-export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1', defaultDirectory = root, adapters, runtimeFactory, startMonitoring = true, portFallback = false, onShutdown = () => {}, remoteOptions } = {}) {
+export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1', defaultDirectory = root, adapters, runtimeFactory, startMonitoring = true, portFallback = false, onShutdown = () => {}, remoteOptions, boxOptions } = {}) {
   if (host !== '127.0.0.1') throw new Error('管理台仅允许监听 127.0.0.1。');
   const legacy = migrateLegacyData(root), dataDirectory = join(root, '.plexus');
   // Discovery then reads only appended transcript bytes, even after a restart.
@@ -124,9 +125,10 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   const programs = new Programs({ root: fileURLToPath(new URL('../', import.meta.url)), store, sessions: () => monitoringSamples(false).filter(s => s.runtime?.connected && s.session.cwd && ['claude', 'codex'].includes(s.session.client) && clientApp(s.session)?.id === 'vscode')
     .map(s => ({ id: s.session.id, name: s.session.name || '未命名会话', cwd: s.session.cwd, busy: ['attention', 'maintaining', 'running'].includes(islandState(s)) })) });
   const shutdown = new Shutdown({ store, first: () => programs.first(), samples: () => monitoringSamples(false), pending: () => store.restartConfirmation.list(), onChange: () => { publish('shutdown', {}); remote?.shutdownChanged(); } });
+  const boxes = new MessageBoxes({ store, enabled: async () => (await readWrapperDirectories(root)).messageBox !== false, onChange: (...changed) => remote?.api.draft(...changed), ...boxOptions });
   // Remote control is optional: a damaged settings file must not stop Plexus.
   try {
-    remote = await createRemote({ root, version: VERSION, store, service, monitor, controller, publish, groups, shutdown, programs, samples: () => monitoringSamples(true), options: remoteOptions,
+    remote = await createRemote({ root, version: VERSION, store, service, monitor, controller, publish, groups, shutdown, programs, boxes, samples: () => monitoringSamples(true), options: remoteOptions,
       backgroundWorking: async () => (await readWrapperDirectories(root)).backgroundTasksWorking !== false });
   } catch (error) { store.warnings.push('远程控制不可用：' + error.message); }
   const scope = ids => {
@@ -162,10 +164,17 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
         }
         return json(response, 405, { error: 'Method not allowed' });
       }
+      // The plugin in a Claude panel, which waits here for something to do.
+      if (request.method === 'POST' && url.pathname === '/api/message-box') {
+        if (!equal(request.headers.authorization, `Bearer ${token}`)) return json(response, 401, { error: '需要本项目的管理服务凭据。' });
+        const answer = await boxes.attend(await body(request), { onGone: gone => response.once('close', gone) });
+        return response.destroyed ? undefined : json(response, 200, answer);
+      }
       if (request.method === 'GET' && url.pathname === '/api/config') {
         return json(response, 200, { version: VERSION, bootId: store.restartConfirmation.bootId, installationDirectory: root, defaultDirectory, directories: await directoryRecords(), policyDefaults: POLICY_DEFAULTS, csrfToken,
           claudePeerCrossModeAccept: (await readWrapperDirectories(root)).peerCrossModeAccept === true,
           claudeBackgroundTasksWorking: (await readWrapperDirectories(root)).backgroundTasksWorking !== false,
+          claudeMessageBox: (await readWrapperDirectories(root)).messageBox !== false,
           codex: await codexStatus(), warnings: store.warnings });
       }
       if (request.method === 'GET' && url.pathname === '/api/codex') {
@@ -244,7 +253,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
       if (request.method === 'GET' && url.pathname === '/api/monitoring') {
         return json(response, 200, { bootId: store.restartConfirmation.bootId, restartConfirmations: store.restartConfirmation.list(), sessions: monitoringSamples(url.searchParams.get('scope') === 'island') });
       }
-      if (request.method === 'POST' && ['/api/restart-confirmation', '/api/directories', '/api/directories/remove', '/api/directories/claude-control', '/api/claude-peer-inbound', '/api/claude-background-working', '/api/session-hook', '/api/policies', '/api/runtime', '/api/cycles/action', '/api/cycles/start', '/api/messages/resolve', '/api/queue/release', '/api/queue/discard', '/api/grok/setup', '/api/antigravity/setup'].includes(url.pathname)) {
+      if (request.method === 'POST' && ['/api/restart-confirmation', '/api/directories', '/api/directories/remove', '/api/directories/claude-control', '/api/claude-peer-inbound', '/api/claude-background-working', '/api/claude-message-box', '/api/session-hook', '/api/policies', '/api/runtime', '/api/cycles/action', '/api/cycles/start', '/api/messages/resolve', '/api/queue/release', '/api/queue/discard', '/api/grok/setup', '/api/antigravity/setup'].includes(url.pathname)) {
         if (!equal(request.headers['x-plexus-ui'], csrfToken)) return json(response, 403, { error: '请从本地管理页面操作。' });
         const input = await body(request);
         // Connecting Grok Build writes ~/.cursor/hooks.json and mcp.json; only
@@ -300,6 +309,12 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
           const config = await wrapperSettings.setPeerCrossModeAccept(input.enabled);
           store.event('claude_peer_inbound', { accept: input.enabled }); publish('management', { peerInbound: true });
           return json(response, 200, { claudePeerCrossModeAccept: config.peerCrossModeAccept === true });
+        }
+        if (url.pathname === '/api/claude-message-box') {
+          if (typeof input.enabled !== 'boolean') throw new Error('请指定是否保存并同步输入框。');
+          const config = await wrapperSettings.setMessageBox(input.enabled); if (!config.messageBox) boxes.forget();
+          store.event('claude_message_box', { enabled: input.enabled }); publish('management', { messageBox: true });
+          return json(response, 200, { claudeMessageBox: config.messageBox !== false });
         }
         if (url.pathname === '/api/claude-background-working') {
           if (typeof input.enabled !== 'boolean') throw new Error('请指定后台任务是否计入工作中。');
@@ -510,7 +525,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
           kind: 'opencode-tool-context', instanceId: input.instanceId, nativeMessageId: input.nativeMessageId, nativeUserMessageId: input.nativeUserMessageId,
         }));
       }
-      const assets = { '/remote-pane.mjs': ['remote-pane.mjs', 'text/javascript'], '/traffic-pane.mjs': ['traffic-pane.mjs', 'text/javascript'], '/power-pane.mjs': ['power-pane.mjs', 'text/javascript'], '/programs-pane.mjs': ['programs-pane.mjs', 'text/javascript'], '/shutdown.html': ['shutdown.html', 'text/html'], '/shutdown.mjs': ['shutdown.mjs', 'text/javascript'], '/shutdown.css': ['shutdown.css', 'text/css'], '/shutdown-view.mjs': ['shutdown-view.mjs', 'text/javascript'], '/qr.mjs': ['qr.mjs', 'text/javascript'], '/restart-confirmation.mjs': ['restart-confirmation.mjs', 'text/javascript'], '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui-state.mjs': ['ui-state.mjs', 'text/javascript'], '/context-ring.mjs': ['context-ring.mjs', 'text/javascript'], '/island.html': ['island.html', 'text/html'], '/island.css': ['island.css', 'text/css'], '/island.mjs': ['island.mjs', 'text/javascript'], '/island-state.mjs': ['island-state.mjs', 'text/javascript'], '/island-layout.mjs': ['island-layout.mjs', 'text/javascript'], '/island-appearance.mjs': ['island-appearance.mjs', 'text/javascript'], '/spring.mjs': ['spring.mjs', 'text/javascript'], '/liquid-glass.mjs': ['liquid-glass.mjs', 'text/javascript'], '/slider-motion.mjs': ['slider-motion.mjs', 'text/javascript'], '/glass-segmented.mjs': ['glass-segmented.mjs', 'text/javascript'], '/reorder.mjs': ['reorder.mjs', 'text/javascript'], '/island-settings-pane.mjs': ['island-settings-pane.mjs', 'text/javascript'], '/updates-pane.mjs': ['updates-pane.mjs', 'text/javascript'], '/connection-guidance.mjs': ['connection-guidance.mjs', 'text/javascript'], '/maintenance-view.mjs': ['maintenance-view.mjs', 'text/javascript'], '/prompt-editor.mjs': ['prompt-editor.mjs', 'text/javascript'], '/peer-settings.mjs': ['peer-settings.mjs', 'text/javascript'], '/background-work.mjs': ['background-work.mjs', 'text/javascript'], '/session-hook.mjs': ['session-hook.mjs', 'text/javascript'], '/prompt-templates.mjs': ['prompt-templates.mjs', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'] };
+      const assets = { '/remote-pane.mjs': ['remote-pane.mjs', 'text/javascript'], '/traffic-pane.mjs': ['traffic-pane.mjs', 'text/javascript'], '/power-pane.mjs': ['power-pane.mjs', 'text/javascript'], '/programs-pane.mjs': ['programs-pane.mjs', 'text/javascript'], '/shutdown.html': ['shutdown.html', 'text/html'], '/shutdown.mjs': ['shutdown.mjs', 'text/javascript'], '/shutdown.css': ['shutdown.css', 'text/css'], '/shutdown-view.mjs': ['shutdown-view.mjs', 'text/javascript'], '/qr.mjs': ['qr.mjs', 'text/javascript'], '/restart-confirmation.mjs': ['restart-confirmation.mjs', 'text/javascript'], '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui-state.mjs': ['ui-state.mjs', 'text/javascript'], '/context-ring.mjs': ['context-ring.mjs', 'text/javascript'], '/island.html': ['island.html', 'text/html'], '/island.css': ['island.css', 'text/css'], '/island.mjs': ['island.mjs', 'text/javascript'], '/island-state.mjs': ['island-state.mjs', 'text/javascript'], '/island-layout.mjs': ['island-layout.mjs', 'text/javascript'], '/island-appearance.mjs': ['island-appearance.mjs', 'text/javascript'], '/spring.mjs': ['spring.mjs', 'text/javascript'], '/liquid-glass.mjs': ['liquid-glass.mjs', 'text/javascript'], '/slider-motion.mjs': ['slider-motion.mjs', 'text/javascript'], '/glass-segmented.mjs': ['glass-segmented.mjs', 'text/javascript'], '/reorder.mjs': ['reorder.mjs', 'text/javascript'], '/island-settings-pane.mjs': ['island-settings-pane.mjs', 'text/javascript'], '/updates-pane.mjs': ['updates-pane.mjs', 'text/javascript'], '/connection-guidance.mjs': ['connection-guidance.mjs', 'text/javascript'], '/maintenance-view.mjs': ['maintenance-view.mjs', 'text/javascript'], '/prompt-editor.mjs': ['prompt-editor.mjs', 'text/javascript'], '/peer-settings.mjs': ['peer-settings.mjs', 'text/javascript'], '/background-work.mjs': ['background-work.mjs', 'text/javascript'], '/message-box-settings.mjs': ['message-box-settings.mjs', 'text/javascript'], '/session-hook.mjs': ['session-hook.mjs', 'text/javascript'], '/prompt-templates.mjs': ['prompt-templates.mjs', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'] };
       if (request.method === 'GET' && assets[url.pathname]) {
         const [filename, type] = assets[url.pathname];
         response.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });
@@ -541,7 +556,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
   async function close() {
     if (closed) return closingPromise; closed = true;
     closingPromise = (async () => {
-    shutdown.close(); remote?.close();
+    shutdown.close(); boxes.close(); remote?.close();
     await controller.close(); await service.mailbox.close(); await service.codexQuota?.close(); await prompts.close();
     for (const response of streams) response.end();
     server.closeAllConnections();
@@ -551,7 +566,7 @@ export async function startServer({ root, port = DEFAULT_PORT, host = '127.0.0.1
     })();
     return closingPromise;
   }
-  return { server, url: connection.url, close, service, store, monitor, controller, checkpoints, remote, shutdown };
+  return { server, url: connection.url, close, service, store, monitor, controller, checkpoints, remote, shutdown, boxes };
 }
 function equal(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;

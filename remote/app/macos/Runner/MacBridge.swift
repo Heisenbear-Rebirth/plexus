@@ -188,12 +188,18 @@ final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
     (updater as? Updating)?.replace(with: archive, signature: signature, answer: finish)
   }
 
+  /// There from the moment an updated app ends until the new one has started.
+  static let reopening = FileManager.default.temporaryDirectory.appendingPathComponent("reopening")
+
   /// Opens the app again once this one has ended, so that the Dock shows one.
   /// The shell is in the same sandbox; its input ends together with this app.
+  /// For a moment the system still takes the old app for running, and then to
+  /// open it does nothing, without an error: so it goes on until the new one is there.
   private func restart() {
+    FileManager.default.createFile(atPath: Self.reopening.path, contents: nil)
     let next = Process(), alive = Pipe()
     next.executableURL = URL(fileURLWithPath: "/bin/sh")
-    next.arguments = ["-c", "cat; exec /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+    next.arguments = ["-c", "cat; for pause in .3 1 2 4; do sleep $pause; /usr/bin/open \"$0\"; sleep 1; [ -e \"$1\" ] || exit; done", Bundle.main.bundlePath, Self.reopening.path]
     next.standardInput = alive
     do { try next.run() } catch { NSLog("Plexus: not opened again: %@", error.localizedDescription) }
     withExtendedLifetime(alive) { NSApp.terminate(nil) }

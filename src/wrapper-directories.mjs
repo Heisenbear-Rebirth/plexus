@@ -18,6 +18,7 @@ export async function readWrapperDirectories(root) {
     return { enabled: config.enabled === true, directories: Array.isArray(config.directories) ? config.directories.filter(d => typeof d === 'string') : [],
       peerCrossModeAccept: config.peerCrossModeAccept === true,
       backgroundTasksWorking: config.backgroundTasksWorking !== false,
+      messageBox: config.messageBox !== false,
       ...(Object.hasOwn(config, 'directoryScopes') ? { directoryScopes: scopes(config) } : {}) };
   } catch { return { enabled: false, directories: [] }; }
 }
@@ -53,27 +54,20 @@ export class WrapperDirectorySettings {
   }
   // Background tasks count as work unless the user switched this off. Running
   // wrappers never read it; the page and the MCP tool definitions do.
-  setBackgroundTasksWorking(enabled) {
-    const operation = this.pending.then(async () => {
-      const folder = join(this.root, '.plexus', 'claude-wrapper'), filename = join(folder, 'config.json');
-      let source = {};
-      try { source = JSON.parse(await readFile(filename, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-      const next = { ...source, backgroundTasksWorking: enabled === true };
-      if (source.backgroundTasksWorking === next.backgroundTasksWorking) return next;
-      await mkdir(folder, { recursive: true });
-      await writeFile(filename + '.tmp', JSON.stringify(next, null, 2) + '\n'); await replaceFile(filename + '.tmp', filename); return next;
-    });
-    this.pending = operation.catch(() => {}); return operation;
-  }
+  setBackgroundTasksWorking(enabled) { return this.#option('backgroundTasksWorking', enabled); }
+  // Whether the message boxes of the panels are kept and in step with other
+  // devices. A wrapper reads it when a panel opens, the service each time.
+  setMessageBox(enabled) { return this.#option('messageBox', enabled); }
   // Running wrappers re-read this file on each status poll and apply it to
   // their own Claude process; no Claude settings file is written.
-  setPeerCrossModeAccept(enabled) {
+  setPeerCrossModeAccept(enabled) { return this.#option('peerCrossModeAccept', enabled); }
+  #option(name, enabled) {
     const operation = this.pending.then(async () => {
       const folder = join(this.root, '.plexus', 'claude-wrapper'), filename = join(folder, 'config.json');
       let source = {};
       try { source = JSON.parse(await readFile(filename, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-      const next = { ...source, peerCrossModeAccept: enabled === true };
-      if (source.peerCrossModeAccept === next.peerCrossModeAccept) return next;
+      const next = { ...source, [name]: enabled === true };
+      if (source[name] === next[name]) return next;
       await mkdir(folder, { recursive: true });
       await writeFile(filename + '.tmp', JSON.stringify(next, null, 2) + '\n'); await replaceFile(filename + '.tmp', filename); return next;
     });

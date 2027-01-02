@@ -28,7 +28,7 @@ export class RemoteHost {
   }
   change(state, error = null) { if (this.state !== state || this.error !== error) { this.state = state; this.error = error; this.onChange(); } }
   status() {
-    return { enabled: this.store.enabled, state: this.state, error: this.error, relay: this.store.relay ? { url: this.store.relay.url, username: this.store.relay.username } : null,
+    return { enabled: this.store.enabled, files: this.store.files, state: this.state, error: this.error, relay: this.store.relay ? { url: this.store.relay.url, username: this.store.relay.username } : null,
       devices: this.store.publicDevices().map(d => ({ ...d, online: [...this.channels.values()].some(c => c.device?.id === d.id) })),
       pairing: this.pairing ? { expiresAt: new Date(this.pairing.expiresAt).toISOString() } : null, computer: this.name };
   }
@@ -186,7 +186,7 @@ export class RemoteHost {
       for (const other of [...this.channels.values()]) if (other !== entry && other.stage === 'open' && other.device?.id === entry.device.id) this.end(other.channel);
       entry.stage = 'open'; entry.device.lastSeenAt = new Date(this.now()).toISOString(); void this.store.save().catch(() => {});
       entry.phone = this.connect({ device: { id: entry.device.id, name: entry.device.name }, address: entry.address, close: () => this.end(entry.channel),
-        send: value => { if (this.channels.get(entry.channel) === entry) entry.secure.send(value); } });
+        send: (value, part) => { if (this.channels.get(entry.channel) === entry) entry.secure.send(value, part); } });
       void this.store.audit({ type: 'device_connected', device: entry.device.id, address: entry.address }).catch(() => {}); this.onChange();
     }
     if (entry.stage === 'open') entry.phone.receive(message);

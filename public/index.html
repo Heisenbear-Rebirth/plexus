@@ -78,6 +78,7 @@
         <div class="settings-group"><div class="setting-row"><div><strong>允许不同权限模式互发消息</strong><p>Claude 默认暂存“绕过权限”与 auto 等需审批模式之间的消息，约 5 分钟后过期。开启后直接接收，不再比较权限类别。</p></div><button id="peer-cross-mode" class="switch" type="button" role="switch" aria-checked="false" aria-label="允许不同权限模式互发消息"></button></div></div>
         <p class="settings-note">开启后，需审批模式的会话若读到被注入的内容，可借“绕过权限”的会话执行操作。只在信任全部协作会话时开启。不修改 Claude 的设置文件。</p><p id="peer-cross-mode-status" class="settings-note" role="status"></p><div id="peer-settings-error" class="notice error fold" role="alert" hidden></div>
         <div class="settings-group"><div class="setting-row"><div><strong>后台任务计入“工作中”</strong><p>会话有后台任务在运行时显示为工作中，并暂停整理。关闭后，只有 Claude 正在回复时才显示为工作中。</p></div><button id="background-working" class="switch" type="button" role="switch" aria-checked="true" aria-label="后台任务计入工作中"></button></div></div>
+        <div class="settings-group"><div class="setting-row"><div><strong>保存并同步输入框</strong><p>VS Code 里没发出去的文字会保存在这台电脑上，关掉窗口后再打开还在；手机和 Mac 打开同一个会话时，输入框保持一致。重新打开会话后生效。</p></div><button id="message-box" class="switch" type="button" role="switch" aria-checked="true" aria-label="保存并同步输入框"></button></div></div>
       </div>
       <div id="pane-remote" class="settings-pane" data-pane="remote" hidden></div>
       <div id="pane-programs" class="settings-pane" data-pane="programs" hidden></div>

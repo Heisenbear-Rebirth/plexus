@@ -9,6 +9,7 @@ import { Arrangement } from './arrangement.mjs';
 import { Mail } from './mail.mjs';
 import { PhoneRelease } from './phone-release.mjs';
 import { Traffic } from './traffic.mjs';
+import { Files } from './files.mjs';
 import { ProjectGroups } from '../project-groups.mjs';
 import { REMOTE_MODES } from '../claude-remote-actions.mjs';
 import { ClaudeRuntime } from '../runtime/claude-runtime.mjs';
@@ -46,7 +47,7 @@ export async function openLive(id, makeRuntime = session => new ClaudeRuntime(se
 }
 
 // Joins remote control to the running Plexus service.
-export async function createRemote({ root, version, store, service, monitor, controller, publish, groups = new ProjectGroups(store), shutdown = null, programs = null, samples = () => [], backgroundWorking = async () => true, options = {} }) {
+export async function createRemote({ root, version, store, service, monitor, controller, publish, groups = new ProjectGroups(store), shutdown = null, programs = null, boxes = null, samples = () => [], backgroundWorking = async () => true, options = {} }) {
   const settings = await new RemoteStore(join(root, '.plexus', 'remote')).load();
   const snapshots = () => store.snapshotList().filter(s => s.session?.client === 'claude');
   const thresholds = session => { const own = store.getPolicy(session), usual = POLICY_DEFAULTS[session.client]; return { soft: own?.softPercent ?? usual?.softPercent ?? 50, hard: own?.hardPercent ?? usual?.hardPercent ?? 80, revision: own?.revision ?? 0 }; };
@@ -89,10 +90,12 @@ export async function createRemote({ root, version, store, service, monitor, con
   const running = programs && { list: input => programs.list(input), choose: input => programs.choose(input),
     async close(input, device) { await record('programs-close', device, null); return programs.close(input); } };
   const traffic = new Traffic({ store, kindOf: id => settings.kindOf(id) });
+  const files = new Files({ closed: [join(root, '.plexus')], projects: () => snapshots().map(s => s.session.cwd), parts: { get: () => store.getSetting('file-parts') ?? [], set: list => store.setSetting('file-parts', list) },
+    onFile: (type, device, path, size) => void settings.audit({ type, device, path, size }).catch(() => {}), ...options.files });
   const api = new PhoneApi({
-    sessions, arrangement, mail, power, programs: running, traffic, kind: (device, kind) => settings.setKind(device.id, kind), release: new PhoneRelease(options.phoneFolder ?? PHONE_FOLDER),
+    sessions, arrangement, mail, power, programs: running, traffic, boxes, files: () => settings.files ? files : null, kind: (device, kind) => settings.setKind(device.id, kind), release: new PhoneRelease(options.phoneFolder ?? PHONE_FOLDER),
     alerts: { since: mark => alerts.since(mark), mark: n => alerts.mark(n), want: async (device, on) => { await settings.setAlerts(device.id, on); if (on && !alerts.states) await alerts.check(); } },
-    about: () => ({ computer: host.name, plexus: version, modes: REMOTE_MODES }),
+    about: () => ({ computer: host.name, plexus: version, modes: REMOTE_MODES, files: settings.files }),
     open: id => ({ transcript: async () => (await service.adapters.claude.find(id))?.transcriptPath ?? null, statImpl: async file => (await stat(file)).size,
       connect: options.openLive ? () => options.openLive(id) : () => openLive(id),
       extra: runtime => extra(id, runtime) }),
@@ -129,11 +132,12 @@ export async function createRemote({ root, version, store, service, monitor, con
   const host = new RemoteHost({ store: settings, version, connect: phone => api.connect(phone), onChange: () => publish('remote', {}), onTraffic: (...counted) => traffic.count(...counted), ...options.host });
   const perform = {
     enable: () => host.setEnabled(true), disable: () => host.setEnabled(false), login: ({ url, username, password }) => host.login({ url, username, password }), logout: () => host.logout(), password: input => host.changePassword(input),
-    pair: async () => ({ pairing: await host.startPairing() }), 'cancel-pairing': () => host.cancelPairing(), 'remove-device': ({ id }) => { traffic.save(); return host.removeDevice(id); }, // while it is known what it is
+    pair: async () => ({ pairing: await host.startPairing() }), 'cancel-pairing': () => host.cancelPairing(), 'remove-device': async ({ id }) => { traffic.save(); const removed = await host.removeDevice(id); await files.removed(id); return removed; }, // while it is known what it is
+    files: async ({ on }) => { if (typeof on !== 'boolean') throw new Error('这个操作无效。'); settings.files = on; await settings.save(); if (!on) await files.close(); },
   };
   return {
     status: () => host.status(), traffic: input => traffic.report(input),
     async perform({ action, ...input }) { if (!Object.hasOwn(perform, action)) throw new Error('不支持的远程控制操作。'); const result = await perform[action](input); return { ...(result?.pairing ? result : {}), remote: host.status() }; },
-    start: () => host.start(), changed() { changes++; api.changed(); alerts.changed(); }, message(event) { alerts.message(event); api.changed(); }, shutdownChanged() { api.shutdown(); }, close() { alerts.close(); api.close(); host.close(); traffic.save(); }, host, api, alerts,
+    start: () => host.start(), changed() { changes++; api.changed(); alerts.changed(); }, message(event) { alerts.message(event); api.changed(); }, shutdownChanged() { api.shutdown(); }, close() { alerts.close(); api.close(); host.close(); traffic.save(); void files.close(); }, host, api, alerts, files,
   };
 }

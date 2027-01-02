@@ -10,7 +10,7 @@ check 'the made-up computer is online' '[ -s "$work/demo/code.txt" ]'
 
 echo "— what it may do —"
 codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - - ; echo
-check 'it runs in the sandbox, with the network as its only way out' '[ "$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - - | tr -d "{}\" " | tr , "\n" | grep -v false | sort | tr "\n" " ")" = "com.apple.security.app-sandbox:true com.apple.security.cs.disable-library-validation:true com.apple.security.network.client:true " ]'
+check 'it runs in the sandbox, with the network as its only way out, and only the files that the user hands it' '[ "$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - - | tr -d "{}\" " | tr , "\n" | grep -v false | sort | tr "\n" " ")" = "com.apple.security.app-sandbox:true com.apple.security.cs.disable-library-validation:true com.apple.security.files.user-selected.read-write:true com.apple.security.network.client:true " ]'
 check 'the hardened runtime is on' 'codesign -dv "$app" 2>&1 | grep -q "flags=.*runtime"'
 check 'it asks for no camera, microphone, screen, contacts or files' '! plutil -p "$app/Contents/Info.plist" | grep -q UsageDescription'
 
@@ -42,7 +42,7 @@ usual=$(list); key 'keystroke "=" using command down'; sleep .8; larger=$(list);
 check 'the text grows with Command = and goes back with Command 0' "[ $usual != $larger ] && [ $usual = $(list) ]"
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; shot 6-dark 2
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
-key 'keystroke "[" using command down'; mouse click 100 300; sleep 1
+mouse click 100 334; sleep 1 # The session that works, in place of the settings.
 
 # With the system's Pinyin, Return first ends the choice of characters. TextEdit wakes the input method up.
 pinyin() { for code in 45 34 4 0 31; do key "key code $code"; sleep .2; done; sleep 1; }

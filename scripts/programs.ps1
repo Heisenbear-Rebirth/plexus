@@ -37,13 +37,26 @@ $windows = @(); foreach ($w in [PlexusWindows]::All()) {
   if ([PlexusWindows]::Hidden($w[0])) { continue }; $p = $byId[[PlexusWindows]::Inside($w[0])]; if (-not $p) { continue }
   $entry = Get-Entry $p; $entry.window = [string]$w[0]; $entry.title = [PlexusWindows]::Title($w[0]); $windows += $entry
 }
-# Windows keeps every program that has had an icon in the tray, for its own settings. Those that run now count, but not Windows' own.
+# Windows keeps every icon that has ever been in the tray, for its own settings. Of the programs that run now, except
+# Windows' own, it is asked for each whether the icon is there. A program may well have a window open too.
 $places = @{ '{F38BF404-1D43-42F2-9305-67DE0B28FC23}' = $env:SystemRoot; '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}' = "$env:SystemRoot\System32"; '{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}' = "$env:SystemRoot\SysWOW64"; '{6D809377-6AF0-444B-8957-A3773F02200E}' = $env:ProgramFiles; '{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}' = ${env:ProgramFiles(x86)}; '{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}' = $env:LOCALAPPDATA; '{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}' = $env:APPDATA }
 $known = @{}; foreach ($key in @(Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue)) {
-  $path = [string]$key.GetValue('ExecutablePath'); if ($path -match '^(\{[0-9A-Fa-f-]+\})(.*)$') { $place = $places[$Matches[1].ToUpper()]; if (-not $place) { continue }; $path = $place + $Matches[2] }; if ($path) { $known[$path.ToLower()] = $true }
+  $path = [string]$key.GetValue('ExecutablePath'); if ($path -match '^(\{[0-9A-Fa-f-]+\})(.*)$') { $place = $places[$Matches[1].ToUpper()]; if (-not $place) { continue }; $path = $place + $Matches[2] }
+  if ($path) { $known[$path.ToLower()] = @($known[$path.ToLower()]) + @{ number = $key.GetValue('UID'); item = $key.GetValue('IconGuid') } }
 }
-$front = @($windows | ForEach-Object { $_.program }); $tray = @()
-foreach ($group in @($running | Where-Object { $_.Path -and $known[$_.Path.ToLower()] -and $front -notcontains $_.ProcessName -and -not $_.Path.StartsWith($env:SystemRoot, 'OrdinalIgnoreCase') } | Group-Object Path)) { $tray += Get-Entry ($group.Group | Sort-Object { Get-Started $_ } | Select-Object -First 1) }
+function Test-Tray($processes, $icons) {
+  foreach ($icon in @($icons | Where-Object { $_ })) {
+    if ($icon.item) { if ([PlexusWindows]::InTray(0, 0, [Guid]$icon.item)) { return $true }; continue }
+    if ($null -eq $icon.number) { continue }; $number = [BitConverter]::ToUInt32([BitConverter]::GetBytes([long]$icon.number), 0)
+    foreach ($p in $processes) { foreach ($window in @($owned[$p.Id] | Where-Object { $_ })) { if ([PlexusWindows]::InTray($window, $number, [Guid]::Empty)) { return $true } } }
+  }
+  $false
+}
+$front = @($windows | ForEach-Object { $_.program }); $owned = [PlexusWindows]::ByProcess(); $tray = @()
+foreach ($group in @($running | Where-Object { $_.Path -and $known[$_.Path.ToLower()] -and -not $_.Path.StartsWith($env:SystemRoot, 'OrdinalIgnoreCase') } | Group-Object Path)) {
+  if (-not (Test-Tray $group.Group $known[$group.Name.ToLower()])) { continue }
+  $entry = Get-Entry ($group.Group | Sort-Object { Get-Started $_ } | Select-Object -First 1); $entry.open = $front -contains $entry.program; $tray += $entry
+}
 $pictures = @{}
 if ($Icons) {
   Add-Type -AssemblyName System.Drawing

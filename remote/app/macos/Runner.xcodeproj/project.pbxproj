@@ -30,6 +30,7 @@
 		5A1C00010000000000000014 /* IslandView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1C00010000000000000004 /* IslandView.swift */; };
 		5A1C00010000000000000013 /* Island.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1C00010000000000000003 /* Island.swift */; };
 		5A1C00010000000000000012 /* MacBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1C00010000000000000002 /* MacBridge.swift */; };
+		5A1C00010000000000000092 /* FileBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1C00010000000000000082 /* FileBridge.swift */; };
 		5A1C00010000000000000011 /* MainMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1C00010000000000000001 /* MainMenu.swift */; };
 /* End PBXBuildFile section */
 
@@ -77,6 +78,7 @@
 		5A1C00010000000000000004 /* IslandView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandView.swift; sourceTree = "<group>"; };
 		5A1C00010000000000000003 /* Island.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Island.swift; sourceTree = "<group>"; };
 		5A1C00010000000000000002 /* MacBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacBridge.swift; sourceTree = "<group>"; };
+		5A1C00010000000000000082 /* FileBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBridge.swift; sourceTree = "<group>"; };
 		5A1C00010000000000000001 /* MainMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainMenu.swift; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
 		33CEB47422A05771004F2AC0 /* Flutter-Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Release.xcconfig"; sourceTree = "<group>"; };
@@ -175,6 +177,7 @@
 				5A1C00010000000000000004 /* IslandView.swift */,
 				5A1C00010000000000000003 /* Island.swift */,
 				5A1C00010000000000000002 /* MacBridge.swift */,
+				5A1C00010000000000000082 /* FileBridge.swift */,
 				5A1C00010000000000000001 /* MainMenu.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
@@ -360,6 +363,7 @@
 				5A1C00010000000000000014 /* IslandView.swift in Sources */,
 				5A1C00010000000000000013 /* Island.swift in Sources */,
 				5A1C00010000000000000012 /* MacBridge.swift in Sources */,
+				5A1C00010000000000000092 /* FileBridge.swift in Sources */,
 				5A1C00010000000000000011 /* MainMenu.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,

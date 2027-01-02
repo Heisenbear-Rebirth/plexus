@@ -13,6 +13,9 @@
 - `lib/ui/desk.dart`：Mac 窗口的布局。左边是列表，右边是页面；手机上从底部升起的面板，在 Mac 上从按钮旁弹出。`theme.dart` 的 `onMac` 决定用哪种样子，`pt` 和 `hit` 把手机的字号和按钮高度换算成 Mac 的。
 - `MacBridge.swift`：Mac 的通知、程序坞数字、登录时启动、联网变化和窗口移动，与 Android 的 `PhoneBridge.kt` 用同一个通道。`MainFlutterWindow.swift` 是窗口，列表后面是系统的边栏材质；它还告诉 Flutter 窗口是否看得见（Flutter 自己看的是整个应用，菜单栏图标会让它以为窗口一直开着）。`MainMenu.swift` 是菜单栏。
 - `Island.swift`、`IslandView.swift`：Mac 的灵动岛，样式照 `public/island.css`。收起时是系统的菜单栏项目，展开时从刘海弹出；收起的窗口正好与刘海一样大，看不见也挡不住别的东西。启动参数 `-notch 185x32` 在没有刘海的机器上假装有一个。
+- `lib/draft.dart`：输入框与电脑同步（`src/message-box.mjs`）。正在写的永远优先，输入法组词时不替换；两边同时写时由电脑保留两段。
+- `lib/transfers.dart`：文件的传送。一个接一个，断线后从停下的地方继续，传完核对整个内容。`lib/ui/files_page.dart` 是页面。
+- `lib/file_bridge.dart`、`FileBridge.kt`、`FileBridge.swift`：与这台设备上的文件打交道，都不需要存储权限。Android 用系统的选择页和“下载”目录，没传完的文件其他应用看不到；Mac 用系统的拖放和存储面板，沙盒只开放用户拖来或选中的那些。
 - `lib/ui/traffic_page.dart`：流量统计。由电脑计数（`src/remote/traffic.mjs`），数字和文字与电脑上的 `public/traffic-pane.mjs` 相同，两边的测试用同一组例子核对。
 - `lib/ui/`：界面。会话内容按 VS Code 里 Claude Code 面板的新外观绘制；各工具显示什么文字由电脑端决定（`src/remote/present.mjs`），Claude Code 新增工具时一般不需要更新应用。
 
@@ -29,9 +32,10 @@ flutter build apk --release --split-per-abi --target-platform android-arm64
 
 由 GitHub 构建，不需要自己有 Mac：把应用代码的改动推送到 `mac-app` 分支，或手动运行 [Mac app](../../.github/workflows/mac-app.yml) 流程后，产物里的 `Plexus-Mac-*.dmg` 就是安装文件。流程里没有密钥，应用用临时签名，所以没有苹果公证。应用只有 Apple 芯片的版本，开启沙盒和强化运行时，权限写在 `macos/Runner/Release.entitlements`。
 
-同一个流程还会在构建机上使用它，四项并行，都用真实的中继和 `tool/demo-computer.mjs`（一台虚构的电脑）：
+同一个流程还会在构建机上使用它，五项并行，都用真实的中继和 `tool/demo-computer.mjs`（一台虚构的电脑）：
 
 - `tool/mac-try.sh`：用鼠标和键盘走一遍登录、配对、发送、批准、设置、拼音输入、灵动岛、全屏、关窗和退出，确认它不抢焦点、不挡别的应用，并留下截图。
+- `tool/mac-files.sh`：用鼠标把文件和文件夹从访达拖进窗口，再从窗口拖到访达，逐字节核对。
 - `tool/mac-measure.sh`：在同一台机器上与上一个版本对比 CPU、内存和唤醒次数。
 - `tool/mac-later.sh`：关窗很久以后提醒是否及时，以及升级时的钥匙串询问。
 

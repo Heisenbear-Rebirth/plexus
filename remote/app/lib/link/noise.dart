@@ -197,8 +197,19 @@ class SecureChannel {
   final void Function(Uint8List frame) _transmit;
   BytesBuilder _parts = BytesBuilder(copy: false);
 
-  void send(Map<String, Object?> value) {
+  /// A part of a file travels as it is, next to a short message: byte 2, the
+  /// length of the message in two bytes, the message, and the rest is the part.
+  void send(Map<String, Object?> value, [Uint8List? part]) {
     final data = utf8.encode(jsonEncode(value));
+    if (part != null) {
+      if (data.length + part.length + 2 > _chunk) throw const NoiseException('Message too large.');
+      return _transmit(_session.send.encrypt(Uint8List(3 + data.length + part.length)
+        ..[0] = 2
+        ..[1] = data.length >> 8
+        ..[2] = data.length & 255
+        ..setRange(3, 3 + data.length, data)
+        ..setRange(3 + data.length, 3 + data.length + part.length, part)));
+    }
     for (var offset = 0; offset == 0 || offset < data.length; offset += _chunk) {
       final end = min(offset + _chunk, data.length);
       final plain = Uint8List(1 + end - offset)
@@ -211,6 +222,11 @@ class SecureChannel {
   /// A complete message, or null while more frames are to come.
   Map<String, dynamic>? receive(Uint8List frame) {
     final plain = _session.receive.decrypt(frame);
+    if (plain.length >= 3 && plain[0] == 2 && _parts.isEmpty) {
+      final end = 3 + (plain[1] << 8) + plain[2];
+      if (end > plain.length) throw const NoiseException('Invalid frame.');
+      return {...jsonDecode(utf8.decode(Uint8List.sublistView(plain, 3, end))) as Map<String, dynamic>, 'data': Uint8List.sublistView(plain, end)};
+    }
     if (plain.isEmpty || plain[0] > 1) throw const NoiseException('Invalid frame.');
     if (_parts.length + plain.length > maxIncoming) throw const NoiseException('Message too large.');
     _parts.add(Uint8List.sublistView(plain, 1));

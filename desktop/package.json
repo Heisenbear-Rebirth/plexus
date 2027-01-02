@@ -1,7 +1,7 @@
 {
   "name": "plexus-desktop",
   "productName": "Plexus",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "private": true,
   "description": "Plexus desktop app: management window, tray and a Dynamic Island for local AI coding sessions.",
   "author": "Heisenbear-Rebirth",
@@ -29,7 +29,7 @@
       { "from": "../bin", "to": "plexus/bin", "filter": ["*.mjs"] },
       { "from": "../src", "to": "plexus/src" },
       { "from": "../public", "to": "plexus/public" },
-      { "from": "../plugins", "to": "plexus/plugins", "filter": ["opencode.mjs", "package.json"] },
+      { "from": "../plugins", "to": "plexus/plugins", "filter": ["opencode.mjs", "package.json", "message-box/**/*"] },
       { "from": "../scripts", "to": "plexus/scripts", "filter": ["build-claude-wrapper.ps1", "vscode-wrapper-settings.mjs", "claude-checkpoint-permission.mjs", "close-apps.ps1", "programs.ps1", "windows.cs", "finish-shutdown.mjs"] },
       { "from": "../native", "to": "plexus/native" },
       { "from": "../phone", "to": "plexus/phone", "filter": ["version.json", "plexus.apk.gz", "mac.json", "plexus-mac.zip"] },

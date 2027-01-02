@@ -8,6 +8,7 @@ import '../link/pairing.dart';
 import '../session_model.dart';
 import 'arrange.dart';
 import 'desk.dart';
+import 'files_page.dart';
 import 'icons.dart';
 import 'login_page.dart';
 import 'mail_page.dart';
@@ -201,6 +202,7 @@ class _HomePageState extends State<HomePage> {
 
   Widget _tool(PanelColors c, String label, IconData icon, VoidCallback onTap) => Pressable(label: label, radius: 7, scale: .92, onTap: onTap, child: SizedBox(width: 30, height: 28, child: Icon(icon, size: 17, color: c.quiet)));
 
+  void _files(ComputerLink link) => unawaited(openPage<void>(context, FilesPage(link: link, transfers: app.transfers), above: true));
   void _programs(ComputerLink link) => unawaited(openPage<void>(context, ProgramsPage(link: link), above: true));
 
   Widget _computer(PanelColors c, ComputerLink link) {
@@ -217,6 +219,7 @@ class _HomePageState extends State<HomePage> {
         const SizedBox(width: 8),
         Expanded(child: SoftText('${app.computer!.name} · $text', style: c.secondary)),
         if (app.computers.length > 1) Builder(builder: (at) => Pressable(label: '切换电脑', onTap: () => _switch(at), child: Padding(padding: onMac ? const EdgeInsets.symmetric(horizontal: 8, vertical: 4) : const EdgeInsets.symmetric(horizontal: 12, vertical: 13), child: Text('切换', style: c.body.copyWith(color: c.plexus))))),
+        if (link.state == LinkState.online && app.files) onMac ? _tool(c, '电脑上的文件', Icons.folder_outlined, () => _files(link)) : IconButton(tooltip: '电脑上的文件', icon: Icon(Icons.folder_outlined, size: 20, color: c.quiet), onPressed: () => _files(link)),
         if (link.state == LinkState.online && app.power != null) onMac ? _tool(c, '电脑上的程序', Icons.web_asset_rounded, () => _programs(link)) : IconButton(tooltip: '电脑上的程序', icon: Icon(Icons.web_asset_rounded, size: 20, color: c.quiet), onPressed: () => _programs(link)),
         if (link.state == LinkState.online && app.power != null) if (onMac) Builder(builder: (at) => _tool(c, '关机', Icons.power_settings_new_rounded, () => showPanelSheet<void>(context, from: at, (_) => PowerSheet(app: app)))) else IconButton(tooltip: '关机', icon: Icon(Icons.power_settings_new_rounded, size: 20, color: c.quiet), onPressed: () => showPanelSheet<void>(context, (_) => PowerSheet(app: app))),
       ]),

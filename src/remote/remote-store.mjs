@@ -15,13 +15,14 @@ export class RemoteStore {
     let saved = {};
     try { saved = JSON.parse(await readFile(this.file, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw new Error('远程控制的设置文件无法读取：' + this.file); }
     this.enabled = saved.enabled === true;
+    this.files = saved.files !== false; // Whether paired devices reach the files of this computer.
     this.relay = saved.relay?.url && saved.relay?.token ? saved.relay : null;
     this.identity = saved.identity ? keyPair(Buffer.from(saved.identity, 'base64')) : null;
     this.devices = Array.isArray(saved.devices) ? saved.devices : [];
     return this;
   }
   async save() {
-    const content = JSON.stringify({ enabled: this.enabled, relay: this.relay, identity: this.identity?.private.toString('base64') ?? null, devices: this.devices }, null, 2) + '\n';
+    const content = JSON.stringify({ enabled: this.enabled, files: this.files, relay: this.relay, identity: this.identity?.private.toString('base64') ?? null, devices: this.devices }, null, 2) + '\n';
     this.writing = this.writing.catch(() => {}).then(async () => {
       await mkdir(this.directory, { recursive: true });
       await writeFile(this.file + '.tmp', content, { encoding: 'utf8', mode: 0o600 }); await replaceFile(this.file + '.tmp', this.file);

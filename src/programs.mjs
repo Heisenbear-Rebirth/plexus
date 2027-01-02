@@ -36,7 +36,7 @@ export class Programs {
     const icon = file => { const data = found.icons?.[file]; if (!data) return null; const key = createHash('sha256').update(data).digest('base64url').slice(0, 16); if (!have.has(key)) pictures[key] = data; return key; };
     return {
       windows: found.windows.filter(w => !own(w)).map(w => ({ id: this.#give(w), program: w.program, name: w.name, title: w.title.replace(/[\u200b-\u200f\u2060]/g, ''), icon: icon(w.file), sessions: this.#inside(w, sessions).map(({ id, name, busy }) => ({ id, name, busy })) })),
-      tray: found.tray.filter(t => !own(t)).map(t => ({ id: this.#give(t), name: t.name, icon: icon(t.file), first: first.has(t.file.toLowerCase()) })), icons: pictures,
+      tray: found.tray.filter(t => !own(t)).map(t => ({ id: this.#give(t), name: t.name, icon: icon(t.file), first: first.has(t.file.toLowerCase()), open: t.open === true })), icons: pictures,
     };
   }
   /** Closes windows and ends tray programs; what becomes of each: closed, open or system. */

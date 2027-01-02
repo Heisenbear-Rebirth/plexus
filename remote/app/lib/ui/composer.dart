@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../draft.dart';
 import '../link/computer_link.dart';
 import '../session_model.dart';
 import 'beat.dart';
@@ -12,9 +13,6 @@ import 'motion.dart';
 import 'theme.dart';
 import 'transcript.dart';
 import 'widgets.dart';
-
-/// Unsent text stays while the app runs, also when another session is opened.
-final Map<String, String> _drafts = {};
 
 const Map<String, (String, String, PanelIcon)> modes = {
   'default': ('Manual', 'Asks before edits and most commands', PanelIcon.hand),
@@ -45,13 +43,14 @@ class _ComposerState extends State<Composer> {
   late final FocusNode _focus = FocusNode(onKeyEvent: (_, event) => sendOnReturn(event, widget.text, _send));
   StreamSubscription<String>? _commands;
   bool _sending = false;
+  late final DraftSync _draft;
 
   SessionModel get model => widget.model;
 
   @override
   void initState() {
     super.initState();
-    widget.text.text = _drafts[model.id] ?? '';
+    _draft = DraftSync(model, widget.text);
     widget.text.addListener(_changed);
     _focus.addListener(_changed);
     _begin();
@@ -78,12 +77,12 @@ class _ComposerState extends State<Composer> {
   void dispose() {
     unawaited(_commands?.cancel());
     widget.text.removeListener(_changed);
+    _draft.close();
     _focus.dispose();
     super.dispose();
   }
 
   void _changed() {
-    _drafts[model.id] = widget.text.text;
     if (mounted) setState(() {});
   }
 
@@ -104,7 +103,7 @@ class _ComposerState extends State<Composer> {
         widget.text.text = [text, widget.text.text].where((t) => t.isNotEmpty).join('\n');
         _tell(e.message);
       } else {
-        _drafts[model.id] = text;
+        _draft.keep(text);
       }
     } finally {
       if (mounted) setState(() => _sending = false);

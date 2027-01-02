@@ -5,7 +5,8 @@
 #   close-apps.ps1 -Whole 'Code|ChatGPT' [-Quit 'C:\...\a.exe|...'] [-Not '12,34'] [-Seconds 90] [-Only '123,456']
 # The programs in -Whole have to leave altogether; of the others only the
 # windows matter, what stays in the tray is left to Windows. Those in -Quit are
-# tray programs that the user wants to end first. What only hides to the tray
+# tray programs that the user wants to end first, whether a window of theirs is
+# open or not. What only hides to the tray
 # (as ChatGPT does) is asked to end the way Windows installers ask, through the
 # Restart Manager without its force flag.
 # Each line of the output is one program's state: closing, closed, background
@@ -20,17 +21,19 @@ function Write-State($app, $state) { if ($app.State -ne $state) { $app.State = $
 function Get-Title($process) { $text = $process.Description; if ($text) { $text.Trim() } else { $process.ProcessName } }
 $allowed = @($Only -split ',' | Where-Object { $_ } | ForEach-Object { [int]$_ }); $spared = @($Not -split ',' | Where-Object { $_ } | ForEach-Object { [int]$_ })
 $session = (Get-Process -Id $PID).SessionId; $running = @(Get-Process | Where-Object { $_.SessionId -eq $session -and $spared -notcontains $_.Id -and (-not $allowed.Count -or $allowed -contains $_.Id) })
-$complete = @($Whole -split '\|' | Where-Object { $_ }); $list = @(); $byId = @{}; foreach ($p in $running) { $byId[$p.Id] = $p }
+$complete = @($Whole -split '\|' | Where-Object { $_ }); $wanted = @($Quit -split '\|' | Where-Object { $_ }); $list = @(); $byId = @{}; foreach ($p in $running) { $byId[$p.Id] = $p }
 # The desktop, the taskbar and the folder windows belong to Windows itself.
 $windows = @([PlexusWindows]::All() | Where-Object { -not [PlexusWindows]::Hidden($_[0]) } | ForEach-Object { [pscustomobject]@{ Window = $_[0]; Process = $byId[[PlexusWindows]::Inside($_[0])] } } | Where-Object { $_.Process -and $_.Process.ProcessName -ne 'explorer' })
 # The front window goes last: that is the one VS Code opens again next time.
 [array]::Reverse($windows)
 foreach ($group in @($windows | Group-Object { $_.Process.ProcessName })) {
-  $first = $group.Group[0].Process
-  $list += [pscustomobject]@{ Name = $group.Name; Title = (Get-Title $first); State = ''; Whole = $complete -contains $group.Name; Todo = [System.Collections.Queue]@($group.Group | ForEach-Object { $_.Window }); Mains = @($group.Group | ForEach-Object { $_.Process.Id } | Select-Object -Unique); Current = 0; Since = [datetime]::MinValue; Bare = $null }
+  $first = $group.Group[0].Process; $mains = @($group.Group | ForEach-Object { $_.Process.Id }); $tray = $wanted -contains $first.Path
+  if ($tray) { $mains += @($running | Where-Object { $_.Path -eq $first.Path } | Sort-Object StartTime | Select-Object -First 1).Id }
+  # How long it may take to leave by itself, once its windows are gone: one from the tray only hides there.
+  $list += [pscustomobject]@{ Name = $group.Name; Title = (Get-Title $first); State = ''; Whole = $tray -or $complete -contains $group.Name; Patience = $(if ($tray) { 2 } else { 12 }); Todo = [System.Collections.Queue]@($group.Group | ForEach-Object { $_.Window }); Mains = @($mains | Select-Object -Unique); Current = 0; Since = [datetime]::MinValue; Bare = $null }
 }
 # Only in the tray: the first process is the program, the others belong to it.
-$wanted = @($Quit -split '\|' | Where-Object { $_ }); $shown = @($list | ForEach-Object { $_.Name })
+$shown = @($list | ForEach-Object { $_.Name })
 foreach ($group in @($running | Where-Object { $shown -notcontains $_.ProcessName -and ($complete -contains $_.ProcessName -or $wanted -contains $_.Path) } | Group-Object ProcessName)) {
   $first = $group.Group | Sort-Object StartTime | Select-Object -First 1
   $list += [pscustomobject]@{ Name = $group.Name; Title = (Get-Title $first); State = 'background'; Whole = $true; Mains = @($first.Id) }
@@ -52,7 +55,7 @@ while ($true) {
     } else {
       if ($null -eq $app.Bare) { $app.Bare = $now }
       if (-not $app.Whole -and ($now - $app.Bare).TotalSeconds -gt 1) { Write-State $app 'closed'; continue }
-      if (($now - $app.Bare).TotalSeconds -gt 12) { Write-State $app 'background'; continue }
+      if (($now - $app.Bare).TotalSeconds -gt $app.Patience) { Write-State $app 'background'; continue }
     }
     $busy = $true
   }

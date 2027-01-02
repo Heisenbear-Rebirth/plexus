@@ -3,8 +3,9 @@
 // usage: demo-computer.mjs <folder> <relay url> <user> <password>
 // The pairing code goes to <folder>/code.txt, what the app does to <folder>/log.txt.
 // A JSON line in <folder>/do.txt makes something happen: {"alert":{…}}, {"island":[…]}, {"status":{…}}, {"ask":"command"},
-// {"sessions":"idle"}. A file <folder>/again asks for another pairing code. A newer Mac app can lie in <folder>/phone.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+// {"sessions":"idle"}. Its files are those in <folder>/computer. A file <folder>/again asks for another pairing code. A newer Mac app can lie in <folder>/phone.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { RemoteHost } from '../../../src/remote/remote-host.mjs';
 import { RemoteStore } from '../../../src/remote/remote-store.mjs';
@@ -35,10 +36,26 @@ const store = await new RemoteStore(folder).load(), rows = [];
 const traffic = new Traffic({ kindOf: id => store.kindOf(id), store: { addTraffic: more => rows.push(...more.map(([hour, kind, received, sent]) => ({ hour, kind, received, sent }))), trafficBetween: (from, to) => rows.filter(r => r.hour >= from && r.hour < to), firstTraffic: () => rows[0]?.hour ?? null } });
 
 const release = new PhoneRelease(join(folder, 'phone'));
-const answers = {
+// What Plexus does with the files of Windows (src/remote/files.mjs), in short: D:\\文档 is the folder `computer`.
+const disk = join(folder, 'computer'), real = path => { if (!path.startsWith('D:\\文档')) throw new Error('路径无效。'); return join(disk, ...path.slice(5).split('\\').filter(Boolean)); }, sum = data => createHash('sha256').update(data).digest('hex'), uploads = new Map();
+mkdirSync(join(disk, '资料', '里面'), { recursive: true }); writeFileSync(join(disk, '资料', '里面', '深处.txt'), '深处\n'); writeFileSync(join(disk, '大文件.bin'), randomBytes(6_000_000)); writeFileSync(join(disk, '读我.txt'), '你好\n');
+const free = (place, name) => { for (let n = 1; ; n++) { const own = n === 1 ? name : `${name} (${n})`; if (!existsSync(join(place, own))) return own; } };
+const below = at => readdirSync(join(disk, at), { withFileTypes: true }).flatMap(e => e.isDirectory() ? [{ dir: true, name: at + '/' + e.name }, ...below(at + '/' + e.name)] : [{ name: at + '/' + e.name, size: statSync(join(disk, at, e.name)).size, at: 1 }]);
+const files = {
+  files: ({ path }) => path === undefined ? { places: [{ name: '文档', path: 'D:\\文档' }], projects: [], drives: [{ name: 'D:', path: 'D:\\', free: 2 ** 36, size: 2 ** 38 }] }
+    : (rows => ({ path, parent: null, entries: rows, total: rows.length }))(readdirSync(real(path), { withFileTypes: true }).filter(e => !e.name.startsWith('.')).map(e => ({ name: e.name, dir: e.isDirectory(), at: now(), ...(e.isDirectory() ? {} : { size: statSync(join(real(path), e.name)).size }) })).sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name))),
+  'file-info': ({ path }) => ({ size: statSync(real(path)).size, at: 1 }), 'file-read': ({ path, offset }) => readFileSync(real(path)).subarray(offset, offset + 64000), 'file-sum': ({ path }) => ({ sha256: sum(readFileSync(real(path))) }),
+  'file-tree': ({ path }) => { const top = real(path).slice(disk.length + 1), all = below(top).map(e => ({ ...e, name: e.name.slice(top.length + 1) })), rows = all.filter(e => !e.dir); return { folders: all.filter(e => e.dir).map(e => e.name), files: rows, size: rows.reduce((n, e) => n + e.size, 0) }; },
+  'file-folder': ({ path, name, shared }) => { const own = shared ? name : free(real(path), name); mkdirSync(join(real(path), own), { recursive: true }); return { path: path + '\\' + own, name: own }; },
+  'file-new': ({ path, name, size }) => { const upload = randomUUID(); uploads.set(upload, { path, name, size, parts: [], done: 0 }); return { upload }; },
+  'file-write': ({ upload, offset, data }) => { const u = uploads.get(upload); if (offset !== u.done) throw new Error('传送的顺序不对，请重新传。'); u.parts.push(data); u.done += data.length; return { done: u.done }; },
+  'file-state': ({ upload }) => ({ done: uploads.get(upload).done }), 'file-cancel': ({ upload }) => { uploads.delete(upload); return {}; },
+  'file-done': ({ upload, sha256 }) => { const u = uploads.get(upload), data = Buffer.concat(u.parts); uploads.delete(upload); if (data.length !== u.size || sum(data) !== sha256) throw new Error('传来的文件不完整，没有保存。请重新传。'); const own = free(real(u.path), u.name); writeFileSync(join(real(u.path), own), data); return { name: own, path: u.path + '\\' + own, size: u.size }; },
+};
+const answers = { ...files,
   update: () => release.mac(), 'update-part': async ({ sha256, offset }) => ({ data: await release.part(sha256, offset) }),
   traffic: input => traffic.report(input),
-  sessions: () => ({ sessions }), layout: () => layout, rest: () => ({}), about: () => ({ computer: '演示电脑' }), close: () => ({}), 'mail-close': () => ({}), mail: () => ({ messages: [], more: false }),
+  sessions: () => ({ sessions }), layout: () => layout, rest: () => ({}), about: () => ({ computer: '演示电脑', files: true }), close: () => ({}), 'mail-close': () => ({}), mail: () => ({ messages: [], more: false }),
   alerts: ({ on }) => on ? { mark: 'demo:' + count, missed: [], island: [] } : {},
   open: ({ session }) => { shown = session; return { items: items(), cursor: null, status, now: now() }; },
   commands: () => ({ commands: [{ name: 'compact', description: 'Free up context', hint: '<instructions>', builtin: true }, { name: 'usage', description: 'Show usage', hint: '', builtin: true }] }),
@@ -55,7 +72,7 @@ const host = new RemoteHost({
   connect({ device, send, close }) {
     const phone = { send }; phones.add(phone); log('connected', device.name);
     return {
-      receive({ id, op, ...input }) { if (op !== 'about') log(op, input); if (op === 'update') void store.setKind(device.id, input.platform === 'mac' ? 'mac' : 'android'); void (async () => { try { if (!answers[op]) throw new Error('演示电脑不支持这个操作。'); send({ id, result: await answers[op](input) }); } catch (error) { send({ id, error: error.message }); } })(); },
+      receive({ id, op, ...input }) { if (!['about', 'file-read', 'file-write'].includes(op)) log(op, input); if (op === 'update') void store.setKind(device.id, input.platform === 'mac' ? 'mac' : 'android'); void (async () => { try { if (!answers[op]) throw new Error('演示电脑不支持这个操作。'); const result = await answers[op](input); if (Buffer.isBuffer(result)) send({ id }, result); else send({ id, result }); } catch (error) { send({ id, error: error.message }); } })(); },
       close() { phones.delete(phone); log('gone', device.name); },
     };
   },

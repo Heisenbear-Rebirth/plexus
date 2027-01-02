@@ -28,6 +28,12 @@ class MainActivity : FlutterFragmentActivity() {
         PhoneBridge.tell("open")
     }
 
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == FileBridge.PICK) FileBridge.picked(this, resultCode, data)
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == PhoneBridge.ASK_NOTIFICATIONS) PhoneBridge.answered(this)

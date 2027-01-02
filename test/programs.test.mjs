@@ -7,7 +7,7 @@ const window = (n, title, program = 'Code') => ({ window: String(n), process: 10
 const open = (name, cwd, busy = true) => ({ id: name, name, cwd, busy });
 function computer(sessions = []) {
   const settings = new Map(), asked = [], windows = [window(1, '● a.ts - api - Visual Studio Code'), window(2, 'site - Visual Studio Code'), window(3, 'Let\u200bter', 'Writer'), window(4, 'Plexus', 'Plexus')];
-  const tray = [{ process: 20, started: '9', program: 'Guard', name: '安全软件托盘程序', file: 'C:\\Guard.exe' }, { process: 21, started: '8', program: 'Sync', name: 'Sync', file: 'C:\\Sync.exe' }];
+  const tray = [{ process: 20, started: '9', program: 'Guard', name: '安全软件托盘程序', file: 'C:\\Guard.exe', open: false }, { process: 21, started: '8', program: 'Sync', name: 'Sync', file: 'C:\\Sync.exe', open: true }];
   let now = 0, states = {};
   const programs = new Programs({ root: '', now: () => now, sessions: () => sessions, store: { getSetting: k => settings.get(k) ?? null, setSetting: (k, v) => settings.set(k, v) },
     run: async args => { asked.push(args); return args.includes('-Close') || args.includes('-Quit') ? states : { windows, tray, icons: args.includes('-Icons') ? { 'C:\\Code.exe': 'Y29kZQ==', 'C:\\Writer.exe': 'dw==' } : {} }; } });
@@ -17,7 +17,7 @@ function computer(sessions = []) {
 test('the windows and the tray are listed, Plexus itself is not, and a picture travels once', async () => {
   const c = computer([open('登录', 'E:\\x\\api'), open('闲着', 'E:\\x\\api', false), open('别处', 'E:\\x\\other')]), all = await c.programs.list({ icons: true });
   assert.deepEqual(all.windows.map(w => [w.name, w.title, w.sessions.map(s => s.name + (s.busy ? '…' : ''))]), [['Visual Studio Code', '● a.ts - api - Visual Studio Code', ['登录…', '闲着']], ['Visual Studio Code', 'site - Visual Studio Code', []], ['Writer', 'Letter', []]]);
-  assert.deepEqual(all.tray.map(t => [t.name, t.first]), [['安全软件托盘程序', false], ['Sync', false]]); assert.equal(Object.keys(all.icons).length, 2);
+  assert.deepEqual(all.tray.map(t => [t.name, t.first, t.open]), [['安全软件托盘程序', false, false], ['Sync', false, true]], 'one with a window open is in the tray all the same'); assert.equal(Object.keys(all.icons).length, 2);
   assert.ok(!JSON.stringify(all.windows).includes('C:\\'), 'no path leaves the computer');
   const again = await c.programs.list({ icons: true, known: Object.keys(all.icons) }); assert.deepEqual(again.icons, {}); assert.deepEqual(again.windows.map(w => w.id), all.windows.map(w => w.id), 'the same window keeps its number');
 });

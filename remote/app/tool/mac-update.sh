@@ -49,6 +49,7 @@ check 'an older version is refused, whatever it is called' '[ "$(build)" = 2 ]'
 offer 3 3; again; ready; shot 4-newer .5; old=$(pgrep -f /Applications/Plexus.app/Contents/MacOS); from=$(date +%s); press; took=$(($(date +%s) - from)); sleep 4; shot 5-new 1
 check "the newer one is installed (${took} s with the download)" '[ "$(build)" = 3 ]'
 new=$(pgrep -f /Applications/Plexus.app/Contents/MacOS); check 'the new app runs, and the old one has ended' '[ -n "$new" ] && [ "$new" != "$old" ] && [ "$(echo "$new" | wc -l | tr -d " ")" = 1 ]'
+check 'nobody goes on trying to open it' '[ ! -e ~/Library/Containers/dev.plexus.remote/Data/tmp/reopening ] && ! pgrep -f "for pause in"'
 check 'it is whole, and the system has no question about where it comes from' 'codesign --verify --deep --strict /Applications/Plexus.app && ! xattr -r /Applications/Plexus.app | grep -q quarantine'
 check 'the service has ended' '! pgrep -f dev.plexus.remote.updater'
 left=$(find "$(getconf DARWIN_USER_TEMP_DIR)" /Applications -maxdepth 4 -name 'NSIRD_*' 2>/dev/null); echo "temporary folders, of anyone: ${left:-none}"

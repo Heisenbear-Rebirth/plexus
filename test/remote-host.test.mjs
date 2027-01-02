@@ -91,6 +91,9 @@ test('strangers get nothing: an unknown key, a known key without the secret, a w
   assert.equal(thief.secure, undefined);
   s.relay.tell(new Uint8Array([0, 0, 0, thief.channel, ...randomBytes(60)]).buffer); await until(() => thief.cut, 'cut after a bad frame');
   s.relay.tell('not json'); s.relay.tell(new Uint8Array([0, 0, 0, 99, 1, 2, 3]).buffer);
+  // Someone who pairs is not connected by that: whatever they ask for before, files included, ends the attempt.
+  const code = readCode((await s.host.startPairing()).code), eager = s.relay.phone({ key: code.key, secret: code.secret, pair: code.pair }); await eager.until(p => p.secure, 'handshake');
+  eager.say({ id: 1, op: 'files' }); await until(() => eager.cut, 'cut for asking before it is paired'); assert.ok(!eager.inbox.length);
   assert.equal(s.served.length, 0); assert.equal(s.host.state, 'online');
 });
 

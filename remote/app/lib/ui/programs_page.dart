@@ -122,7 +122,7 @@ class _ProgramsPageState extends State<ProgramsPage> {
     from: at,
     (sheet) => StatefulBuilder(
       builder: (_, change) {
-        final c = PanelColors.of(sheet), first = program['first'] == true;
+        final c = PanelColors.of(sheet), first = program['first'] == true, open = program['open'] == true;
         void set(bool on) {
           unawaited(_first(program, on));
           change(() {});
@@ -134,6 +134,7 @@ class _ProgramsPageState extends State<ProgramsPage> {
             GroupRow(title: '关机前先退出', onTap: () => set(!first), trailing: Toggle(value: first, onChanged: set)),
             GroupRow(
               title: '现在退出',
+              detail: open ? '窗口开着，会一起关闭' : null,
               color: c.errorText,
               onTap: () {
                 Navigator.of(sheet).pop();

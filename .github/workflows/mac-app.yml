@@ -7,7 +7,7 @@ on:
     paths: ['remote/app/lib/**', 'remote/app/macos/**', 'remote/app/tool/**', 'remote/app/pubspec.*', '.github/workflows/mac-app.yml']
   workflow_dispatch:
     inputs:
-      what: { description: 'Only one of try, measure, later, update', default: '' }
+      what: { description: 'Only one of try, files, measure, later, update', default: '' }
 permissions:
   contents: read
 concurrency:
@@ -81,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: ${{ fromJSON(inputs.what && format('["{0}"]', inputs.what) || '["try", "measure", "later", "update"]') }}
+        what: ${{ fromJSON(inputs.what && format('["{0}"]', inputs.what) || '["try", "files", "measure", "later", "update"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -99,7 +99,7 @@ jobs:
         run: |
           open_disk() { hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/$2" "$1"; cp -R "$RUNNER_TEMP/$2/Plexus.app" "$RUNNER_TEMP/$2.app"; }
           open_disk mac/*.dmg new
-          case "${{ matrix.what }}" in try | update) bash "remote/app/tool/mac-${{ matrix.what }}.sh" "$RUNNER_TEMP/new.app" "$RUNNER_TEMP/out"; exit ;; esac
+          case "${{ matrix.what }}" in try | files | update) bash "remote/app/tool/mac-${{ matrix.what }}.sh" "$RUNNER_TEMP/new.app" "$RUNNER_TEMP/out"; exit ;; esac
           curl -fsSL -o "$RUNNER_TEMP/earlier.dmg" "$EARLIER"; open_disk "$RUNNER_TEMP/earlier.dmg" earlier
           bash "remote/app/tool/mac-${{ matrix.what }}.sh" "$RUNNER_TEMP/new.app" "$RUNNER_TEMP/earlier.app" "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v4

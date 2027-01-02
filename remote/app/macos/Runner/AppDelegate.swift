@@ -5,6 +5,8 @@ import FlutterMacOS
 class AppDelegate: FlutterAppDelegate {
   override func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.mainMenu = MainMenu.make(for: self)
+    try? FileManager.default.removeItem(at: MacBridge.reopening)
+    FileBridge.tidy()
   }
 
   /// Closing the window leaves the app in the Dock, where it goes on telling what happens.

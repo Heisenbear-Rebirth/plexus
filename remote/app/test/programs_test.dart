@@ -15,7 +15,7 @@ Json told() => {
     window('w2', 'site - Visual Studio Code', 'Visual Studio Code', [{'id': 'c', 'name': '首页', 'busy': false}]),
     window('w3', '年度总结.docx', 'Word'),
   ],
-  'tray': [{'id': 't1', 'name': '安全软件托盘程序', 'icon': null, 'first': false}, {'id': 't2', 'name': '网盘', 'icon': null, 'first': true}],
+  'tray': [{'id': 't1', 'name': '安全软件托盘程序', 'icon': null, 'first': false}, {'id': 't2', 'name': '网盘', 'icon': null, 'first': true, 'open': true}],
   'icons': <String, dynamic>{},
 };
 
@@ -85,6 +85,13 @@ void main() {
     await tester.tap(find.text('现在退出'));
     await settle(tester);
     expect(find.textContaining('没有退出。有些程序不允许这样退出'), findsOneWidget);
+    await tester.tap(find.text('网盘')); // It has a window open as well.
+    await settle(tester);
+    expect(find.text('窗口开着，会一起关闭'), findsOneWidget);
+    await shot(tester, 'programs-tray-open');
+    link.closing = [{'id': 't2', 'name': '网盘', 'state': 'closed'}];
+    await tester.tap(find.text('现在退出'));
+    await settle(tester);
     link.failure = const LinkException('没能读取电脑上的程序。');
     await tester.tap(find.byTooltip('刷新'));
     await settle(tester);

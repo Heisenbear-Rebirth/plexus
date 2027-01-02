@@ -47,6 +47,24 @@ public static class PlexusWindows {
   // Refused by Windows (false) for a program that runs as administrator.
   public static bool Close(long window) { return PostMessage(new IntPtr(window), 0x0112, new IntPtr(0xF060), IntPtr.Zero); } // WM_SYSCOMMAND, SC_CLOSE
 
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
+  [StructLayout(LayoutKind.Sequential)] struct Icon { public int Size; public IntPtr Window; public uint Number; public Guid Item; }
+  [StructLayout(LayoutKind.Sequential)] struct Place { public int Left, Top, Right, Bottom; }
+  [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref Icon icon, out Place place);
+  // All windows of each process, also those that nobody can see: one of them has the icon in the tray.
+  public static Dictionary<int, List<long>> ByProcess() {
+    var found = new Dictionary<int, List<long>>();
+    Action<IntPtr> add = window => { int process = Owner(window.ToInt64()); List<long> list; if (!found.TryGetValue(process, out list)) found[process] = list = new List<long>(); list.Add(window.ToInt64()); };
+    EnumWindows((window, data) => { add(window); return true; }, IntPtr.Zero);
+    for (IntPtr window = IntPtr.Zero; (window = FindWindowEx(new IntPtr(-3), window, null, null)) != IntPtr.Zero; ) add(window); // HWND_MESSAGE
+    return found;
+  }
+  // Whether this icon is in the tray now, shown or behind the arrow. An icon has either a name of its own or a window and a number.
+  public static bool InTray(long window, uint number, Guid item) {
+    var icon = new Icon { Window = new IntPtr(window), Number = number, Item = item }; icon.Size = Marshal.SizeOf(icon);
+    Place place; return Shell_NotifyIconGetRect(ref icon, out place) == 0;
+  }
+
   [StructLayout(LayoutKind.Sequential)] struct Process { public int Id; public System.Runtime.InteropServices.ComTypes.FILETIME Started; }
   [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint session, int flags, StringBuilder key);
   [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint session);

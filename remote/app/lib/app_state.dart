@@ -13,6 +13,8 @@ import 'phone.dart';
 import 'session_model.dart';
 import 'ui/beat.dart';
 import 'ui/theme.dart' show onMac, textSizes;
+import 'transfers.dart';
+import 'file_bridge.dart';
 import 'updates.dart';
 
 /// Where secrets are kept. On Android the values are encrypted with a key that
@@ -32,7 +34,7 @@ class DeviceSecretStore implements SecretStore {
 }
 
 class AppState extends ChangeNotifier {
-  AppState({required this.store, this.clientFactory = RelayClient.new, this.open = openRelaySocket, this.makeLink = ComputerLink.new, Phone? phone, this.phoneName = '手机'}) : phone = phone ?? Phone();
+  AppState({required this.store, this.clientFactory = RelayClient.new, this.open = openRelaySocket, this.makeLink = ComputerLink.new, Phone? phone, FileBridge? files, this.phoneName = '手机'}) : phone = phone ?? Phone(), transfers = Transfers(files ?? FileBridge());
 
   final SecretStore store;
   final RelayClient Function(Uri) clientFactory;
@@ -41,6 +43,9 @@ class AppState extends ChangeNotifier {
   final Phone phone;
   final String phoneName;
   late final Updates updates = Updates(phone);
+
+  /// Files on their way to the computer and from it.
+  final Transfers transfers;
 
   bool loaded = false;
   Uri? relay;
@@ -65,6 +70,9 @@ class AppState extends ChangeNotifier {
 
   /// Whether the computer goes off, and when; null while unknown, or when its Plexus is too old for that.
   Json? power;
+
+  /// Whether the computer lets this device reach its files.
+  bool files = false;
 
   /// How the list is arranged: by `state`, `directories` or `groups`.
   String view = 'state';
@@ -151,6 +159,7 @@ class AppState extends ChangeNotifier {
       ..runsAway = notify;
     folded = {...((saved['folded'] as List?) ?? const []).cast<String>()};
     _mark = await phone.mark();
+    transfers.listen();
     phone.listen(
       check: (reason) async => link?.verify(moved: reason == 'moved'),
       open: _opened,
@@ -324,6 +333,7 @@ class AppState extends ChangeNotifier {
     link?.dispose();
     link = null;
     sessions = layout = power = null;
+    files = false;
     _island = [];
     _alerts.clear();
     updates.leave();
@@ -520,6 +530,7 @@ class AppState extends ChangeNotifier {
       if (link != current) return;
       layout = arrangement;
       notifyListeners();
+      files = (await current.ask('about'))['files'] == true;
       final state = await current.ask('shutdown');
       if (link != current) return;
       power = state;
@@ -566,6 +577,7 @@ class AppState extends ChangeNotifier {
     _away?.cancel();
     _offline?.cancel();
     updates.dispose();
+    transfers.dispose();
     unawaited(_menu.close());
     unawaited(_events?.cancel());
     link?.dispose();

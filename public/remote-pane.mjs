@@ -29,7 +29,7 @@ export function mountRemote(container, { request, post, toast, confirm }) {
   let traffic = null; const trafficPlace = make('div');
   const server = make('section', 'remote-section fold'), devices = make('section', 'remote-section fold'), pairing = make('div', 'settings-group remote-pairing fold');
   container.append(make('p', 'settings-pane-description', '在手机或 Mac 上查看和操作这台电脑上的 Claude 会话。电脑主动连到你的服务器，不开放任何端口；内容在两端之间加密，服务器看不到。'),
-    main, error, server, devices, make('p', 'settings-note', '配对过的设备可以给会话发消息、批准 Claude 的操作，等于能在这台电脑上执行命令。设备丢失时，请在这里移除它。它们不能把会话切换到“绕过权限”。'), trafficPlace);
+    main, error, server, devices, make('p', 'settings-note', '配对过的设备可以给会话发消息、批准 Claude 的操作，等于能在这台电脑上执行命令。设备丢失时，请在这里移除它，它会立即失去全部访问。它们不能把会话切换到“绕过权限”。没有配对的设备什么都访问不了。'), trafficPlace);
 
   // Signing in to the relay.
   const form = make('form', 'settings-group remote-login fold'), fields = {};
@@ -71,7 +71,10 @@ export function mountRemote(container, { request, post, toast, confirm }) {
   // Nothing of this shows before the first answer says what there is.
   for (const part of [server, devices, form, signedIn, pairing]) part.hidden = true;
   const list = make('div', 'settings-group fold'), add = button('配对新设备', 'button', () => pair());
-  devices.append(make('h4', 'settings-section-title', '手机和 Mac'), list, pairing);
+  const filesGroup = make('div', 'settings-group'), filesSwitch = make('button', 'switch'); filesSwitch.type = 'button'; filesSwitch.setAttribute('role', 'switch'); filesSwitch.setAttribute('aria-label', '访问文件');
+  filesSwitch.addEventListener('click', () => run({ action: 'files', on: !status.files }));
+  filesGroup.append(row('访问文件', '配对过的设备可以查看、下载这台电脑上的文件，也可以存入新文件。不会覆盖或删除已有的文件，传输全程加密。', filesSwitch).node);
+  devices.append(make('h4', 'settings-section-title', '手机和 Mac'), list, pairing, filesGroup);
   const picture = make('div', 'remote-qr'), left = make('p', 'settings-note'), copy = button('复制配对码', 'text-button', async () => { try { await navigator.clipboard.writeText(code.code); toast('配对码已复制，十分钟内有效'); } catch { fail('无法复制，请扫码。'); } });
   const steps = make('div', 'remote-steps'), guide = make('ol'); for (const text of ['在手机或 Mac 上打开 Plexus，登录同一个服务器和账号。', '手机点“扫码配对”，对准这个二维码。', 'Mac 点“输入配对码”，粘贴从这里复制的配对码。']) guide.append(make('li', '', text));
   const buttons = make('div', 'remote-actions'); buttons.append(copy, button('取消', 'button', () => run({ action: 'cancel-pairing' })));
@@ -108,7 +111,7 @@ export function mountRemote(container, { request, post, toast, confirm }) {
     list.replaceChildren(...status.devices.map(d => row(d.name, d.online ? '正在使用' : d.lastSeenAt ? `上次使用：${when(d.lastSeenAt)}` : `${when(d.addedAt)} 配对，还没有使用过`, button('移除', 'button danger', async () => {
       if (await confirm('移除“' + d.name + '”？', '它会立即断开，之后需要重新配对才能连接。', '移除')) await run({ action: 'remove-device', id: d.id }, '已移除'); })).node),
       row(status.devices.length ? '再加一台' : '还没有配对的设备', status.state === 'online' ? '会显示一个只能用一次的二维码，也可以复制成文字。' : '连上服务器后才能配对。', add).node);
-    pairing.hidden = !code; list.hidden = Boolean(code);
+    pairing.hidden = !code; list.hidden = Boolean(code); filesGroup.hidden = Boolean(code) || status.files === undefined; filesSwitch.setAttribute('aria-checked', String(status.files === true)); filesSwitch.disabled = busy;
     clearInterval(timer); if (code) { tick(); timer = setInterval(tick, 1000); }
   }
   // A Plexus that was updated but not restarted does not have the traffic yet; the rest works without it.

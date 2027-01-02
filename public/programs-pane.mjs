@@ -26,7 +26,7 @@ export function mountPrograms(container, { request, post, toast, confirm }) {
   function render(found) {
     windows.replaceChildren(...found.windows.map(w => { const name = title(w), busy = w.sessions.filter(s => s.busy).length; return row(w, name, [name === w.name ? '' : w.name, busy ? `${busy} 个会话还没有结束` : ''].filter(Boolean).join(' · '), '关闭', () => close(w, w.sessions)); }));
     if (!found.windows.length) windows.append(make('p', 'program-none', '没有打开的窗口'));
-    tray.replaceChildren(...found.tray.map(t => row(t, t.name, '', '退出', () => close(t)))); trayBox.hidden = !found.tray.length;
+    tray.replaceChildren(...found.tray.map(t => row(t, t.name, t.open ? '窗口开着，退出时会一起关闭' : '', '退出', () => close(t)))); trayBox.hidden = !found.tray.length;
   }
   async function load() { try { render(await request('/api/programs')); } catch (error) { toast(error.message); } }
   again.addEventListener('click', async () => { again.disabled = true; say(''); await load(); again.disabled = false; });

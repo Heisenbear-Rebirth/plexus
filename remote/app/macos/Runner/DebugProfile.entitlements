@@ -8,6 +8,9 @@
 	<!-- The one thing it may do: connect to the relay. Nothing can connect to it. -->
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Files that the user picks, drops on it or says where to keep; no others. -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
 	<!-- Debug builds run code that is compiled on the way, and talk to the tools. -->
 	<key>com.apple.security.cs.allow-jit</key>
 	<true/>

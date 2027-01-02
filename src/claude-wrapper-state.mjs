@@ -3,6 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { claudeQuotaEvent } from './quota-state.mjs';
 import { knownModel, selectedModelChanged } from './model-identity.mjs';
 
+// An older Claude would not start with an option that it does not know, or has no message box to read.
+export function knowsMessageBox(binary) {
+  const v = /claude-code-(\d+)\.(\d+)\.(\d+)/.exec(binary ?? '')?.slice(1).map(Number); if (!v) return false;
+  const [a, b, c] = v; return a > 2 || (a === 2 && (b > 1 || (b === 1 && c >= 355)));
+}
 export function launchOption(args, name) {
   const index = args.findIndex(arg => arg === name || arg.startsWith(name + '='));
   return index < 0 ? null : args[index] === name ? args[index + 1] ?? null : args[index].slice(name.length + 1);

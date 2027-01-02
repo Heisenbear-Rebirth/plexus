@@ -15,6 +15,7 @@ object PlexusEngine {
     fun get(context: Context): FlutterEngine = FlutterEngineCache.getInstance().get(ID) ?: FlutterEngine(context.applicationContext).also { engine ->
         FlutterEngineCache.getInstance().put(ID, engine)
         PhoneBridge.attach(context.applicationContext, engine)
+        FileBridge.attach(context.applicationContext, engine)
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
     }
 
@@ -23,6 +24,7 @@ object PlexusEngine {
         val engine = FlutterEngineCache.getInstance().get(ID) ?: return
         FlutterEngineCache.getInstance().remove(ID)
         PhoneBridge.detach()
+        FileBridge.detach()
         engine.destroy()
     }
 }

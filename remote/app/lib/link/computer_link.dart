@@ -225,6 +225,8 @@ class ComputerLink extends ChangeNotifier {
         final reply = _pending.remove(id);
         if (message['error'] case final String error) {
           reply?.completeError(LinkException(error));
+        } else if (message['data'] case final Uint8List data) {
+          reply?.complete({'data': data});
         } else {
           reply?.complete((message['result'] as Map?)?.cast<String, dynamic>() ?? {});
         }
@@ -265,12 +267,14 @@ class ComputerLink extends ChangeNotifier {
     }
   }
 
+  /// `data` in the input is a part of a file, which travels as it is.
   Future<Map<String, dynamic>> ask(String op, [Map<String, Object?> input = const {}]) {
     final channel = _channel;
     if (channel == null || state != LinkState.online) return Future.error(const LinkException('还没有连上电脑。'));
     final id = ++_next, reply = Completer<Map<String, dynamic>>();
     _pending[id] = reply;
-    channel.send({'id': id, 'op': op, ...input});
+    final data = input['data'];
+    data is Uint8List ? channel.send({'id': id, 'op': op, ...input}..remove('data'), data) : channel.send({'id': id, 'op': op, ...input});
     return reply.future.timeout(const Duration(seconds: 40), onTimeout: () {
       _pending.remove(id);
       throw const LinkException('电脑没有回应，请看会话里的实际结果。');

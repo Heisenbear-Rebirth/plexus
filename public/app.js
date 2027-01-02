@@ -5,6 +5,7 @@ import { setupRestartConfirmation } from './restart-confirmation.mjs';
 import { setupPeerSettings } from './peer-settings.mjs';
 import { mountRemote } from './remote-pane.mjs';
 import { countsAsWorking, setupBackgroundSettings } from './background-work.mjs';
+import { setupMessageBoxSettings } from './message-box-settings.mjs';
 import { clientApp } from './island-state.mjs';
 import { setupSessionHook } from './session-hook.mjs';
 import { setupMotion, revealPanel, syncTabIndicator } from './ui-state.mjs';
@@ -408,6 +409,7 @@ let monitoringBusy=false;
 const restartConfirmation = setupRestartConfirmation({ post, toast, confirm: confirmRemoval });
 const peerSettings = setupPeerSettings({ request, post, toast, getConfig: () => state.config, getSessions: () => state.sessions });
 const backgroundSettings = setupBackgroundSettings({ request, post, toast, getConfig: () => state.config });
+const messageBoxSettings = setupMessageBoxSettings({ request, post, toast, getConfig: () => state.config });
 const sessionHook = setupSessionHook({ post, toast, copy, getConfig: () => state.config });
 async function loadMonitoring(){if(state.closed||monitoringBusy||document.hidden)return;monitoringBusy=true;const restartRevision=restartConfirmation.revision();try{const result=await request('/api/monitoring',{signal:AbortSignal.timeout(8000)});if(state.closed)return;setServiceOnline(true);for(const sample of result.sessions){const s=state.sessions.find(s=>addressOf(s)===addressOf(sample.session));if(!s)continue;if((sample.policy?.revision||0)<(s.policy?.revision||0))sample.policy=s.policy;Object.assign(s,{monitoring:sample,policy:sample.policy,cycle:sample.cycle,lastCycle:sample.lastCycle,queueCount:sample.queueCount,queueState:sample.queueState});const value=state.editors.get(addressOf(s));if(value&&!value.editing&&!value.saver.running&&value.status!=='error'){value.draft=effective(s);value.saver.revision=s.policy?.revision||0;}}
     if(result.bootId && result.bootId!==state.config.bootId){const config=await request('/api/config');await refreshMaintenanceView(config.bootId);state.config=config;}
@@ -624,7 +626,7 @@ function showSettings(pane = lastPane, section = null) {
     if (pane === 'general') { renderAbout(); reading.push(loadStartup()); }
     if (pane === 'island') islandPane ||= mountIslandSettings($('pane-island'), islandBridge);
     if (pane === 'updates') { updatesPane ||= mountUpdates($('pane-updates'), updatesBridge); reading.push(updatesPane.visible(true)); }
-    if (pane === 'peer') reading.push(peerSettings.load(), backgroundSettings.load());
+    if (pane === 'peer') reading.push(peerSettings.load(), backgroundSettings.load(), messageBoxSettings.load());
     if (pane === 'remote') { remotePane ||= mountRemote($('pane-remote'), { request, post, toast, confirm: confirmRemoval }); reading.push(remotePane.load()); }
     // Loaded when it is opened: a service from before this page knew it must still serve the rest.
     if (pane === 'programs') reading.push(import('./programs-pane.mjs').then(({ mountPrograms }) => { programsPane ||= mountPrograms($('pane-programs'), { request, post, toast, confirm: ask => confirmRemoval(ask.title, ask.message, ask.action) }); return programsPane.load(); }).catch(() => toast('这一页要在重新启动 Plexus 后才能使用。')));

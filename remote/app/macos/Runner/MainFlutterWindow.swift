@@ -17,6 +17,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     contentViewController = PaneController(flutter)
     RegisterGeneratedPlugins(registry: flutter)
     MacBridge.shared.attach(flutter, window: self)
+    FileBridge.shared.attach(flutter)
 
     title = "Plexus"
     titleVisibility = .hidden
@@ -87,7 +88,7 @@ final class PaneController: NSViewController {
   required init?(coder: NSCoder) { fatalError("not in a nib") }
 
   override func loadView() {
-    let material = NSVisualEffectView()
+    let material = DropView()
     material.material = .sidebar
     material.blendingMode = .behindWindow
     material.state = .followsWindowActiveState
