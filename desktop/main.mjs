@@ -293,7 +293,7 @@ ipcMain.handle('startup:set', (event, on) => fromMain(event) ? startup.set(on ==
 
 // ——— Turning the computer off ———
 // The service decides when (src/shutdown.mjs). This app shows the countdown
-// above everything else, closes the connected apps and quits itself; a small
+// above everything else, closes all programs and quits itself; a small
 // script outlives it and turns the computer off. For tests, PLEXUS_SHUTDOWN_ONLY
 // (process ids) limits what is closed, and PLEXUS_SHUTDOWN_DRYRUN names a file
 // to write instead of turning anything off.
@@ -314,8 +314,9 @@ const powerPopup = {
   },
   hide() { const win = powerWindow; powerWindow = null; if (win && !win.isDestroyed()) win.destroy(); },
 };
-function closeConnectedApps(onLine) {
-  const child = powerShell('close-apps.ps1', ['-Apps', CLOSE_APPS.join('|'), ...(process.env.PLEXUS_SHUTDOWN_ONLY ? ['-Only', process.env.PLEXUS_SHUTDOWN_ONLY] : [])]);
+function closePrograms(onLine, first) {
+  const mine = app.getAppMetrics().map(m => m.pid).join(',');
+  const child = powerShell('close-apps.ps1', ['-Whole', CLOSE_APPS.join('|'), '-Not', mine, ...(first.length ? ['-Quit', first.join('|')] : []), ...(process.env.PLEXUS_SHUTDOWN_ONLY ? ['-Only', process.env.PLEXUS_SHUTDOWN_ONLY] : [])]);
   let rest = '', ended = false;
   child.stdout.setEncoding('utf8'); child.stdout.on('data', text => {
     const lines = (rest + text).split(/\r?\n/); rest = lines.pop();
@@ -331,7 +332,7 @@ async function leaveAndPowerOff() {
 }
 function setupPower() {
   powerApp = createShutdown({
-    call: async input => serviceCall(await connection(root), '/api/shutdown/desktop', input, 40_000), popup: powerPopup, closeApps: closeConnectedApps, leave: leaveAndPowerOff,
+    call: async input => serviceCall(await connection(root), '/api/shutdown/desktop', input, 40_000), popup: powerPopup, closeApps: closePrograms, leave: leaveAndPowerOff,
     onState: next => { const before = power; power = next; if (tray && (before?.afterWork !== next.afterWork || before?.phase !== next.phase)) buildTray(); },
   });
   powerApp.start();

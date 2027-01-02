@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../link/computer_link.dart';
 import '../session_model.dart';
+import 'desk.dart';
 import 'motion.dart';
+import 'programs_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -132,7 +134,7 @@ class PowerSheet extends StatelessWidget {
               ? '电脑上的 Plexus 版本较旧，更新后才能从这里关机。'
               : power['available'] != true
               ? '电脑上的 Plexus 桌面应用没有运行，无法显示关机提示，所以不能关机。'
-              : '关机前会先正常退出 VS Code、ChatGPT、Antigravity、Grok Build 和 Plexus，不强制结束。有应用退不出来就不关机，并在这里告诉你。',
+              : '关机前会像点关闭按钮那样关闭所有打开的程序，不强制结束。有程序没关掉就不关机，并在这里告诉你。',
           children: [
             GroupRow(
               title: '任务全部结束后关机',
@@ -143,6 +145,15 @@ class PowerSheet extends StatelessWidget {
             if (off || power == null) GroupRow(title: '现在关机', color: ready ? c.errorText : c.quiet, onTap: ready ? () => _now(context, busy) : null) else GroupRow(title: '不关机了', color: c.plexus, onTap: online && power['phase'] != 'leaving' ? () => actOnPower(context, app, {'action': 'cancel'}) : null),
           ],
         ),
+        const SizedBox(height: 16),
+        Group(children: [
+          GroupRow(
+            title: '电脑上的程序',
+            detail: '选择关机前先退出哪些托盘程序',
+            chevron: true,
+            onTap: online ? () => openPage<void>(context, ProgramsPage(link: app.link!)) : null,
+          ),
+        ]),
       ]);
     },
   );

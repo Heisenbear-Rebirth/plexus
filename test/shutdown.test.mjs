@@ -33,7 +33,7 @@ test('the switch waits for all work, counts down on the computer, and is used on
   await x.pass(15e3); assert.deepEqual([s.phase, s.source], ['opening', 'work']); await s.desktop({ shown: true }); assert.deepEqual([s.phase, s.status().left], ['asking', 60e3]);
   x.set(x.at('running')); await x.pass(5e3); assert.deepEqual([s.phase, s.afterWork], ['off', true], 'work has begun again: it waits on');
   x.set(x.at('idle')); await x.pass(130e3); await s.desktop({ shown: true }); await x.pass(55e3); assert.equal(s.phase, 'asking'); await x.pass(5e3); assert.equal(s.phase, 'closing');
-  await s.desktop({ apps: [{ app: 'Code', state: 'closing' }, { app: 'Notepad', state: 'closing' }] }); assert.deepEqual(s.status().apps, [{ name: 'VS Code', state: 'closing' }]);
+  await s.desktop({ apps: [{ app: 'Code', state: 'closing' }, { app: 'notepad', name: '记事本', state: 'closing' }, { state: 'x' }] }); assert.deepEqual(s.status().apps, [{ name: 'VS Code', state: 'closing' }, { name: '记事本', state: 'closing' }]);
   assert.equal((await s.desktop({ closed: true })).go, true); assert.deepEqual([s.phase, s.afterWork, x.kept.shutdown.afterWork], ['leaving', false, false]); assert.throws(() => s.perform({ action: 'cancel' }), /来不及/);
 });
 

@@ -756,6 +756,7 @@ dialog[open]::backdrop { opacity: 1; }
 .icon-remote { background: linear-gradient(180deg, #5ac8fa, #1f8fe0); }
 .icon-connection { background: linear-gradient(180deg, #ffb340, #f08a00); }
 .icon-general { background: linear-gradient(180deg, #a1a1a6, #7c7c80); }
+.icon-programs { background: linear-gradient(180deg, #5bb8d9, #2f8fb8); }
 .icon-power { background: linear-gradient(180deg, #ff7a70, #e0453a); }
 .icon-updates { background: linear-gradient(180deg, #7d7aff, #5856d6); }
 .settings-icon svg .icon-stroke { fill: none; }
@@ -800,6 +801,14 @@ dialog[open]::backdrop { opacity: 1; }
 .settings-group + .settings-group { margin-top: 10px; }
 .settings-section-title + .settings-group.fold[hidden] + .settings-group { margin-top: 0; }
 .settings-group .setting-row { padding: 11px 0; }
+.program-section { margin-top: 26px; }
+.program-heading { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 8px; }
+.program-none { margin: 0; padding: 14px 0; color: var(--muted); font-size: .875rem; }
+.program-list .setting-row { gap: 12px; justify-content: flex-start; }
+.program-list .setting-row > div { flex: 1; min-width: 0; }
+.program-list strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.program-icon { width: 24px; height: 24px; flex: none; border-radius: 6px; }
+.program-icon img { display: block; width: 24px; height: 24px; }
 .settings-group > :last-child { box-shadow: none; }
 .remote-section { margin-top: 18px; }
 .remote-section .settings-group + .settings-group { margin-top: 10px; }

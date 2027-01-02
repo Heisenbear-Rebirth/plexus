@@ -121,6 +121,8 @@ class FakeLink extends ComputerLink {
   late List<dynamic> items;
   final List<(String, Json)> calls = [];
   LinkException? failure;
+  Json programs = {'windows': <Json>[], 'tray': <Json>[], 'icons': <String, dynamic>{}};
+  List<Json> closing = [];
 
   /// What the computer answers to `alerts`; null for one that does not know it.
   Json? alerts = {'mark': 'r:0', 'missed': <Json>[], 'island': <Json>[]};
@@ -189,7 +191,7 @@ class FakeLink extends ComputerLink {
     // These two belong to the request itself; the computer would hang up.
     if (input.containsKey('id') || input.containsKey('op')) throw StateError('$op: a field has the name of the request’s own');
     calls.add((op, input));
-    if (failure != null && (op == 'act' || op == 'wake')) throw failure!;
+    if (failure != null && const {'act', 'wake', 'programs'}.contains(op)) throw failure!;
     if (op == 'alerts' && alerts == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     if (['layout', 'group-save', 'group-remove', 'group-order', 'restart'].contains(op) && layout == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     if (op == 'update-part') onPart?.call(input['offset']! as int);
@@ -197,6 +199,8 @@ class FakeLink extends ComputerLink {
     if (op == 'shutdown' && power == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     if (op == 'traffic' && traffic == null) throw const LinkException('这个应用的版本较新，请先更新电脑上的 Plexus。');
     return switch (op) {
+      'programs' => programs,
+      'programs-close' => {'results': closing},
       'traffic' => traffic!(input),
       'shutdown' => power!,
       'mail' => _mail(input),

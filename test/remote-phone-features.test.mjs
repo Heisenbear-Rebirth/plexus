@@ -64,6 +64,15 @@ test('a phone reads the messages between sessions and decides about one that wai
   await ask('mail-close'); send(store, a, b, '没人看'); await tick(); assert.equal(news(), 1); await ask('mail'); await ask('rest'); send(store, a, b, '手机收起来了'); await tick(); assert.equal(news(), 1);
 });
 
+test('a phone sees the programs of the computer and closes what it was shown', async t => {
+  const asked = [], programs = { list: async input => { asked.push(['list', input]); return { windows: [] }; }, close: async input => { asked.push(['close', input]); return { results: [] }; }, choose: input => { asked.push(['choose', input]); return { first: input.on }; } };
+  const { ask, directory } = await setup(t, { programs });
+  await ask('programs', { known: ['a'], command: 'x' }); await ask('programs-close', { ids: ['1'], despite: true, path: 'C:\\' }); assert.deepEqual((await ask('programs-first', { program: '2', on: true })).result, { first: true });
+  assert.deepEqual(asked, [['list', { icons: true, known: ['a'] }], ['close', { ids: ['1'], despite: true }], ['choose', { id: '2', on: true }]], 'nothing else gets through');
+  assert.match(await readFile(join(directory, '.plexus', 'remote', 'audit.jsonl'), 'utf8'), /"programs-close"/);
+  const without = await setup(t); assert.match((await without.ask('programs')).error, /不能管理程序/);
+});
+
 test('a phone opens a session it looks at in VS Code, and only one that is closed', async t => {
   const woken = [], waker = { wake: async session => { woken.push(session); return { window: 2 }; } };
   const { known: [a, , c], ask, directory, service } = await setup(t, { waker });

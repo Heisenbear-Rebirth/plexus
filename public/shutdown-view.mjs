@@ -2,7 +2,7 @@
 // computer off. The service adds it to every status it gives out.
 const SOURCES = { work: '所有任务都已结束。', phone: '配对过的设备发来了关机请求。', computer: '你在电脑上选择了关机。' };
 export function shutdownView(s) {
-  const open = s.apps.filter(a => !['closed', 'background'].includes(a.state)).map(a => a.name);
+  const open = s.apps.filter(a => !['closed', 'background', 'system'].includes(a.state)).map(a => a.name);
   switch (s.phase) {
     case 'opening': return { title: '准备关机', detail: '正在电脑上显示提示…' };
     case 'asking': return { title: '电脑即将关机', detail: SOURCES[s.source] ?? '' };

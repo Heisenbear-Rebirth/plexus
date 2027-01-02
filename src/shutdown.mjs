@@ -4,7 +4,7 @@ import { shutdownView } from '../public/shutdown-view.mjs';
 
 // Turning the computer off, on request or once every session has finished its
 // work. The service decides when; the Plexus desktop app shows the countdown,
-// closes the connected apps the normal way and turns the computer off. Nothing
+// closes all programs the normal way and turns the computer off. Nothing
 // happens without that countdown on the screen, and it can always be stopped.
 const KEY = 'shutdown', ASK_MS = 60_000, QUIET_MS = 120_000, LOOK_MS = 5000, OPEN_MS = 25_000, DESKTOP_MS = 45_000, LEAVE_MS = 75_000, STALE_MS = 10 * 60_000;
 const WHY = { attention: '等你处理', maintaining: '正在整理上下文', running: '工作中', quota: '等待额度恢复', unknown: '状态未知' };
@@ -25,8 +25,8 @@ export function unfinished(samples, pending = [], now = Date.now()) {
 }
 
 export class Shutdown {
-  constructor({ store, samples = () => [], pending = () => [], onChange = () => {}, now = Date.now, bootedAt = Date.now() - uptime() * 1000, askMs = ASK_MS, quietMs = QUIET_MS }) {
-    Object.assign(this, { store, samples, pending, onChange, now, bootedAt, askMs, quietMs });
+  constructor({ store, samples = () => [], pending = () => [], first = () => [], onChange = () => {}, now = Date.now, bootedAt = Date.now() - uptime() * 1000, askMs = ASK_MS, quietMs = QUIET_MS }) {
+    Object.assign(this, { store, samples, pending, first, onChange, now, bootedAt, askMs, quietMs });
     this.phase = 'off'; this.source = null; this.deadline = null; this.apps = []; this.result = null; this.quietSince = null; this.busy = []; this.revision = 1; this.desktopAt = -Infinity; this.waiting = new Set();
     // The switch belongs to this run of Windows: after a restart it is off.
     const saved = store.getSetting(KEY); this.afterWork = saved?.afterWork === true && Math.abs(saved.bootedAt - bootedAt) < 120_000;
@@ -88,8 +88,8 @@ export class Shutdown {
   async desktop({ revision = null, shown, apps, blocked, closed } = {}, waitMs = 25_000) {
     this.desktopAt = this.now();
     if (shown === true && this.phase === 'opening') { this.phase = 'asking'; this.deadline = this.now() + this.askMs; this.changed(); }
-    if (Array.isArray(apps) && this.phase === 'closing') { this.apps = apps.filter(a => Object.hasOwn(APPS, a?.app)).map(a => ({ name: APPS[a.app], state: String(a.state).slice(0, 20) })); this.changed(); }
-    if (Array.isArray(blocked) && ['closing', 'leaving'].includes(this.phase)) this.stop(blocked.length ? `${blocked.map(name => APPS[name] ?? '有应用').join('、')} 没有退出，可能在等你保存文件或确认，所以没有关机。` : '有应用没能正常退出，所以没有关机。');
+    if (Array.isArray(apps) && this.phase === 'closing') { this.names = new Map(apps.filter(a => typeof a?.app === 'string').slice(0, 100).map(a => [a.app, APPS[a.app] ?? (String(a.name || a.app).slice(0, 60))])); this.apps = apps.filter(a => this.names.has(a?.app)).map(a => ({ name: this.names.get(a.app), state: String(a.state).slice(0, 20) })); this.changed(); }
+    if (Array.isArray(blocked) && ['closing', 'leaving'].includes(this.phase)) this.stop(blocked.length ? `${blocked.map(name => this.names?.get(name) ?? APPS[name] ?? '有应用').join('、')} 没有退出，可能在等你保存文件或确认，所以没有关机。` : '有应用没能正常退出，所以没有关机。');
     if (closed === true) {
       if (this.phase !== 'closing') return { ...this.status(), revision: this.revision, go: false };
       // The switch goes off before anything else can fail.
@@ -97,6 +97,6 @@ export class Shutdown {
     }
     if (revision === this.revision) await new Promise(resolve => { const done = () => { clearTimeout(timer); this.waiting.delete(done); resolve(); }, timer = setTimeout(done, waitMs); this.waiting.add(done); });
     this.desktopAt = this.now();
-    return { ...this.status(), revision: this.revision };
+    return { ...this.status(), revision: this.revision, first: this.first() };
   }
 }

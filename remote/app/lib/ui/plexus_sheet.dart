@@ -8,6 +8,7 @@ import 'icons.dart';
 import 'mail_page.dart';
 import 'maintenance.dart';
 import 'motion.dart';
+import 'programs_page.dart';
 import 'theme.dart';
 import 'thresholds.dart';
 import 'widgets.dart';
@@ -35,6 +36,28 @@ class _PlexusSheetState extends State<PlexusSheet> {
       await widget.model.plexus(op, input);
     } on LinkException catch (e) {
       if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// The window goes with everything in it; a single tab cannot be closed from outside.
+  Future<void> _closeWindow() async {
+    final link = widget.model.link;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final windows = ((await readPrograms(link))['windows'] as List).cast<Json>().where((w) => ((w['sessions'] as List?) ?? const []).any((s) => (s as Map)['id'] == widget.model.id)).toList();
+      if (windows.length != 1) throw const LinkException('认不出它在哪个窗口里。请到“关机 → 电脑上的程序”里选择。');
+      if (!mounted) return;
+      final left = await closeWindows(context, link, windows);
+      if (!mounted || left == null) return;
+      if (left.isEmpty) return Navigator.of(context).pop();
+      _error = left;
+    } on LinkException catch (e) {
+      _error = e.message;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -119,6 +142,7 @@ class _PlexusSheetState extends State<PlexusSheet> {
           children: [
             GroupRow(title: '通信记录', detail: '这个会话与其他会话互发的消息', chevron: true, onTap: () => openPage<void>(context, MailPage(link: widget.model.link, session: widget.model.id, name: widget.name), above: true)),
             if (waiting > held) GroupRow(title: '等待送达的消息', trailing: Text('${waiting - held}', style: c.body.copyWith(color: c.quiet))),
+            if (s['mode'] == 'live') GroupRow(title: '关闭它的 VS Code 窗口', detail: '之后可以再从这里打开', color: c.errorText, onTap: _busy || !online ? null : _closeWindow),
           ],
         ),
       ]);

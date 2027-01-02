@@ -14,9 +14,9 @@ export class PhoneApi {
   // `sessions()` lists the sessions; `open(id)` gives what a SessionView needs;
   // `maintenance` holds Plexus's own actions.
   // `arrangement` holds the directories and the user's groups, `mail` the messages
-  // between sessions, `release` the phone app that came with this Plexus, `power` turns the computer off,
+  // between sessions, `release` the phone app that came with this Plexus, `power` turns the computer off, `programs` closes what runs on it,
   // `traffic` knows how much all this sends, `kind` hears what a device is.
-  constructor({ sessions, open, maintenance, about, alerts, arrangement, mail, release, power, traffic, kind }) { Object.assign(this, { sessions, open, maintenance, about, alerts, arrangement, mail, release, power, traffic, kind }); this.views = new Map(); this.phones = new Set(); }
+  constructor({ sessions, open, maintenance, about, alerts, arrangement, mail, release, power, programs, traffic, kind }) { Object.assign(this, { sessions, open, maintenance, about, alerts, arrangement, mail, release, power, programs, traffic, kind }); this.views = new Map(); this.phones = new Set(); }
   connect({ device, send, close }) { const phone = new PhoneConnection(this, { device, send, close }); this.phones.add(phone); return phone; }
   view(id) {
     let view = this.views.get(id);
@@ -91,6 +91,11 @@ const OPERATIONS = {
   'mail-decide'({ message, action }) { return this.api.maintenance.mail(String(message), action, this.device); },
   // Turning the computer off, now or once all work is done; without an action, how things stand.
   shutdown({ action, enabled }) { if (!this.api.power) throw new Error('这台电脑不能远程关机。'); return action === undefined ? this.api.power.status() : this.api.power.perform({ action, enabled }, this.device); },
+  // The programs on the computer: what runs, closing windows the normal way, and
+  // what of the tray ends before a shutdown. Only what was listed can be named.
+  programs({ known }) { if (!this.api.programs) throw new Error('这台电脑不能管理程序。'); return this.api.programs.list({ icons: true, known }); },
+  'programs-close'({ ids, despite }) { if (!this.api.programs) throw new Error('这台电脑不能管理程序。'); return this.api.programs.close({ ids, despite }, this.device); },
+  'programs-first'({ program, on }) { if (!this.api.programs) throw new Error('这台电脑不能管理程序。'); return this.api.programs.choose({ id: program, on }); },
   // The newest phone app this computer has, and the parts of it; or which Mac app there is.
   async update({ platform }) { await this.api.kind(this.device, platform === 'mac' ? 'mac' : 'android'); return platform === 'mac' ? this.api.release.mac() : await this.api.release.offer() ?? {}; },
   async 'update-part'({ sha256, offset }) { return { data: await this.api.release.part(sha256, offset) }; },

@@ -46,7 +46,7 @@ export async function openLive(id, makeRuntime = session => new ClaudeRuntime(se
 }
 
 // Joins remote control to the running Plexus service.
-export async function createRemote({ root, version, store, service, monitor, controller, publish, groups = new ProjectGroups(store), shutdown = null, samples = () => [], backgroundWorking = async () => true, options = {} }) {
+export async function createRemote({ root, version, store, service, monitor, controller, publish, groups = new ProjectGroups(store), shutdown = null, programs = null, samples = () => [], backgroundWorking = async () => true, options = {} }) {
   const settings = await new RemoteStore(join(root, '.plexus', 'remote')).load();
   const snapshots = () => store.snapshotList().filter(s => s.session?.client === 'claude');
   const thresholds = session => { const own = store.getPolicy(session), usual = POLICY_DEFAULTS[session.client]; return { soft: own?.softPercent ?? usual?.softPercent ?? 50, hard: own?.hardPercent ?? usual?.hardPercent ?? 80, revision: own?.revision ?? 0 }; };
@@ -86,9 +86,11 @@ export async function createRemote({ root, version, store, service, monitor, con
   const mail = new Mail({ store, drain: key => service.mailbox.drain(key), onChange: id => { publish('message', { id }); api.changed(); } });
   const power = shutdown && { status: () => shutdown.status(), // What it is by then: the phone has heard of later changes already.
     async perform(input, device) { shutdown.perform(input, 'phone'); await record('shutdown-' + input.action, device, null); return shutdown.status(); } };
+  const running = programs && { list: input => programs.list(input), choose: input => programs.choose(input),
+    async close(input, device) { await record('programs-close', device, null); return programs.close(input); } };
   const traffic = new Traffic({ store, kindOf: id => settings.kindOf(id) });
   const api = new PhoneApi({
-    sessions, arrangement, mail, power, traffic, kind: (device, kind) => settings.setKind(device.id, kind), release: new PhoneRelease(options.phoneFolder ?? PHONE_FOLDER),
+    sessions, arrangement, mail, power, programs: running, traffic, kind: (device, kind) => settings.setKind(device.id, kind), release: new PhoneRelease(options.phoneFolder ?? PHONE_FOLDER),
     alerts: { since: mark => alerts.since(mark), mark: n => alerts.mark(n), want: async (device, on) => { await settings.setAlerts(device.id, on); if (on && !alerts.states) await alerts.check(); } },
     about: () => ({ computer: host.name, plexus: version, modes: REMOTE_MODES }),
     open: id => ({ transcript: async () => (await service.adapters.claude.find(id))?.transcriptPath ?? null, statImpl: async file => (await stat(file)).size,

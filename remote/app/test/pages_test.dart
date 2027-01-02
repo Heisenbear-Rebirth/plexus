@@ -295,6 +295,26 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('the window of a session is closed from its menu, with all that is in it', (tester) async {
+    final link = await openSession(tester, status: {'connected': true}), id = session('main', 'working')['id'];
+    link
+      ..programs = {'windows': [{'id': 'w', 'name': 'Visual Studio Code', 'title': 'api - Visual Studio Code', 'icon': null, 'sessions': [{'id': id, 'name': 'main', 'busy': false}, {'id': 'x', 'name': '评审', 'busy': false}]}], 'tray': <Json>[], 'icons': <String, dynamic>{}}
+      ..closing = [{'id': 'w', 'name': 'api', 'state': 'closed'}];
+    await tester.tap(find.byTooltip('Plexus'));
+    await settle(tester);
+    await tester.scrollUntilVisible(find.text('关闭它的 VS Code 窗口'), 200, scrollable: find.byType(Scrollable).last);
+    await settle(tester);
+    await tester.tap(find.text('关闭它的 VS Code 窗口'));
+    await settle(tester);
+    expect(find.text('“main”、“评审”会一起关闭，之后可以再从这里打开。'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await settle(tester);
+    expect(link.calls.last.$2['ids'], ['w']);
+    expect(find.text('关闭它的 VS Code 窗口'), findsNothing);
+    link.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a closed session is opened on the computer, and then written to', (tester) async {
     final link = await openSession(tester, status: {'mode': 'offline', 'canAct': false});
     expect((find.byType(TextField).evaluate().length, find.textContaining('没有在电脑上打开').evaluate().length), (0, 1));

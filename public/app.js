@@ -590,10 +590,10 @@ const promptEditor = setupPromptEditor({ request, post, toast });
 
 // ——— Settings: one sheet, a tree of pages on the left, like System Settings ———
 // The island page exists only in the desktop app, which provides its bridge.
-const PANE_TITLES = { general: '通用', island: '灵动岛', prompts: '提示词', peer: '通信', remote: '远程控制', connection: '连接', updates: '软件更新', power: '关机' };
+const PANE_TITLES = { general: '通用', island: '灵动岛', prompts: '提示词', peer: '通信', remote: '远程控制', connection: '连接', updates: '软件更新', programs: '程序', power: '关机' };
 const islandBridge = window.plexusIslandSettings || null, updatesBridge = window.plexusUpdates || null;
 const startupBridge = window.plexusStartup || null;
-let islandPane = null, updatesPane = null, remotePane = null, powerPane = null, settingsPane = null, lastPane = 'general';
+let islandPane = null, updatesPane = null, remotePane = null, powerPane = null, programsPane = null, settingsPane = null, lastPane = 'general';
 for (const node of document.querySelectorAll('#settings-tree [data-desktop-only]')) node.hidden = !islandBridge;
 for (const node of document.querySelectorAll('#settings-tree [data-updates-only]')) node.hidden = !updatesBridge;
 function renderAbout() { $('about-root').textContent = state.config?.installationDirectory ? 'Plexus 目录：' + state.config.installationDirectory : ''; }
@@ -627,6 +627,7 @@ function showSettings(pane = lastPane, section = null) {
     if (pane === 'peer') reading.push(peerSettings.load(), backgroundSettings.load());
     if (pane === 'remote') { remotePane ||= mountRemote($('pane-remote'), { request, post, toast, confirm: confirmRemoval }); reading.push(remotePane.load()); }
     // Loaded when it is opened: a service from before this page knew it must still serve the rest.
+    if (pane === 'programs') reading.push(import('./programs-pane.mjs').then(({ mountPrograms }) => { programsPane ||= mountPrograms($('pane-programs'), { request, post, toast, confirm: ask => confirmRemoval(ask.title, ask.message, ask.action) }); return programsPane.load(); }).catch(() => toast('这一页要在重新启动 Plexus 后才能使用。')));
     if (pane === 'power') reading.push(import('./power-pane.mjs').then(({ mountPower }) => { powerPane ||= mountPower($('pane-power'), { request, post, toast }); return powerPane.load(); }).catch(() => toast('这一页要在重新启动 Plexus 后才能使用。')));
     if (pane === 'connection') for (const client of ['grok', 'antigravity']) { clientSetups[client] = null; renderSetup(client); reading.push(loadSetup(client)); }
     if (fresh) dialog.showModal();
