@@ -2,18 +2,11 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { keyPair } from './noise.mjs';
+import { replaceFile } from '../replace-file.mjs';
 
 // This computer's remote-control settings: its own key, the relay login and the
 // paired phones. The file stays in the data directory, like connection.json.
 const AUDIT_LIMIT = 2 * 1024 * 1024;
-// A virus scanner may hold on to the file that was just written for a moment.
-async function replace(from, to) {
-  for (let wait = 10; ; wait *= 2) {
-    try { return await rename(from, to); }
-    catch (error) { if (wait > 160 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error; }
-    await new Promise(done => setTimeout(done, wait));
-  }
-}
 export const hostId = publicKey => createHash('sha256').update(publicKey).digest('base64url');
 
 export class RemoteStore {
@@ -31,7 +24,7 @@ export class RemoteStore {
     const content = JSON.stringify({ enabled: this.enabled, relay: this.relay, identity: this.identity?.private.toString('base64') ?? null, devices: this.devices }, null, 2) + '\n';
     this.writing = this.writing.catch(() => {}).then(async () => {
       await mkdir(this.directory, { recursive: true });
-      await writeFile(this.file + '.tmp', content, { encoding: 'utf8', mode: 0o600 }); await replace(this.file + '.tmp', this.file);
+      await writeFile(this.file + '.tmp', content, { encoding: 'utf8', mode: 0o600 }); await replaceFile(this.file + '.tmp', this.file);
     });
     return this.writing;
   }

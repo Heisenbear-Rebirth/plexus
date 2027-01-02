@@ -29,13 +29,25 @@ flutter build apk --release --split-per-abi --target-platform android-arm64
 
 由 GitHub 构建，不需要自己有 Mac：把应用代码的改动推送到 `mac-app` 分支，或手动运行 [Mac app](../../.github/workflows/mac-app.yml) 流程后，产物里的 `Plexus-Mac-*.dmg` 就是安装文件。流程里没有密钥，应用用临时签名，所以没有苹果公证。应用只有 Apple 芯片的版本，开启沙盒和强化运行时，权限写在 `macos/Runner/Release.entitlements`。
 
-同一个流程还会在构建机上使用它，三项并行，都用真实的中继和 `tool/demo-computer.mjs`（一台虚构的电脑）：
+同一个流程还会在构建机上使用它，四项并行，都用真实的中继和 `tool/demo-computer.mjs`（一台虚构的电脑）：
 
 - `tool/mac-try.sh`：用鼠标和键盘走一遍登录、配对、发送、批准、设置、拼音输入、灵动岛、全屏、关窗和退出，确认它不抢焦点、不挡别的应用，并留下截图。
 - `tool/mac-measure.sh`：在同一台机器上与上一个版本对比 CPU、内存和唤醒次数。
 - `tool/mac-later.sh`：关窗很久以后提醒是否及时，以及升级时的钥匙串询问。
 
-发布时在仓库根目录运行 `node scripts/pack-phone-app.mjs --mac`，把版本号写进 `phone/mac.json`，配对过的 Mac 会提示有新版本。
+- `tool/mac-update.sh`：让应用从虚构的电脑下载并安装新版。没点“更新”时不下载，被改动过的和更旧的包都被拒绝，装好后只剩新版在运行，也没有留下临时文件。
+
+### 应用自己的更新
+
+`macos/Updater/main.swift` 是应用里的一个 XPC 服务，由 `tool/mac-package.sh` 编译并放进应用。应用在沙盒里，不能替换自己，所以由它来做，而且只做这一件事：
+
+- 只有 Plexus 应用能启动它，别的程序连不上。
+- 它只收一个已打开的文件和签名。要替换哪个应用、信任哪把公钥、应用标识是什么，都写在它自己里面。
+- 依次核对 Ed25519 签名、应用内部的代码签名、应用标识，以及编号是否更大，再一步交换新旧两个应用。应用不属于当前用户或位置不可写时拒绝，不会要求管理员密码。
+
+不用 Sparkle：应用没有开发者签名，它的安装程序就分不清是谁在指挥它（2026 年 12 月的 GHSA-x8vx-9cjg-vr2f 和 GHSA-rw5q-p75w-q253）。
+
+发布时从流程的产物里取 `Plexus-Mac-<版本>.zip`，在仓库根目录运行 `node scripts/pack-phone-app.mjs --mac <所在目录>`。它用 `.plexus/mac-key/update-key.pem` 签名，写进 `phone/`，配对过的 Mac 就会提示有新版本。私钥只留在本机，不进仓库，也不交给 GitHub；丢了它，已安装的应用就只能手动更新。
 
 本机也可以预览 Mac 的样子：`flutter test test/desk_test.dart`，设置 `PLEXUS_SHOTS` 后会生成图片。图标由 `npx electron scripts/make-icons.mjs mac`（在 `desktop/` 里运行）从 `public/logo.svg` 生成。
 

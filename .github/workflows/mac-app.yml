@@ -6,6 +6,8 @@ on:
     branches: [mac-app] # main only gets what has passed here
     paths: ['remote/app/lib/**', 'remote/app/macos/**', 'remote/app/tool/**', 'remote/app/pubspec.*', '.github/workflows/mac-app.yml']
   workflow_dispatch:
+    inputs:
+      what: { description: 'Only one of try, measure, later, update', default: '' }
 permissions:
   contents: read
 concurrency:
@@ -15,7 +17,7 @@ concurrency:
 env:
   FLUTTER_VERSION: 3.38.9
   # What the measurements are compared with.
-  EARLIER: https://github.com/Heisenbear-Rebirth/plexus/releases/download/v0.15.0/Plexus-Mac-0.7.0.dmg
+  EARLIER: https://github.com/Heisenbear-Rebirth/plexus/releases/download/v0.16.0/Plexus-Mac-0.8.0.dmg
 
 jobs:
   build:
@@ -31,7 +33,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: mac
-          key: mac-app-${{ env.FLUTTER_VERSION }}-${{ hashFiles('remote/app/lib/**', 'remote/app/macos/**', 'remote/app/pubspec.*', '.github/workflows/mac-app.yml') }}
+          key: mac-app-${{ env.FLUTTER_VERSION }}-${{ hashFiles('remote/app/lib/**', 'remote/app/macos/**', 'remote/app/pubspec.*', 'remote/app/tool/mac-package.sh', '.github/workflows/mac-app.yml') }}
 
       - name: Flutter
         if: steps.built.outputs.cache-hit != 'true'
@@ -52,13 +54,13 @@ jobs:
         run: |
           disk="$RUNNER_TEMP/disk"; mkdir -p "$disk" mac
           ditto --arch arm64 remote/app/build/macos/Build/Products/Release/Plexus.app "$disk/Plexus.app"
-          codesign --force --options runtime --sign - "$disk"/Plexus.app/Contents/Frameworks/*
-          codesign --force --options runtime --entitlements remote/app/macos/Runner/Release.entitlements --sign - "$disk/Plexus.app"
-          codesign --verify --deep --strict "$disk/Plexus.app"; du -sh "$disk/Plexus.app"
-          ln -s /Applications "$disk/Applications"
+          bash remote/app/tool/mac-package.sh "$disk/Plexus.app"; du -sh "$disk/Plexus.app"
           version=$(defaults read "$disk/Plexus.app/Contents/Info" CFBundleShortVersionString)
+          # The disk image is for the first time, the archive for the app's own updates.
+          ditto -c -k --keepParent "$disk/Plexus.app" "mac/Plexus-Mac-$version.zip"
+          ln -s /Applications "$disk/Applications"
           hdiutil create -quiet -volname Plexus -srcfolder "$disk" -fs HFS+ -format ULFO "mac/Plexus-Mac-$version.dmg"
-          shasum -a 256 mac/*.dmg; ls -l mac
+          shasum -a 256 mac/*; ls -l mac
 
       - uses: actions/cache/save@v4
         if: steps.built.outputs.cache-hit != 'true'
@@ -79,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [try, measure, later]
+        what: ${{ fromJSON(inputs.what && format('["{0}"]', inputs.what) || '["try", "measure", "later", "update"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -97,7 +99,7 @@ jobs:
         run: |
           open_disk() { hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/$2" "$1"; cp -R "$RUNNER_TEMP/$2/Plexus.app" "$RUNNER_TEMP/$2.app"; }
           open_disk mac/*.dmg new
-          if [ "${{ matrix.what }}" = try ]; then bash remote/app/tool/mac-try.sh "$RUNNER_TEMP/new.app" "$RUNNER_TEMP/out"; exit; fi
+          case "${{ matrix.what }}" in try | update) bash "remote/app/tool/mac-${{ matrix.what }}.sh" "$RUNNER_TEMP/new.app" "$RUNNER_TEMP/out"; exit ;; esac
           curl -fsSL -o "$RUNNER_TEMP/earlier.dmg" "$EARLIER"; open_disk "$RUNNER_TEMP/earlier.dmg" earlier
           bash "remote/app/tool/mac-${{ matrix.what }}.sh" "$RUNNER_TEMP/new.app" "$RUNNER_TEMP/earlier.app" "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v4

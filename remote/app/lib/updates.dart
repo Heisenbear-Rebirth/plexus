@@ -8,17 +8,20 @@ import 'package:flutter/foundation.dart';
 import 'link/computer_link.dart';
 import 'phone.dart';
 import 'session_model.dart';
+import 'ui/theme.dart' show onMac;
 
 enum UpdateStage { none, available, downloading, ready, installing }
 
 /// Keeps this app up to date with the one that came with the computer's
 /// Plexus. It travels over the encrypted connection, like everything else.
+/// On a Mac nothing is fetched or installed before the user asks for it.
 class Updates extends ChangeNotifier {
   Updates(this.phone);
   final Phone phone;
 
   /// Download it without being asked, and install it while the app is not used.
   bool auto = true;
+  bool get _auto => auto && !onMac;
 
   /// The offer that the user put off.
   String? later;
@@ -33,18 +36,23 @@ class Updates extends ChangeNotifier {
   bool? supported;
   ComputerLink? _link;
   String? _declined;
-  bool _checking = false, _afterPermission = false, _installNext = false, _disposed = false;
+  bool _checking = false, _afterPermission = false, _installNext = false, _refused = false, _disposed = false;
 
   String? get version => offer?['version'] as String?;
+  String? get id => offer?['sha256'] as String? ?? version;
+
+  /// A Mac's new version that only its page has: the computer came without the
+  /// package, or this Mac did not let it be installed.
+  bool get byHand => offer != null && (_refused || offer!['sha256'] == null);
   String get size => '${((offer?['size'] as int? ?? 0) / 1048576).toStringAsFixed(1)} MB';
   bool get busy => stage == UpdateStage.downloading || stage == UpdateStage.installing;
 
   /// It installs by itself while the app is away, so the user has nothing to do.
   /// Not one that the user has just turned down.
-  bool get _quiet => auto && own!.allowed && own!.asks != offer?['sha256'] && _declined != offer?['sha256'];
-  bool get waits => own != null && offer != null && later != offer!['sha256'] && switch (stage) {
+  bool get _quiet => _auto && own!.allowed && own!.asks != offer?['sha256'] && _declined != offer?['sha256'];
+  bool get waits => own != null && offer != null && later != id && switch (stage) {
     UpdateStage.none => false,
-    UpdateStage.available => error != null || !auto || own!.metered,
+    UpdateStage.available => error != null || !_auto || own!.metered,
     UpdateStage.ready => error != null || !_quiet || !runsAway,
     _ => _installNext,
   };
@@ -69,7 +77,9 @@ class Updates extends ChangeNotifier {
       if (own == null) return;
       final Json next;
       try {
-        next = await link.ask('update');
+        final answer = onMac ? await link.ask('update', {'platform': 'mac'}) : await link.ask('update');
+        // A computer that does not know Macs answers with the phone's app.
+        next = onMac && answer['platform'] != 'mac' ? {} : answer;
         supported = true;
       } on LinkException {
         if (link.state == LinkState.online) supported = false;
@@ -77,23 +87,26 @@ class Updates extends ChangeNotifier {
       }
       if (busy || _disposed) return;
       final newer = (next['code'] as int? ?? 0) > own!.code;
-      if (offer?['sha256'] != next['sha256']) error = null;
+      if (offer?['sha256'] != next['sha256']) {
+        error = null;
+        _refused = false;
+      }
       offer = newer ? next : null;
       await _tidy();
       if (!newer) return _say(UpdateStage.none);
-      _say(await _have() >= (next['size'] as int) ? UpdateStage.ready : UpdateStage.available);
+      _say(!byHand && await _have() >= (next['size'] as int) ? UpdateStage.ready : UpdateStage.available);
     } finally {
       _checking = false;
       if (!_disposed) notifyListeners();
     }
-    if (stage == UpdateStage.available && auto && !own!.metered) await download();
+    if (stage == UpdateStage.available && _auto && !own!.metered) await download();
   }
 
   Future<int> _have() async => await _file.exists() ? await _file.length() : 0;
 
   /// Nothing stays but what is still wanted.
   Future<void> _tidy() async {
-    final folder = Directory(own!.folder), wanted = offer == null ? null : '${offer!['sha256']}.gz';
+    final folder = Directory(own!.folder), wanted = offer?['sha256'] == null ? null : '${offer!['sha256']}.gz';
     if (!await folder.exists()) return;
     await for (final entry in folder.list()) {
       if (entry is File && entry.uri.pathSegments.last != wanted) await entry.delete();
@@ -141,6 +154,7 @@ class Updates extends ChangeNotifier {
   /// What the user's tap does, whatever is left to do.
   Future<void> now() async {
     if (busy) return;
+    if (byHand) return phone.openSettings('releases');
     _installNext = true;
     try {
       if (stage == UpdateStage.available) await download();
@@ -166,7 +180,7 @@ class Updates extends ChangeNotifier {
     error = null;
     _say(UpdateStage.installing);
     // If it succeeds, this app ends here and the new one begins.
-    final outcome = await phone.install(path: _file.path, sha256: offer!['sha256'] as String, quietly: quietly);
+    final outcome = await phone.install(path: _file.path, sha256: offer!['sha256'] as String, quietly: quietly, signature: offer!['signature'] as String?);
     if (outcome == 'damaged') {
       await _file.delete();
       error = '下载的文件不完整，请重新下载。';
@@ -175,11 +189,15 @@ class Updates extends ChangeNotifier {
     if (outcome == 'cancelled') _declined = offer!['sha256'] as String;
     own = await phone.installed() ?? own;
     error = switch (outcome) {
+      'place' => 'Plexus 现在的位置不能更新。请把它拖到“应用程序”里，从那里打开。',
+      'forbidden' => '这台 Mac 没有允许 Plexus 替换自己。请到下载页手动更新。',
+      'failed' || 'older' when onMac => '没有装上。可以到下载页手动更新。',
       'storage' => '手机的存储空间不足，装不下新版本。',
       'conflict' => '新版本的签名和现在的应用不同，系统不允许覆盖。',
       'failed' => '安装没有成功，请再试一次。',
       _ => null,
     };
+    _refused = onMac && error != null;
     _say(UpdateStage.ready);
   }
 

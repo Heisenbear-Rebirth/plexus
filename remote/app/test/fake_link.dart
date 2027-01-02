@@ -32,8 +32,8 @@ class FakePhone extends Phone {
   @override
   Future<Installed?> installed() async => app;
   @override
-  Future<String> install({required String path, required String sha256, required bool quietly}) async {
-    installs.add({'path': path, 'sha256': sha256, 'quietly': quietly});
+  Future<String> install({required String path, required String sha256, required bool quietly, String? signature}) async {
+    installs.add({'path': path, 'sha256': sha256, 'quietly': quietly, 'signature': ?signature});
     return outcome;
   }
 

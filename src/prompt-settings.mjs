@@ -1,8 +1,9 @@
-import { readFile, mkdir, writeFile, rename, unlink } from 'node:fs/promises';
+import { readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { defaultPromptValues, validatePromptValues } from '../public/prompt-templates.mjs';
+import { replaceFile } from './replace-file.mjs';
 
 const filename = root => join(root, '.plexus', 'prompt-settings.json');
 function decode(text) {
@@ -34,7 +35,7 @@ export class PromptSettings {
       const next = { version: 1, revision: current.revision + 1, updatedAt: new Date().toISOString(), values: checked };
       await mkdir(join(this.root, '.plexus'), { recursive: true });
       const file = filename(this.root), temporary = file + '.' + randomUUID() + '.tmp';
-      try { await writeFile(temporary, JSON.stringify(next, null, 2) + '\n', { flag: 'wx', mode: 0o600 }); await rename(temporary, file); }
+      try { await writeFile(temporary, JSON.stringify(next, null, 2) + '\n', { flag: 'wx', mode: 0o600 }); await replaceFile(temporary, file); }
       finally { await unlink(temporary).catch(() => {}); }
       return next;
     });

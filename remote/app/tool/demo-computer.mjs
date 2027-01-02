@@ -3,11 +3,12 @@
 // usage: demo-computer.mjs <folder> <relay url> <user> <password>
 // The pairing code goes to <folder>/code.txt, what the app does to <folder>/log.txt.
 // A JSON line in <folder>/do.txt makes something happen: {"alert":{…}}, {"island":[…]}, {"status":{…}}, {"ask":"command"},
-// {"sessions":"idle"}. A file <folder>/again asks for another pairing code.
+// {"sessions":"idle"}. A file <folder>/again asks for another pairing code. A newer Mac app can lie in <folder>/phone.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RemoteHost } from '../../../src/remote/remote-host.mjs';
 import { RemoteStore } from '../../../src/remote/remote-store.mjs';
+import { PhoneRelease } from '../../../src/remote/phone-release.mjs';
 import { Traffic } from '../../../src/remote/traffic.mjs';
 
 const [folder, url, username, password] = process.argv.slice(2);
@@ -33,7 +34,9 @@ const items = () => [...sample.items, ...said.get(shown) ?? []];
 const store = await new RemoteStore(folder).load(), rows = [];
 const traffic = new Traffic({ kindOf: id => store.kindOf(id), store: { addTraffic: more => rows.push(...more.map(([hour, kind, received, sent]) => ({ hour, kind, received, sent }))), trafficBetween: (from, to) => rows.filter(r => r.hour >= from && r.hour < to), firstTraffic: () => rows[0]?.hour ?? null } });
 
+const release = new PhoneRelease(join(folder, 'phone'));
 const answers = {
+  update: () => release.mac(), 'update-part': async ({ sha256, offset }) => ({ data: await release.part(sha256, offset) }),
   traffic: input => traffic.report(input),
   sessions: () => ({ sessions }), layout: () => layout, rest: () => ({}), about: () => ({ computer: '演示电脑' }), close: () => ({}), 'mail-close': () => ({}), mail: () => ({ messages: [], more: false }),
   alerts: ({ on }) => on ? { mark: 'demo:' + count, missed: [], island: [] } : {},
@@ -52,7 +55,7 @@ const host = new RemoteHost({
   connect({ device, send, close }) {
     const phone = { send }; phones.add(phone); log('connected', device.name);
     return {
-      receive({ id, op, ...input }) { if (op !== 'about') log(op, input); if (op === 'update') void store.setKind(device.id, input.platform === 'mac' ? 'mac' : 'android'); const answer = answers[op]; send(answer ? { id, result: answer(input) } : { id, error: '演示电脑不支持这个操作。' }); },
+      receive({ id, op, ...input }) { if (op !== 'about') log(op, input); if (op === 'update') void store.setKind(device.id, input.platform === 'mac' ? 'mac' : 'android'); void (async () => { try { if (!answers[op]) throw new Error('演示电脑不支持这个操作。'); send({ id, result: await answers[op](input) }); } catch (error) { send({ id, error: error.message }); } })(); },
       close() { phones.delete(phone); log('gone', device.name); },
     };
   },

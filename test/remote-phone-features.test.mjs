@@ -76,7 +76,12 @@ test('a phone gets the app that came with Plexus, part by part, and nothing else
   let frames = 0; const channel = new SecureChannel({ send: { encrypt: x => x }, receive: {} }, () => frames++); channel.send({ id: 123456, result: { data: parts[0].toString('base64') } }); assert.equal(frames, 1, 'one part is one frame');
   await writeFile(join(folder, 'version.json'), JSON.stringify({ ...release, sha256: 'b'.repeat(64) })); assert.equal((await ask('update')).result.sha256, 'b'.repeat(64)); assert.match((await ask('update-part', { sha256: release.sha256, offset: 0 })).error, /换了版本/, 'never parts of two versions');
   assert.deepEqual((await ask('update', { platform: 'mac' })).result, { platform: 'mac' }, 'no Mac app is known');
-  await writeFile(join(folder, 'mac.json'), '{"version":"0.8.0","code":10}'); assert.deepEqual((await ask('update', { platform: 'mac' })).result, { platform: 'mac', version: '0.8.0', code: 10 }, 'only its name, never a package');
+  await writeFile(join(folder, 'mac.json'), '{"version":"0.8.0","code":10}'); assert.deepEqual((await ask('update', { platform: 'mac' })).result, { platform: 'mac', version: '0.8.0', code: 10 }, 'only its name without the package');
+  const zip = randomBytes(PART + 5), mac = { version: '0.9.0', code: 11, size: zip.length, sha256: createHash('sha256').update(zip).digest('hex'), signature: randomBytes(64).toString('base64') };
+  await writeFile(join(folder, 'plexus-mac.zip'), zip); await writeFile(join(folder, 'mac.json'), JSON.stringify({ ...mac, note: 'x' }));
+  assert.ok(Buffer.from((await ask('update-part', { sha256: mac.sha256, offset: PART })).result.data, 'base64').equals(zip.subarray(PART)), 'also after Plexus has started again');
+  assert.deepEqual((await ask('update', { platform: 'mac' })).result, { platform: 'mac', ...mac, part: PART });
+  await writeFile(join(folder, 'mac.json'), JSON.stringify({ ...mac, signature: 'x' })); assert.deepEqual((await ask('update', { platform: 'mac' })).result, { platform: 'mac', version: '0.9.0', code: 11 }, 'nothing unsigned is offered');
   await writeFile(join(folder, 'version.json'), '{"version":1}'); assert.deepEqual((await ask('update')).result, {}, 'a damaged description offers nothing');
 });
 

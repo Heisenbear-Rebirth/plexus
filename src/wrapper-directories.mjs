@@ -1,7 +1,8 @@
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeDirectory, containsDirectory } from './directory-service.mjs';
+import { replaceFile } from './replace-file.mjs';
 
 function scopes(config) {
   if (Object.hasOwn(config, 'directoryScopes')) return Array.isArray(config.directoryScopes)
@@ -46,7 +47,7 @@ export class WrapperDirectorySettings {
       validate?.(next, source);
       if (JSON.stringify(source) === JSON.stringify(next)) return next;
       await mkdir(folder, { recursive: true });
-      await writeFile(filename + '.tmp', JSON.stringify(next, null, 2) + '\n'); await rename(filename + '.tmp', filename); return next;
+      await writeFile(filename + '.tmp', JSON.stringify(next, null, 2) + '\n'); await replaceFile(filename + '.tmp', filename); return next;
     });
     this.pending = operation.catch(() => {}); return operation;
   }
@@ -60,7 +61,7 @@ export class WrapperDirectorySettings {
       const next = { ...source, backgroundTasksWorking: enabled === true };
       if (source.backgroundTasksWorking === next.backgroundTasksWorking) return next;
       await mkdir(folder, { recursive: true });
-      await writeFile(filename + '.tmp', JSON.stringify(next, null, 2) + '\n'); await rename(filename + '.tmp', filename); return next;
+      await writeFile(filename + '.tmp', JSON.stringify(next, null, 2) + '\n'); await replaceFile(filename + '.tmp', filename); return next;
     });
     this.pending = operation.catch(() => {}); return operation;
   }
@@ -74,7 +75,7 @@ export class WrapperDirectorySettings {
       const next = { ...source, peerCrossModeAccept: enabled === true };
       if (source.peerCrossModeAccept === next.peerCrossModeAccept) return next;
       await mkdir(folder, { recursive: true });
-      await writeFile(filename + '.tmp', JSON.stringify(next, null, 2) + '\n'); await rename(filename + '.tmp', filename); return next;
+      await writeFile(filename + '.tmp', JSON.stringify(next, null, 2) + '\n'); await replaceFile(filename + '.tmp', filename); return next;
     });
     this.pending = operation.catch(() => {}); return operation;
   }

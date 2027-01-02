@@ -4,11 +4,12 @@
 // entry again. Other servers stay as they are; the file is backed up under
 // .plexus/antigravity/backup before the first change. No hooks are needed:
 // Antigravity names the calling conversation in every MCP call.
-import { copyFile, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { antigravityHome } from './antigravity.mjs';
+import { replaceFile } from './replace-file.mjs';
 
 const SERVER = 'plexus';
 export function antigravityConfigFile(home = homedir()) { return join(home, '.gemini', 'config', 'mcp_config.json'); }
@@ -36,7 +37,7 @@ async function writeConfig(file, data) {
   await mkdir(dirname(target), { recursive: true });
   const temporary = target + '.plexus-' + process.pid + '.tmp';
   await writeFile(temporary, JSON.stringify(data, null, 2) + '\n');
-  await rename(temporary, target);
+  await replaceFile(temporary, target);
 }
 async function backup(root, file) {
   if (!existsSync(file)) return;

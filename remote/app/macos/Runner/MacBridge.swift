@@ -4,6 +4,11 @@ import Network
 import ServiceManagement
 import UserNotifications
 
+/// The service that puts a newer version in place of this one (Updater/main.swift).
+@objc protocol Updating {
+  func replace(with archive: FileHandle, signature: Data, answer: @escaping (String) -> Void)
+}
+
 /// What the Dart side asks of the Mac, and what it is told by it. The same
 /// channel as on a phone (PhoneBridge.kt), plus what only a window needs.
 final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
@@ -40,6 +45,8 @@ final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
+  private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+  private static let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
   private static var calm: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled || ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue }
 
   /// Brings the app to the front, with a session if one was chosen.
@@ -110,6 +117,11 @@ final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
     case "login":
       do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() } catch { NSLog("Plexus: start at login: %@", error.localizedDescription) }
       result(SMAppService.mainApp.status == .enabled)
+    case "installed":
+      let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("update")
+      try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      result(["version": Self.version, "code": Self.build, "allowed": true, "metered": false, "folder": folder.path] as [String: Any?])
+    case "install": install(map?["path"] as? String ?? "", map?["signature"] as? String ?? "", result)
     case "theme":
       NSApp.appearance = words == "light" ? NSAppearance(named: .aqua) : words == "dark" ? NSAppearance(named: .darkAqua) : nil
       result(nil)
@@ -139,7 +151,7 @@ final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
           "obstacle": allowed && settings.alertStyle == .none ? "off" : nil,
           "login": SMAppService.mainApp.status == .enabled,
           "island": Island.shared.wanted, "menubar": Island.shared.listed, "calm": MacBridge.calm,
-          "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString"), "build": Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""),
+          "version": Self.version, "build": Self.build,
         ] as [String: Any?])
       }
     }
@@ -151,6 +163,40 @@ final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
     case "login": SMAppService.openSystemSettingsLoginItems(); return true
     default: return NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" + (Bundle.main.bundleIdentifier ?? ""))!)
     }
+  }
+
+  // ——— Updates ———
+  /// The user has asked for the downloaded version. Only the service may put it
+  /// in place, and only if we have signed it. Answers if nothing was changed;
+  /// otherwise the new app starts and this one ends.
+  private func install(_ path: String, _ signature: String, _ result: @escaping FlutterResult) {
+    guard let archive = FileHandle(forReadingAtPath: path), let signature = Data(base64Encoded: signature) else { return result("damaged") }
+    let service = NSXPCConnection(serviceName: "dev.plexus.remote.updater")
+    let finish = { (answer: String) in
+      DispatchQueue.main.async {
+        service.invalidate()
+        guard answer.isEmpty else { return result(answer) }
+        self.restart()
+      }
+    }
+    service.remoteObjectInterface = NSXPCInterface(with: Updating.self)
+    service.resume()
+    let updater = service.remoteObjectProxyWithErrorHandler { error in
+      NSLog("Plexus: the update service did not answer: %@", error.localizedDescription)
+      finish("failed")
+    }
+    (updater as? Updating)?.replace(with: archive, signature: signature, answer: finish)
+  }
+
+  /// Opens the app again once this one has ended, so that the Dock shows one.
+  /// The shell is in the same sandbox; its input ends together with this app.
+  private func restart() {
+    let next = Process(), alive = Pipe()
+    next.executableURL = URL(fileURLWithPath: "/bin/sh")
+    next.arguments = ["-c", "cat; exec /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+    next.standardInput = alive
+    do { try next.run() } catch { NSLog("Plexus: not opened again: %@", error.localizedDescription) }
+    withExtendedLifetime(alive) { NSApp.terminate(nil) }
   }
 
   // ——— Notifications ———

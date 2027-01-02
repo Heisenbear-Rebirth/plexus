@@ -142,8 +142,9 @@ class Phone {
   }
 
   /// Replaces this app by the one in the file. Comes back only if it did not
-  /// work, with the reason; `quietly` gives up rather than ask the user.
-  Future<String> install({required String path, required String sha256, required bool quietly}) async => await _call<String>('install', {'path': path, 'sha256': sha256, 'quietly': quietly}) ?? 'failed';
+  /// work, with the reason; `quietly` gives up rather than ask the user. A
+  /// Mac checks our own `signature`, a phone the one inside the package.
+  Future<String> install({required String path, required String sha256, required bool quietly, String? signature}) async => await _call<String>('install', {'path': path, 'sha256': sha256, 'quietly': quietly, 'signature': ?signature}) ?? 'failed';
 
   /// The session whose notification was tapped, once.
   Future<String?> opened() => _call<String>('opened');

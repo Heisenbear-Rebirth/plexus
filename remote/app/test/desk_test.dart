@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plexus_remote/app_state.dart';
 import 'package:plexus_remote/link/computer_link.dart';
 import 'package:plexus_remote/main.dart';
+import 'package:plexus_remote/phone.dart';
 import 'package:plexus_remote/session_model.dart';
 import 'package:plexus_remote/ui/beat.dart';
 import 'package:plexus_remote/ui/composer.dart';
@@ -232,24 +235,58 @@ void main() {
     await end(tester, state);
   }, variant: mac);
 
-  testWidgets('a newer Mac app is only named, and the phone’s app is not mistaken for it', (tester) async {
+  testWidgets('a newer Mac app is fetched from the computer and installed, but only when asked for', (tester) async {
+    final folder = Directory.systemTemp.createTempSync('plexus-update'), package = List.generate(1000, (i) => i * 7 % 256), sha = sha256.convert(package).toString();
     final (state, link, phone) = await desk(tester);
-    link.release = {'version': '0.9.0', 'code': 2011, 'size': 1, 'sha256': 'a' * 64, 'part': 1};
-    await state.refresh();
-    await settle(tester);
-    expect((state.newer, link.calls.lastWhere((c) => c.$1 == 'update').$2['platform']), (null, 'mac'));
-    link.release = {'platform': 'mac', 'version': '0.9.0', 'code': 11};
-    await state.refresh();
-    await settle(tester);
-    expect(find.text('有新版本 Plexus 0.9.0'), findsOneWidget);
-    await shot(tester, 'mac-newer');
+    phone.app = Installed(version: '0.8.0', code: 10, allowed: true, metered: false, folder: folder.path);
+    Future<void> offer(Json release) async {
+      link.release = release;
+      await tester.runAsync(() async {
+        await state.refresh();
+        await Future<void>.delayed(const Duration(milliseconds: 60)); // It looks at real files.
+      });
+      await settle(tester);
+    }
+
+    await offer({'version': '0.9.0', 'code': 2011, 'size': 1, 'sha256': 'a' * 64, 'part': 1});
+    expect((state.updates.offer, link.calls.lastWhere((c) => c.$1 == 'update').$2['platform']), (null, 'mac'), reason: 'the phone’s app is not mistaken for it');
+
+    // A computer without the package only knows its name.
+    await offer({'platform': 'mac', 'version': '0.9.0', 'code': 11});
+    await shot(tester, 'mac-newer-page');
     await tester.tap(find.text('去下载'));
     expect(phone.pages, ['releases']);
     await tester.tap(find.text('稍后'));
     await settle(tester);
     await settle(tester);
     expect(find.text('有新版本 Plexus 0.9.0'), findsNothing);
-    expect(phone.installs, isEmpty);
+
+    link.package = package;
+    await offer({'platform': 'mac', 'version': '0.9.1', 'code': 12, 'size': package.length, 'sha256': sha, 'signature': 'signed', 'part': 64});
+    await tester.runAsync(state.updates.whileAway);
+    expect((find.text('有新版本 Plexus 0.9.1').evaluate().length, link.calls.where((c) => c.$1 == 'update-part').length, phone.installs.length), (1, 0, 0), reason: 'nothing happens by itself');
+    await shot(tester, 'mac-newer');
+    phone.outcome = 'failed';
+    await tester.runAsync(() async {
+      await tester.tap(find.text('更新'));
+      while (phone.installs.isEmpty || state.updates.busy) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    });
+    await settle(tester);
+    expect(phone.installs.single, {'path': '${folder.path}/$sha.gz', 'sha256': sha, 'quietly': false, 'signature': 'signed'});
+    expect(File('${folder.path}/$sha.gz').readAsBytesSync(), package);
+    // It did not work: the page is still there.
+    expect(find.text('没有装上。可以到下载页手动更新。'), findsOneWidget);
+    await shot(tester, 'mac-newer-failed');
+    await tester.tap(find.text('去下载'));
+    expect(phone.pages, ['releases', 'releases']);
+
+    // The new app finds itself up to date and takes the file away.
+    phone.app = Installed(version: '0.9.1', code: 12, allowed: true, metered: false, folder: folder.path);
+    await offer(link.release!);
+    expect((find.text('有新版本 Plexus 0.9.1').evaluate().length, folder.listSync().length), (0, 0));
+    folder.deleteSync(recursive: true);
     await end(tester, state);
   }, variant: mac);
 

@@ -2,11 +2,12 @@
 // user's ~/.cursor/hooks.json and its MCP server to ~/.cursor/mcp.json, and
 // removes exactly those entries again. Other hooks and servers stay as they
 // are; each file is backed up under .plexus/grok/backup before the first change.
-import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { LOOP_LIMIT } from './grok-bridge.mjs';
+import { replaceFile } from './replace-file.mjs';
 
 export const HOOK_EVENTS = ['sessionStart', 'sessionEnd', 'beforeSubmitPrompt', 'stop', 'preToolUse'];
 const MARK = 'plexus-grok-hook.mjs', SERVER = 'plexus';
@@ -45,7 +46,7 @@ async function writeJson(file, data) {
   await mkdir(dirname(file), { recursive: true });
   const temporary = file + '.plexus-' + process.pid + '.tmp';
   await writeFile(temporary, JSON.stringify(data, null, 2) + '\n');
-  await rename(temporary, file);
+  await replaceFile(temporary, file);
 }
 async function backup(root, file) {
   if (!existsSync(file)) return;
