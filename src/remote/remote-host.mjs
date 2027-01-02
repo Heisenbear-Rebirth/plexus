@@ -22,8 +22,8 @@ export function relayAddress(input) {
 // Nothing listens on this computer. `connect(phone)` receives a phone that has
 // proved its key and shared secret, and returns its message handler.
 export class RemoteHost {
-  constructor({ store, connect, version = '', onChange = () => {}, WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch, name = hostname(), now = Date.now }) {
-    Object.assign(this, { store, connect, version, onChange, WebSocketImpl, fetchImpl, name, now });
+  constructor({ store, connect, version = '', onChange = () => {}, onTraffic = () => {}, WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch, name = hostname(), now = Date.now }) {
+    Object.assign(this, { store, connect, version, onChange, onTraffic, WebSocketImpl, fetchImpl, name, now });
     this.state = 'off'; this.error = null; this.channels = new Map(); this.pairing = null; this.attempt = 0; this.closed = false; this.generation = 0;
   }
   change(state, error = null) { if (this.state !== state || this.error !== error) { this.state = state; this.error = error; this.onChange(); } }
@@ -123,12 +123,12 @@ export class RemoteHost {
       this.beat = setInterval(() => {
         if (this.now() - heard > SILENCE_MS) { try { socket.close(); } catch { /* gone */ } return void lost(1006); }
         if (this.now() - heard < 2 * PING_MS) this.attempt = 0;
-        try { socket.send('{"type":"ping"}'); } catch { /* the close event follows */ }
+        try { this.say(socket, { type: 'ping' }); } catch { /* the close event follows */ }
       }, PING_MS); this.beat.unref?.();
     });
     socket.addEventListener('message', event => {
       if (generation !== this.generation) return;
-      heard = this.now();
+      heard = this.now(); this.onTraffic(null, typeof event.data === 'string' ? event.data.length : event.data.byteLength, 0);
       try { if (typeof event.data === 'string') this.order(JSON.parse(event.data)); else this.frame(Buffer.from(event.data)); }
       catch { /* A malformed relay message is ignored; channel errors are handled per channel. */ }
     });
@@ -146,12 +146,13 @@ export class RemoteHost {
   frame(data) {
     const entry = this.channels.get(data.readUInt32BE(0)); if (!entry) return;
     try { this.accept(entry, data.subarray(4)); } catch { this.end(entry.channel); }
+    if (entry.device) this.onTraffic(entry.device.id, 0, data.length - 4);
   }
   transmit(entry, frame) {
     if (this.channels.get(entry.channel) !== entry || !this.socket) return;
     const head = Buffer.alloc(4); head.writeUInt32BE(entry.channel);
     if (this.socket.bufferedAmount > MAX_BUFFERED) return this.end(entry.channel);
-    this.socket.send(Buffer.concat([head, frame]));
+    this.socket.send(Buffer.concat([head, frame])); this.onTraffic(null, 0, head.length + frame.length); if (entry.device) this.onTraffic(entry.device.id, frame.length, 0);
   }
   accept(entry, frame) {
     if (entry.stage === 'handshake') {
@@ -190,7 +191,8 @@ export class RemoteHost {
     }
     if (entry.stage === 'open') entry.phone.receive(message);
   }
-  tell(channel) { try { this.socket?.send(JSON.stringify({ type: 'close', channel })); } catch { /* the connection is ending */ } }
+  tell(channel) { try { if (this.socket) this.say(this.socket, { type: 'close', channel }); } catch { /* the connection is ending */ } }
+  say(socket, order) { const text = JSON.stringify(order); socket.send(text); this.onTraffic(null, 0, text.length); }
   end(channel, tell = true) {
     const entry = this.channels.get(channel); if (!entry) return;
     clearTimeout(entry.timer); this.channels.delete(channel); if (tell) this.tell(channel);

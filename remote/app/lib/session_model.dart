@@ -119,7 +119,8 @@ class SessionModel extends ChangeNotifier {
       if (item != null) _items[change[0] as String] = {...item, 'text': '${item['text']}${change[1]}'};
     }
     if (patch['order'] case final List<dynamic> order) {
-      final keys = order.cast<String>(), known = keys.toSet();
+      // One item that never came must not take the rest of the conversation with it.
+      final keys = order.cast<String>().where((key) => _items.containsKey(key) || _sending.containsKey(key)).toList(), known = keys.toSet();
       // Older pages are not in the computer's list; they stay in front.
       final first = earlier.indexWhere(known.contains), pages = first < 0 ? earlier : earlier.sublist(0, first), before = earlier.toSet();
       final split = keys.lastIndexWhere(before.contains) + 1;

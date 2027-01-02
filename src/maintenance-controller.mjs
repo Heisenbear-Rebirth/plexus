@@ -15,6 +15,7 @@ import { selectedModelChanged, missingSelectedSettings as missingSelection } fro
 import { accountQuotaBlocked, freshAvailableQuota } from './quota-state.mjs';
 import { hasPendingSubagents } from './codex-subagents.mjs';
 import { POLICY_DEFAULTS, selectionWaitReason } from './context-policy.mjs';
+import { notBefore } from './clock-skew.mjs';
 
 const terminal = new Set(['completed', 'cancelled', 'needs_attention', 'user_intervened']);
 const active = s => ['running', 'waiting_permission', 'waiting_input'].includes(s.activity);
@@ -26,13 +27,13 @@ function completedClaudeCompaction(cycle, runtime) {
   if (!requestId || runtime.lastCompletedTurnId !== requestId) return null;
   return [runtime.lastCompaction, cycle.compactResult].find(result => result?.status === 'completed'
     && result.requestId === requestId && (!result.sessionId || result.sessionId === cycle.session.id)
-    && Date.parse(result.completedAt) >= Date.parse(cycle.compactIntentAt)) || null;
+    && notBefore(result.completedAt, cycle.compactIntentAt)) || null;
 }
 function completedOpenCodeCompaction(cycle, runtime) {
   const result = runtime.lastCompaction;
   return result?.status === 'completed' && result.requestId === (cycle.compactResult?.requestId || cycle.compactRequestId)
     && result.nativeMessageId === runtime.latestTurn?.id && runtime.latestTurn.status === 'completed'
-    && Date.parse(result.completedAt) >= Date.parse(cycle.compactIntentAt) ? result : null;
+    && notBefore(result.completedAt, cycle.compactIntentAt) ? result : null;
 }
 
 export class MaintenanceController {

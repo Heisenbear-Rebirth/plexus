@@ -48,6 +48,7 @@ export class ManagementStore {
       CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS session_hooks (id TEXT PRIMARY KEY, session_key TEXT UNIQUE NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS cycles_by_session ON cycles(session_key);
+      CREATE TABLE IF NOT EXISTS traffic (hour INTEGER NOT NULL, kind TEXT NOT NULL, received INTEGER NOT NULL, sent INTEGER NOT NULL, PRIMARY KEY(hour,kind)) WITHOUT ROWID;
       PRAGMA user_version=1;`);
     this.snapshots = new Map(this.sql('SELECT session_key, data FROM snapshots').all()
       .map(row => [row.session_key, { data: row.data, signature: stable(JSON.parse(row.data)) }]));
@@ -76,6 +77,10 @@ export class ManagementStore {
     } finally { this.transactionDepth = 0; this.snapshotWrites = null; }
   }
   event(type, data) { this.sql('INSERT INTO events(type,at,data) VALUES(?,?,?)').run(type, now(), json(data)); }
+  // The network traffic of remote control (src/remote/traffic.mjs).
+  addTraffic(rows) { this.transaction(() => { for (const row of rows) this.sql('INSERT INTO traffic VALUES(?,?,?,?) ON CONFLICT(hour,kind) DO UPDATE SET received=received+excluded.received, sent=sent+excluded.sent').run(...row); }); }
+  trafficBetween(from, to) { return this.sql('SELECT * FROM traffic WHERE hour>=? AND hour<?').all(from, to); }
+  firstTraffic() { return this.sql('SELECT min(hour) AS hour FROM traffic').get().hour; }
   getSetting(key) {
     if (!this.settings.has(key)) this.settings.set(key, this.sql('SELECT data FROM settings WHERE key=?').get(key)?.data ?? null);
     const text = this.settings.get(key); return text == null ? null : JSON.parse(text);

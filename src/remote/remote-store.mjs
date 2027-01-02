@@ -6,6 +6,14 @@ import { keyPair } from './noise.mjs';
 // This computer's remote-control settings: its own key, the relay login and the
 // paired phones. The file stays in the data directory, like connection.json.
 const AUDIT_LIMIT = 2 * 1024 * 1024;
+// A virus scanner may hold on to the file that was just written for a moment.
+async function replace(from, to) {
+  for (let wait = 10; ; wait *= 2) {
+    try { return await rename(from, to); }
+    catch (error) { if (wait > 160 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error; }
+    await new Promise(done => setTimeout(done, wait));
+  }
+}
 export const hostId = publicKey => createHash('sha256').update(publicKey).digest('base64url');
 
 export class RemoteStore {
@@ -23,7 +31,7 @@ export class RemoteStore {
     const content = JSON.stringify({ enabled: this.enabled, relay: this.relay, identity: this.identity?.private.toString('base64') ?? null, devices: this.devices }, null, 2) + '\n';
     this.writing = this.writing.catch(() => {}).then(async () => {
       await mkdir(this.directory, { recursive: true });
-      await writeFile(this.file + '.tmp', content, { encoding: 'utf8', mode: 0o600 }); await rename(this.file + '.tmp', this.file);
+      await writeFile(this.file + '.tmp', content, { encoding: 'utf8', mode: 0o600 }); await replace(this.file + '.tmp', this.file);
     });
     return this.writing;
   }
@@ -38,6 +46,10 @@ export class RemoteStore {
   }
   // Whether a phone asks for notifications, also while it is out of reach.
   async setAlerts(id, on) { const device = this.devices.find(d => d.id === id); if (device && Boolean(device.alerts) !== on) { device.alerts = on; await this.save(); } }
+  // Whether it is a phone or a Mac; the apps say so when they ask for their newest version.
+  async setKind(id, kind) { const device = this.devices.find(d => d.id === id); if (device && device.kind !== kind) { device.kind = kind; await this.save(); } }
+  // Only the first Mac app, 0.7.0, never asks.
+  kindOf(id) { return this.devices.find(d => d.id === id)?.kind ?? 'mac'; }
   async removeDevice(id) {
     const count = this.devices.length; this.devices = this.devices.filter(d => d.id !== id);
     if (this.devices.length !== count) await this.save();

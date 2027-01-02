@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, readFile, mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from './fixtures/temporary-directory.mjs';
@@ -10,6 +10,15 @@ import { SecureChannel, MAX_INCOMING } from '../src/remote/secure-channel.mjs';
 import { CipherState } from '../src/remote/noise.mjs';
 import { RemoteHost, relayAddress } from '../src/remote/remote-host.mjs';
 import { RemoteStore, hostId } from '../src/remote/remote-store.mjs';
+
+test('a phone is paired also while something holds on to the settings file', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'remote-held-')); t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = await new RemoteStore(directory).load();
+  await mkdir(store.file); // Windows refuses to put a file there, with the same words as for one that is in use.
+  const adding = store.addDevice(keyPair().public, '手机'); setTimeout(() => rmdir(store.file), 60);
+  await adding;
+  assert.deepEqual((await new RemoteStore(directory).load()).devices.map(d => d.name), ['手机']);
+});
 
 const tick = () => new Promise(done => setTimeout(done, 5));
 const until = async (read, what) => { for (let i = 0; i < 400; i++) { const v = await read(); if (v) return v; await tick(); } throw new Error('Timed out: ' + what); };
@@ -37,7 +46,8 @@ class FakeRelay {
 async function setup(t, { signIn = true } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'plexus-remote-')), relay = new FakeRelay(), served = [];
   const store = await new RemoteStore(directory).load();
-  const host = new RemoteHost({ store, version: '9.9.9', name: 'DESK', WebSocketImpl: relay.WebSocketImpl, fetchImpl: relay.fetchImpl,
+  const traffic = []; // [device or null for this computer, received, sent]
+  const host = new RemoteHost({ store, version: '9.9.9', name: 'DESK', onTraffic: (...counted) => traffic.push(counted), WebSocketImpl: relay.WebSocketImpl, fetchImpl: relay.fetchImpl,
     connect: phone => { const entry = { phone, received: [], closed: false }; served.push(entry); return { receive: m => { entry.received.push(m); phone.send({ id: m.id, result: { echo: m.op } }); }, close: () => { entry.closed = true; } }; } });
   t.after(async () => { host.close(); await store.writing; await tick(); await rm(directory, { recursive: true, force: true }); });
   if (signIn) { await host.setEnabled(true); await host.login({ url: 'relay.example.com', username: 'alice', password: 'right password' }); await until(() => host.state === 'online', 'online'); }
@@ -47,7 +57,7 @@ async function setup(t, { signIn = true } = {}) {
     const paired = await phone.until(p => p.inbox.find(m => m.ev === 'paired'), 'paired');
     return { local: phone.local, key: code.key, secret: Buffer.from(paired.secret, 'base64'), device: paired.device, code };
   };
-  return { directory, relay, store, host, served, pair };
+  return { directory, relay, store, host, served, pair, traffic };
 }
 
 test('a phone pairs once with the code, then connects with its own key and secret', async t => {
@@ -117,6 +127,18 @@ test('the same phone connecting again takes the place of its earlier connection'
   const join = async k => { const p = s.relay.phone({ key: k.key, local: k.local, secret: k.secret }); await p.until(x => x.secure, 'handshake'); p.say({ id: 1, op: 'hi' }); await p.until(x => x.inbox.length, 'answer'); return p; };
   const first = await join(known), tablet = await join(other), second = await join(known);
   assert.ok(first.cut, 'a connection the network dropped does not use up a place'); assert.ok(!tablet.cut && !second.cut); assert.equal(s.served.filter(x => !x.closed).length, 2);
+});
+
+test('what a phone and the computer send and receive is counted, each from its own side', async t => {
+  const s = await setup(t), known = await s.pair(), sum = who => s.traffic.filter(([device]) => device === who).reduce((a, [, r, w]) => [a[0] + r, a[1] + w], [0, 0]);
+  s.traffic.length = 0; const phone = s.relay.phone(known); await phone.until(p => p.secure, 'handshake');
+  const opened = JSON.stringify({ type: 'open', channel: phone.channel, address: '203.0.113.7' }).length, hello = sum(known.device); assert.ok(hello[0] > 50 && hello[1] > 50);
+  assert.deepEqual(sum(null), [opened + hello[1] + 4, hello[0] + 4], 'the computer carries the same, and the number of the connection with it');
+  s.traffic.length = 0; let received = 0, sent = 0, frames = 0; const frame = phone.frame.bind(phone), send = phone.sendFrame;
+  phone.frame = data => { received += data.length; frames++; frame(data); }; phone.secure.transmit = data => { sent += data.length; frames++; send(data); };
+  for (const text of ['a', 'b'.repeat(200000)]) await phone.ask('about', { text });
+  assert.ok(sent > 200000 && frames > 5); assert.deepEqual(sum(known.device), [received, sent]);
+  const all = sum(null); assert.equal(all[0] + all[1], received + sent + 4 * frames);
 });
 
 test('signing in: https only, clear errors, and an ended login is not retried forever', async t => {

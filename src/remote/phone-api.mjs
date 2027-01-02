@@ -14,8 +14,9 @@ export class PhoneApi {
   // `sessions()` lists the sessions; `open(id)` gives what a SessionView needs;
   // `maintenance` holds Plexus's own actions.
   // `arrangement` holds the directories and the user's groups, `mail` the messages
-  // between sessions, `release` the phone app that came with this Plexus, `power` turns the computer off.
-  constructor({ sessions, open, maintenance, about, alerts, arrangement, mail, release, power }) { Object.assign(this, { sessions, open, maintenance, about, alerts, arrangement, mail, release, power }); this.views = new Map(); this.phones = new Set(); }
+  // between sessions, `release` the phone app that came with this Plexus, `power` turns the computer off,
+  // `traffic` knows how much all this sends, `kind` hears what a device is.
+  constructor({ sessions, open, maintenance, about, alerts, arrangement, mail, release, power, traffic, kind }) { Object.assign(this, { sessions, open, maintenance, about, alerts, arrangement, mail, release, power, traffic, kind }); this.views = new Map(); this.phones = new Set(); }
   connect({ device, send, close }) { const phone = new PhoneConnection(this, { device, send, close }); this.phones.add(phone); return phone; }
   view(id) {
     let view = this.views.get(id);
@@ -90,9 +91,11 @@ const OPERATIONS = {
   'mail-decide'({ message, action }) { return this.api.maintenance.mail(String(message), action, this.device); },
   // Turning the computer off, now or once all work is done; without an action, how things stand.
   shutdown({ action, enabled }) { if (!this.api.power) throw new Error('这台电脑不能远程关机。'); return action === undefined ? this.api.power.status() : this.api.power.perform({ action, enabled }, this.device); },
-  // The newest phone app this computer has, and the parts of it.
-  async update() { return await this.api.release.offer() ?? {}; },
+  // The newest phone app this computer has, and the parts of it; or which Mac app there is.
+  async update({ platform }) { await this.api.kind(this.device, platform === 'mac' ? 'mac' : 'android'); return platform === 'mac' ? this.api.release.mac() : await this.api.release.offer() ?? {}; },
   async 'update-part'({ sha256, offset }) { return { data: await this.api.release.part(sha256, offset) }; },
+  // The network traffic of remote control in a day, a week or a month.
+  traffic({ period, at }) { return this.api.traffic.report({ period, at }); },
   // `mark` is where the phone is up to; without one, nothing counts as missed.
   async alerts({ on, mark }) {
     if (typeof on !== 'boolean') throw new Error(EXPLAIN.invalid_request);

@@ -8,15 +8,13 @@ import '../link/pairing.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// How a Mac gets the code, which has no camera at hand that could look at another screen.
+/// How a Mac gets the code. It has no use for its camera here, so it does not ask for it.
 const List<String> pairingSteps = ['在电脑上打开 Plexus 的“设置 → 远程控制”。', '打开开关，登录同一个服务器和账号。', '开始配对，点“复制配对码”，把它发到这台 Mac。'];
 
 /// The code from the computer: read by the camera of a phone, pasted on a Mac.
 Future<PairingCode?> askForCode(BuildContext context) async {
-  Future<PairingCode?> scan() => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<PairingCode>(builder: (_) => const ScanPage()));
-  if (!onMac) return scan();
-  final answer = await showPanelSheet<Object>(context, width: 420, (_) => const _CodeSheet());
-  return answer == 'scan' && context.mounted ? scan() : answer is PairingCode ? answer : null;
+  if (onMac) return showPanelSheet<PairingCode>(context, width: 420, (_) => const _CodeSheet());
+  return Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<PairingCode>(builder: (_) => const ScanPage()));
 }
 
 /// Reads the pairing code from the computer's screen, or from a pasted text.
@@ -59,7 +57,7 @@ class _ScanPageState extends State<ScanPage> {
     return Scaffold(
       backgroundColor: Colors.black,
       extendBodyBehindAppBar: true,
-      appBar: AppBar(backgroundColor: Colors.transparent, foregroundColor: ink, leadingWidth: onMac ? 140 : null, leading: onMac ? const Padding(padding: EdgeInsets.only(left: 84), child: BackButton()) : null, systemOverlayStyle: SystemUiOverlayStyle.light),
+      appBar: AppBar(backgroundColor: Colors.transparent, foregroundColor: ink, systemOverlayStyle: SystemUiOverlayStyle.light),
       body: Stack(fit: StackFit.expand, children: [
         MobileScanner(controller: _camera, onDetect: (capture) => _use(capture.barcodes.firstOrNull?.rawValue), errorBuilder: (context, error) {
           if (!_noCamera) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => _noCamera = true) : null);
@@ -146,9 +144,7 @@ class _CodeSheetState extends State<_CodeSheet> {
         TextField(controller: _text, autofocus: true, minLines: 4, maxLines: 4, autocorrect: false, enableSuggestions: false, onChanged: _use, style: c.code, decoration: const InputDecoration(hintText: 'plexus1:…', isDense: true, contentPadding: EdgeInsets.all(10))),
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: c.secondary.copyWith(color: c.errorText))),
         const SizedBox(height: 16),
-        Row(children: [
-          TextButton(onPressed: () => Navigator.of(context).pop('scan'), child: Text('用摄像头扫描', style: c.body.copyWith(color: c.plexus))),
-          const Spacer(),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
           OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
           const SizedBox(width: 10),
           FilledButton(style: FilledButton.styleFrom(backgroundColor: c.plexus, foregroundColor: c.onPlexus), onPressed: _paste, child: const Text('粘贴')),

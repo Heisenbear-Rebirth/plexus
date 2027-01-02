@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { utimesSync } from 'node:fs';
 import path from 'node:path';
 import { instanceRecords } from '../src/claude-instance-registry.mjs';
 import { ManagementStore, sessionKey } from '../src/management-store.mjs';
@@ -217,5 +218,6 @@ test('an unchanged Codex history database is not opened again for discovery', as
   assert.deepEqual(await ids(), ['first']); assert.deepEqual(await ids(), ['first']);
   assert.equal(opened, 1);
   insert.run('second', 'Second', '/project');
+  const later = new Date(Date.now() + 1000); utimesSync(path.join(root, 'state_5.sqlite'), later, later); // Both writes may fall into one step of the clock.
   assert.deepEqual(await ids(), ['first', 'second']); assert.equal(opened, 2);
 });

@@ -83,6 +83,7 @@ async function protocolFixture(t) {
     const child = spawn(resolve('bin/claude-wrapper.exe'), [process.execPath, resolve('test/fixtures/claude-wrapper-child.mjs'),
       ...(equals ? ['--input-format=stream-json', '--resume=' + id] : ['--input-format', 'stream-json', '--resume', id]), ...extraArgs], {
       cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, CLAUDE_CONFIG_DIR: config,
+        NODE_OPTIONS: '--import=' + new URL('./fixtures/clock-behind.mjs', import.meta.url), // As it can be between two processes.
         PLEXUS_WRAPPER_DATA_DIRECTORY: wrapperRoot, PLEXUS_FIXTURE_HISTORY: history, PLEXUS_FIXTURE_MANAGER_PATH: join(root, '.plexus', 'connection.json'), ...extraEnv },
     });
     const messages = [], errors = []; let buffer = '';
@@ -214,7 +215,7 @@ for (const stage of ['writing_handoff', 'awaiting_handoff_end', 'compacting', 'r
         const c = manager.store.cycle(id), r = await h.runtime().status();
         throw Error(error.message + ' ' + JSON.stringify({ cycleState: c.state, reason: c.reason, previousState: c.previousState,
           triggerModel: c.triggerRuntime.model, triggerEffort: c.triggerRuntime.effort, runtimeModel: r.model, runtimeEffort: r.effort,
-          selectionPending: r.selectionPending, activity: r.activity, compactResult: c.compactResult,
+          selectionPending: r.selectionPending, activity: r.activity, compactIntentAt: c.compactIntentAt, compactResult: c.compactResult,
           evidence: await readRestartEvidence(c, {}, { root: h.root, configDir: h.config }) }));
       });
       client.send({ type: 'fixture_release_checkpoint' });

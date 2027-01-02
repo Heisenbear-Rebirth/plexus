@@ -1,6 +1,7 @@
 // Puts the built phone app into phone/, where Plexus offers it to paired
 // phones (src/remote/phone-release.mjs) and the desktop package picks it up.
 //   node scripts/pack-phone-app.mjs [--abi arm64-v8a] [--out phone]
+//   node scripts/pack-phone-app.mjs --mac    writes only which Mac app belongs to this Plexus
 // Build it first: flutter build apk --release --split-per-abi (see remote/app).
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -11,6 +12,11 @@ import { gzipSync } from 'node:zlib';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const option = (name, usual) => { const at = process.argv.indexOf('--' + name); return at < 0 ? usual : process.argv[at + 1]; };
 const abi = option('abi', 'arm64-v8a'), out = resolve(root, option('out', 'phone')), built = join(root, 'remote/app/build/app/outputs/apk/release');
+if (process.argv.includes('--mac')) {
+  const [, version, code] = /^version:\s*(\S+)\+(\d+)/m.exec(await readFile(join(root, 'remote/app/pubspec.yaml'), 'utf8'));
+  await mkdir(out, { recursive: true }); await writeFile(join(out, 'mac.json'), JSON.stringify({ version, code: Number(code) }, null, 2) + '\n');
+  console.log(`Mac app ${version} (${code})`); process.exit(0);
+}
 const { elements } = JSON.parse(await readFile(join(built, 'output-metadata.json'), 'utf8'));
 const element = elements.find(e => e.filters.some(f => f.filterType === 'ABI' && f.value === abi)); if (!element) throw new Error(`No package for ${abi} in ${built}`);
 const wanted = /^version:\s*(\S+)\+(\d+)/m.exec(await readFile(join(root, 'remote/app/pubspec.yaml'), 'utf8'));

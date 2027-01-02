@@ -8,6 +8,7 @@ import { Alerts } from './alerts.mjs';
 import { Arrangement } from './arrangement.mjs';
 import { Mail } from './mail.mjs';
 import { PhoneRelease } from './phone-release.mjs';
+import { Traffic } from './traffic.mjs';
 import { ProjectGroups } from '../project-groups.mjs';
 import { REMOTE_MODES } from '../claude-remote-actions.mjs';
 import { ClaudeRuntime } from '../runtime/claude-runtime.mjs';
@@ -83,8 +84,9 @@ export async function createRemote({ root, version, store, service, monitor, con
   const mail = new Mail({ store, drain: key => service.mailbox.drain(key), onChange: id => { publish('message', { id }); api.changed(); } });
   const power = shutdown && { status: () => shutdown.status(), // What it is by then: the phone has heard of later changes already.
     async perform(input, device) { shutdown.perform(input, 'phone'); await record('shutdown-' + input.action, device, null); return shutdown.status(); } };
+  const traffic = new Traffic({ store, kindOf: id => settings.kindOf(id) });
   const api = new PhoneApi({
-    sessions, arrangement, mail, power, release: new PhoneRelease(options.phoneFolder ?? PHONE_FOLDER),
+    sessions, arrangement, mail, power, traffic, kind: (device, kind) => settings.setKind(device.id, kind), release: new PhoneRelease(options.phoneFolder ?? PHONE_FOLDER),
     alerts: { since: mark => alerts.since(mark), mark: n => alerts.mark(n), want: async (device, on) => { await settings.setAlerts(device.id, on); if (on && !alerts.states) await alerts.check(); } },
     about: () => ({ computer: host.name, plexus: version, modes: REMOTE_MODES }),
     open: id => ({ transcript: async () => (await service.adapters.claude.find(id))?.transcriptPath ?? null, statImpl: async file => (await stat(file)).size,
@@ -115,14 +117,14 @@ export async function createRemote({ root, version, store, service, monitor, con
       async auto(id, enabled, device) { const session = find(id); await record(enabled ? 'auto-compact-on' : 'auto-compact-off', device, id); store.savePolicy(session, { enabled, mode: 'automatic' }); publish('management', { client: 'claude', id }); return { enabled }; },
     },
   });
-  const host = new RemoteHost({ store: settings, version, connect: phone => api.connect(phone), onChange: () => publish('remote', {}), ...options.host });
+  const host = new RemoteHost({ store: settings, version, connect: phone => api.connect(phone), onChange: () => publish('remote', {}), onTraffic: (...counted) => traffic.count(...counted), ...options.host });
   const perform = {
     enable: () => host.setEnabled(true), disable: () => host.setEnabled(false), login: ({ url, username, password }) => host.login({ url, username, password }), logout: () => host.logout(), password: input => host.changePassword(input),
-    pair: async () => ({ pairing: await host.startPairing() }), 'cancel-pairing': () => host.cancelPairing(), 'remove-device': ({ id }) => host.removeDevice(id),
+    pair: async () => ({ pairing: await host.startPairing() }), 'cancel-pairing': () => host.cancelPairing(), 'remove-device': ({ id }) => { traffic.save(); return host.removeDevice(id); }, // while it is known what it is
   };
   return {
-    status: () => host.status(),
+    status: () => host.status(), traffic: input => traffic.report(input),
     async perform({ action, ...input }) { if (!Object.hasOwn(perform, action)) throw new Error('不支持的远程控制操作。'); const result = await perform[action](input); return { ...(result?.pairing ? result : {}), remote: host.status() }; },
-    start: () => host.start(), changed() { changes++; api.changed(); alerts.changed(); }, message(event) { alerts.message(event); api.changed(); }, shutdownChanged() { api.shutdown(); }, close() { alerts.close(); api.close(); host.close(); }, host, api, alerts,
+    start: () => host.start(), changed() { changes++; api.changed(); alerts.changed(); }, message(event) { alerts.message(event); api.changed(); }, shutdownChanged() { api.shutdown(); }, close() { alerts.close(); api.close(); host.close(); traffic.save(); }, host, api, alerts,
   };
 }

@@ -6,6 +6,7 @@ import 'desk.dart';
 import 'lock_gate.dart';
 import 'password_page.dart';
 import 'theme.dart';
+import 'traffic_page.dart';
 import 'update_card.dart';
 import 'widgets.dart';
 
@@ -50,11 +51,16 @@ class SettingsPage extends StatelessWidget {
     await app.refreshPhone();
   }
 
+  Future<void> _setMenubar(bool on) async {
+    await app.phone.setMenubar(on);
+    await app.refreshPhone();
+  }
+
   void _try(BuildContext context) {
     app.phone.tryPop();
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(width: onMac ? 360 : null, content: Text(onMac ? '3 秒后会有一条通知' : '3 秒后弹出，现在可以回到桌面')));
+      ..showSnackBar(SnackBar(width: onMac ? 360 : null, content: Text(onMac ? '3 秒后弹出' : '3 秒后弹出，现在可以回到桌面')));
   }
 
   Group _notices(PanelColors c) {
@@ -65,7 +71,9 @@ class SettingsPage extends StatelessWidget {
         Builder(builder: (context) => GroupRow(title: '接收通知', onTap: () => _setNotify(context, !on), detail: app.noticesUnsupported ? '电脑上的 Plexus 版本较旧，更新后才能发送通知' : '等你处理、完成一轮、整理上下文、会话互发消息', trailing: Toggle(value: on, onChanged: (on) => _setNotify(context, on)))),
         if (on && phone?.allowed == false) fix('系统里关闭了通知', '点这里，在系统设置里允许', 'notifications'),
         if (on && phone?.allowed == true && phone?.obstacle == 'off') fix('通知不会弹出', '系统设置里，提醒样式选的是“无”', 'notifications'),
-        if (on) Builder(builder: (context) => GroupRow(title: '试一下通知', detail: '3 秒后发一条，像会话完成时那样', onTap: () => _try(context))),
+        if (on) Builder(builder: (context) => GroupRow(title: '试一下弹出', detail: '3 秒后弹出一次，像会话完成时那样', onTap: () => _try(context))),
+        if (on && phone?.menubar != null) GroupRow(title: '菜单栏图标', detail: '显示等你处理和正在工作的会话，点开是全部会话', onTap: () => _setMenubar(!phone.menubar!), trailing: Toggle(value: phone!.menubar!, onChanged: _setMenubar)),
+        if (on && island != null) GroupRow(title: '刘海上的灵动岛', detail: '状态变化时从刘海弹出；全屏时改发系统通知', onTap: () => _setIsland(!island), trailing: Toggle(value: island, onChanged: _setIsland)),
         if (phone?.login != null) GroupRow(title: '登录时启动', detail: '开机登录后自动打开 Plexus', onTap: () => _setLogin(!phone.login!), trailing: Toggle(value: phone!.login!, onChanged: _setLogin)),
       ]);
     }
@@ -102,7 +110,8 @@ class SettingsPage extends StatelessWidget {
             GroupRow(title: '配对另一台电脑', color: c.plexus, onTap: () { if (!onMac) Navigator.of(context).pop(); onScan(); }),
           ]),
           _notices(c),
-          Group(title: '安全', children: [GroupRow(title: '应用锁', detail: onMac ? '打开应用，或离开一分钟后回来时，验证触控 ID 或登录密码' : '打开应用时验证指纹、面容或锁屏密码', onTap: () => _setLock(context, !app.lock), trailing: Toggle(value: app.lock, onChanged: (on) => _setLock(context, on)))]),
+          if (app.link case final link?) Group(title: '流量', children: [GroupRow(title: '流量统计', detail: '远程控制用了多少流量，可以按天、周、月查看', chevron: true, onTap: () => openPage<void>(context, TrafficPage(link: link)))]),
+          Group(title: '安全', note: onMac ? 'Plexus 在系统的沙盒里运行，只会连接你的服务器，没有权限读取你的文件、相机、麦克风和屏幕。登录和配对信息存在钥匙串里。' : null, children: [GroupRow(title: '应用锁', detail: onMac ? '打开应用，或离开一分钟后回来时，验证触控 ID 或登录密码' : '打开应用时验证指纹、面容或锁屏密码', onTap: () => _setLock(context, !app.lock), trailing: Toggle(value: app.lock, onChanged: (on) => _setLock(context, on)))]),
           Group(title: '外观', children: [Padding(padding: const EdgeInsets.all(5), child: Choice(options: const {ThemeMode.system: '跟随系统', ThemeMode.light: '浅色', ThemeMode.dark: '深色'}, value: app.theme, onChanged: app.setTheme))]),
           UpdateSettings(app: app),
           Group(title: '账号', children: [

@@ -236,7 +236,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.byTooltip('设置'));
     await settle(tester);
-    await tester.ensureVisible(find.text('修改密码'));
+    await tester.scrollUntilVisible(find.text('修改密码'), 200, scrollable: find.byType(Scrollable).last);
     await settle(tester);
     await tester.tap(find.text('修改密码'));
     await settle(tester);

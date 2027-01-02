@@ -7,8 +7,12 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   /// As high as the bars that the Dart side draws (lib/ui/desk.dart).
   static let bar: CGFloat = 52
 
+  private var messenger: FlutterBinaryMessenger?
+  private var sight = ""
+
   override func awakeFromNib() {
     let flutter = FlutterViewController()
+    messenger = flutter.engine.binaryMessenger
     flutter.backgroundColor = .clear
     contentViewController = PaneController(flutter)
     RegisterGeneratedPlugins(registry: flutter)
@@ -28,9 +32,24 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     delegate = self
     initialFirstResponder = flutter.view
     placeLights()
+    for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.tellSight() }
+    }
 
     super.awakeFromNib()
   }
+
+  /// Closed, covered, minimized or hidden, the window is not in sight; then
+  /// Flutter draws nothing and the Dart side lets the connection rest.
+  private func tellSight() {
+    let now = !(isVisible && occlusionState.contains(.visible)) ? "hidden" : NSApp.isActive ? "resumed" : "inactive"
+    guard now != sight else { return }
+    sight = now
+    messenger?.send(onChannel: "flutter/lifecycle", message: Data("AppLifecycleState.\(now)".utf8))
+  }
+
+  func windowDidChangeOcclusionState(_ notification: Notification) { tellSight() }
+  func windowWillClose(_ notification: Notification) { DispatchQueue.main.async { [weak self] in self?.tellSight() } }
 
   /// The three buttons stand in the middle of the bar, where the system's own apps have them.
   private func placeLights() {

@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 
 /// What the phone allows the app to do while it is not on screen.
 class PhoneStatus {
-  const PhoneStatus({required this.allowed, required this.pinned, required this.unrestricted, this.obstacle, this.asksFirst = false, this.island, this.overlay = false, this.opens, this.login, this.version});
+  const PhoneStatus({required this.allowed, required this.pinned, required this.unrestricted, this.obstacle, this.asksFirst = false, this.island, this.overlay = false, this.opens, this.login, this.menubar, this.version, this.build});
 
   /// Notifications are allowed.
   final bool allowed;
@@ -35,8 +35,12 @@ class PhoneStatus {
   /// Whether it starts with the Mac. Null on a phone, where that is not a question.
   final bool? login;
 
+  /// Whether the sessions have their item in the menu bar of a Mac.
+  final bool? menubar;
+
   /// Of the app, on a Mac. A phone tells it with `installed`.
   final String? version;
+  final int? build;
 }
 
 /// This app as it is installed, and what the phone lets it do about updates.
@@ -72,12 +76,14 @@ class Phone {
 
   /// `check` runs when the connection should be verified; `open` when a
   /// notification was tapped; `menu` when something was chosen in a Mac's menu
-  /// bar; `fullscreen` when its window fills the screen, or no longer does.
-  void listen({required Future<void> Function(String reason) check, required Future<void> Function() open, void Function(String item)? menu, void Function(bool on)? fullscreen}) => _channel.setMethodCallHandler((call) async {
+  /// bar; `fullscreen` when its window fills the screen, or no longer does;
+  /// `calm` when the Mac saves power or is hot, or no longer.
+  void listen({required Future<void> Function(String reason) check, required Future<void> Function() open, void Function(String item)? menu, void Function(bool on)? fullscreen, void Function(bool on)? calm}) => _channel.setMethodCallHandler((call) async {
     if (call.method == 'check') await check(call.arguments as String? ?? '');
     if (call.method == 'open') await open();
     if (call.method == 'menu') menu?.call(call.arguments as String? ?? '');
     if (call.method == 'fullscreen') fullscreen?.call(call.arguments == true);
+    if (call.method == 'calm') calm?.call(call.arguments == true);
   });
 
   /// Moves the Mac's window with the pointer (`drag`), or fills the screen with it (`zoom`).
@@ -95,7 +101,7 @@ class Phone {
   Future<String> name() async => await _call<String>('name') ?? '手机';
   Future<PhoneStatus?> status() async {
     final s = await _call<Map<Object?, Object?>>('status');
-    return s == null ? null : PhoneStatus(allowed: s['allowed'] == true, pinned: s['pinned'] as bool?, unrestricted: s['unrestricted'] == true, obstacle: s['obstacle'] as String?, asksFirst: s['asksFirst'] == true, island: s['island'] as bool?, overlay: s['overlay'] == true, opens: s['opens'] as bool?, login: s['login'] as bool?, version: s['version'] as String?);
+    return s == null ? null : PhoneStatus(allowed: s['allowed'] == true, pinned: s['pinned'] as bool?, unrestricted: s['unrestricted'] == true, obstacle: s['obstacle'] as String?, asksFirst: s['asksFirst'] == true, island: s['island'] as bool?, overlay: s['overlay'] == true, opens: s['opens'] as bool?, login: s['login'] as bool?, menubar: s['menubar'] as bool?, version: s['version'] as String?, build: s['build'] as int?);
   }
 
   /// Asks for permission to notify, if the system still shows that question.
@@ -105,6 +111,8 @@ class Phone {
   Future<void> tryPop() => _call<void>('try');
 
   Future<void> setIsland(bool on) => _call<void>('island', on);
+
+  Future<void> setMenubar(bool on) => _call<void>('menubar', on);
 
   /// Starts the app with the Mac, or no longer.
   Future<void> setLogin(bool on) => _call<void>('login', on);

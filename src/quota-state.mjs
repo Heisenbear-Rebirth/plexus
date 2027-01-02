@@ -1,3 +1,5 @@
+import { CLOCK_SKEW_MS } from './clock-skew.mjs';
+
 // Account quota is separate from context-window usage. Never infer exhaustion
 // from assistant prose, a generic HTTP 429, or the passage of a reset timestamp.
 const percent = n => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null;
@@ -88,7 +90,7 @@ export function receivedNativeQuota(quota, receivedAt = Date.now()) {
   // Windows processes can report slightly different wall-clock milliseconds.
   // Only a just-received native read may normalize that small positive skew;
   // stale results and timestamps materially in the future remain untrusted.
-  return ahead > 0 && ahead <= 250 ? { ...quota, nativeQueriedAt: quota.queriedAt, queriedAt: new Date(receivedAt).toISOString() } : quota;
+  return ahead > 0 && ahead <= CLOCK_SKEW_MS ? { ...quota, nativeQueriedAt: quota.queriedAt, queriedAt: new Date(receivedAt).toISOString() } : quota;
 }
 
 export function accountQuotaBlocked(runtime, now = Date.now()) {

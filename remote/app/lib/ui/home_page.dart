@@ -194,7 +194,7 @@ class _HomePageState extends State<HomePage> {
         child: Container(padding: const EdgeInsets.all(2), decoration: BoxDecoration(color: c.fillControl, borderRadius: BorderRadius.circular(8)), child: Choice(options: _views, value: app.view, onChanged: app.setView)),
       ),
     Expanded(
-      child: CustomScrollView(slivers: [SliverToBoxAdapter(child: PowerCard(app: app)), ..._content(c, sessions, link)]),
+      child: CustomScrollView(slivers: [SliverToBoxAdapter(child: PowerCard(app: app)), SliverToBoxAdapter(child: UpdateCard(app: app)), ..._content(c, sessions, link)]),
     ),
   ]);
 

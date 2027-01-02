@@ -167,7 +167,8 @@ void main() {
     expect(find.textContaining('Commit the change', findRichText: true), findsOneWidget);
     await shot(tester, 'session');
     final keys = [for (final i in link.items) (i as Json)['k']];
-    link.patch({'set': [{'k': 'new', 't': 'text', 'text': '已提交', 'live': true}], 'order': [...keys, 'new']});
+    // An item that never came leaves the others as they are.
+    link.patch({'set': [{'k': 'new', 't': 'text', 'text': '已提交', 'live': true}], 'order': [...keys, 'never came', 'new']});
     await settle(tester);
     link.patch({'append': [['new', List.generate(40, (i) => '\n\n第 $i 段').join()]]});
     await settle(tester);

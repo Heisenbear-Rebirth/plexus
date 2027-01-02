@@ -52,12 +52,16 @@ class FakePhone extends Phone {
   late Future<void> Function(String) check;
   late Future<void> Function() onOpen;
   void Function(String)? onMenu;
-  bool? login;
+  void Function(bool)? onCalm;
+  bool? login, menubar;
   @override
-  void listen({required Future<void> Function(String reason) check, required Future<void> Function() open, void Function(String item)? menu, void Function(bool on)? fullscreen}) {
+  Future<void> setMenubar(bool on) async => menubar = on;
+  @override
+  void listen({required Future<void> Function(String reason) check, required Future<void> Function() open, void Function(String item)? menu, void Function(bool on)? fullscreen, void Function(bool on)? calm}) {
     this.check = check;
     onOpen = open;
     onMenu = menu;
+    onCalm = calm;
   }
 
   @override
@@ -68,7 +72,7 @@ class FakePhone extends Phone {
   @override
   Future<String> name() async => 'Pixel';
   @override
-  Future<PhoneStatus?> status() async => PhoneStatus(allowed: allow, pinned: true, unrestricted: true, obstacle: obstacle, asksFirst: asksFirst, island: island, overlay: overlay, opens: opens, login: login, version: version);
+  Future<PhoneStatus?> status() async => PhoneStatus(allowed: allow, pinned: true, unrestricted: true, obstacle: obstacle, asksFirst: asksFirst, island: island, overlay: overlay, opens: opens, login: login, menubar: menubar, version: version, build: version == null ? null : 9);
   @override
   Future<void> setIsland(bool on) async => island = on;
   @override
@@ -127,6 +131,9 @@ class FakeLink extends ComputerLink {
 
   /// Whether the computer goes off; null for one that cannot be asked.
   Json? power;
+
+  /// The traffic it has counted, by the range and the date that is asked for; none for one that does not count.
+  Json Function(Json input)? traffic;
 
   /// The phone app this computer has, and its bytes.
   Json? release;
@@ -188,7 +195,9 @@ class FakeLink extends ComputerLink {
     if (op == 'update-part') onPart?.call(input['offset']! as int);
     if (op.startsWith('update') && release == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
     if (op == 'shutdown' && power == null) throw const LinkException('手机应用的版本较新，请先更新电脑上的 Plexus。');
+    if (op == 'traffic' && traffic == null) throw const LinkException('这个应用的版本较新，请先更新电脑上的 Plexus。');
     return switch (op) {
+      'traffic' => traffic!(input),
       'shutdown' => power!,
       'mail' => _mail(input),
       'mail-read' => mail.firstWhere((m) => m['id'] == input['message']),

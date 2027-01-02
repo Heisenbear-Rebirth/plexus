@@ -12,6 +12,8 @@ test('only a terminal negative result for the exact compact request permits a fr
   for (const result of [{ status: 'unknown' }, { status: 'completed' }, { requestId: 'other' }, { boundary: { trigger: 'manual' } },
     { completedAt: at(9) }, { completedAt: undefined }, { sessionId: 'other' }])
     assert.equal(canRestartFromCurrent({ ...c, compactResult: { ...c.compactResult, ...result } }), false);
+  // Written by another process, whose clock may be a step behind.
+  assert.equal(canRestartFromCurrent({ ...c, compactResult: { ...c.compactResult, completedAt: at(9.984) } }), true);
   assert.equal(canRestartFromCurrent({ ...c, compactCompletedAt: at(11) }), false);
 });
 test('continue-from-current eligibility rejects every compact intent and post-compaction stage', () => {
@@ -73,6 +75,13 @@ test('Claude evidence joins original request audit to native compact boundary an
   await put();await writeFile(join(auditFolder,'compactions.jsonl'),audit.map(JSON.stringify).join('\n')+'\n');
   const before=await readFile(file,'utf8'),e=await readRestartEvidence(c,{}, {root,configDir});
   assert.equal(e.compactCompleted,true);assert.equal(e.lastInputId,request);assert.equal(JSON.stringify(e).includes('private'),false);assert.equal(await readFile(file,'utf8'),before);
+  // The wrapper's clock a step behind the service's, and Claude's ahead of the wrapper's.
+  const exact=audit.map(x=>({...x}));audit[0].at=at(9.984);audit[1].at=at(11.985);
+  await writeFile(join(auditFolder,'compactions.jsonl'),audit.map(JSON.stringify).join('\n')+'\n');
+  assert.equal((await readRestartEvidence(c,{}, {root,configDir})).compactCompleted,true);
+  audit[0].at=at(9);await writeFile(join(auditFolder,'compactions.jsonl'),audit.map(JSON.stringify).join('\n')+'\n');
+  assert.equal((await readRestartEvidence(c,{}, {root,configDir})).compactCompleted,false);
+  audit.splice(0,2,...exact);await writeFile(join(auditFolder,'compactions.jsonl'),audit.map(JSON.stringify).join('\n')+'\n');
   history.push({sessionId:id,cwd:root,type:'user',uuid:randomUUID(),timestamp:at(14),message:{role:'user',content:'new business'}});await put();
   assert.equal((await readRestartEvidence(c,{}, {root,configDir})).compactCompleted,false);
   await writeFile(file,before+'{bad}\n');assert.equal((await readRestartEvidence(c,{}, {root,configDir})).verified,false);

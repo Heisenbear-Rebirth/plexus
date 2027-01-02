@@ -819,6 +819,49 @@ dialog[open]::backdrop { opacity: 1; }
 .remote-qr svg { display: block; width: 100%; height: auto; fill: #000; }
 .remote-steps { flex: 1 1 220px; font-size: .875rem; line-height: 1.7; }
 .remote-steps ol { margin: 0; padding-left: 1.3em; }
+/* Traffic: bars as in Screen Time. Each kind of device keeps its colour everywhere
+   (remote/app/lib/ui/traffic_page.dart); the three stay apart for colour-blind eyes. */
+.traffic { --windows: #257de0; --mac: #f47230; --android: #00b894; padding: 14px; }
+.traffic-windows { background: var(--windows); }
+.traffic-mac { background: var(--mac); }
+.traffic-android { background: var(--android); }
+.traffic-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.traffic-steps { display: flex; gap: 2px; }
+.traffic-step { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; color: var(--ink-2); transition: background-color var(--motion-fade) ease, scale var(--motion-press) var(--ease-out); }
+.traffic-step:hover:not(:disabled) { background: var(--fill); }
+.traffic-step:active:not(:disabled) { scale: .92; }
+.traffic-step:disabled { color: var(--faint); opacity: .5; }
+.traffic-step svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.traffic-head { margin: 14px 0 12px; }
+.traffic-head p { margin: 0; }
+.traffic-caption { font-size: .8125rem; color: var(--muted); }
+.traffic-total { font: 600 1.75rem/1.25 var(--font-display); letter-spacing: -.02em; }
+.traffic-average { font-size: .8125rem; color: var(--muted); }
+.traffic-average.keyed::before { content: ""; display: inline-block; width: 16px; margin-right: 6px; vertical-align: middle; border-top: 1.5px dashed var(--muted); }
+.traffic-chart { display: grid; grid-template: 132px auto / minmax(0, 1fr) 52px; }
+.traffic-plot { position: relative; display: grid; grid-template-columns: repeat(var(--bars), minmax(0, 1fr)); border-radius: 4px;
+  background: linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat, linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat, linear-gradient(var(--line-strong), var(--line-strong)) 0 100% / 100% 1px no-repeat; }
+.traffic-plot:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+.traffic-bar { display: flex; align-items: flex-end; justify-content: center; transition: opacity var(--motion-fade) ease; }
+.traffic-bar.dimmed { opacity: .35; }
+.traffic-fill { display: flex; flex-direction: column-reverse; width: clamp(3px, 62%, 24px); border-radius: 4px 4px 0 0; overflow: hidden; transform-origin: 50% 100%; animation: traffic-grow 420ms var(--spring); }
+.traffic-fill > span { flex: 0 1 0; min-height: 0; }
+@keyframes traffic-grow { from { transform: scaleY(0); } }
+.traffic-line { position: absolute; left: 0; right: 0; height: 0; border-top: 1.5px dashed var(--muted); pointer-events: none; }
+.traffic-scale { position: relative; display: flex; flex-direction: column; justify-content: space-between; margin: -.55em 0; padding-left: 8px; font-size: .6875rem; line-height: 1.1; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.traffic-ticks { display: grid; grid-template-columns: repeat(var(--bars), minmax(0, 1fr)); margin-top: 6px; font-size: .6875rem; color: var(--muted); }
+.traffic-ticks span { display: grid; justify-content: center; min-width: 0; white-space: nowrap; }
+.traffic-list { list-style: none; margin: 12px 0 -6px; padding: 0; }
+.traffic-list li { display: flex; align-items: center; gap: 10px; padding: 8px 0; box-shadow: inset 0 1px var(--line); font-size: .875rem; }
+.traffic-list i { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+.traffic-list div { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.traffic-list strong { font-weight: 500; }
+.traffic-list small { font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.traffic-value { font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) { .traffic-list small { flex-basis: 100%; } }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .traffic { --windows: #338ced; --mac: #e76624; --android: #00a888; } }
+:root[data-theme=dark] .traffic { --windows: #338ced; --mac: #e76624; --android: #00a888; }
+@media (prefers-reduced-motion: reduce) { .traffic-fill { animation: none; } }
 .settings-segmented { min-width: 190px; }
 .segmented button[aria-checked=true] { color: var(--ink); }
 .settings-slider { transition: opacity var(--motion-panel) ease; padding: 10px 0 12px; box-shadow: inset 0 -1px var(--line); }

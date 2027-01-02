@@ -75,6 +75,8 @@ test('a phone gets the app that came with Plexus, part by part, and nothing else
   for (const offset of [-1, data.length, 1.5, '0', undefined]) assert.match((await ask('update-part', { sha256: release.sha256, offset })).error, /位置无效/);
   let frames = 0; const channel = new SecureChannel({ send: { encrypt: x => x }, receive: {} }, () => frames++); channel.send({ id: 123456, result: { data: parts[0].toString('base64') } }); assert.equal(frames, 1, 'one part is one frame');
   await writeFile(join(folder, 'version.json'), JSON.stringify({ ...release, sha256: 'b'.repeat(64) })); assert.equal((await ask('update')).result.sha256, 'b'.repeat(64)); assert.match((await ask('update-part', { sha256: release.sha256, offset: 0 })).error, /换了版本/, 'never parts of two versions');
+  assert.deepEqual((await ask('update', { platform: 'mac' })).result, { platform: 'mac' }, 'no Mac app is known');
+  await writeFile(join(folder, 'mac.json'), '{"version":"0.8.0","code":10}'); assert.deepEqual((await ask('update', { platform: 'mac' })).result, { platform: 'mac', version: '0.8.0', code: 10 }, 'only its name, never a package');
   await writeFile(join(folder, 'version.json'), '{"version":1}'); assert.deepEqual((await ask('update')).result, {}, 'a damaged description offers nothing');
 });
 

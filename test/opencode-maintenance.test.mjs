@@ -180,7 +180,9 @@ test('OpenCode late compaction completion remains owned by the plugin and is rec
   const consent = f.manager.store.restartConfirmation;
   consent.decide({ bootId: consent.bootId, items: consent.list().map(({ id, revision }) => ({ id, revision })), action: 'approve' });
   f.release();
-  for (let i = 0; i < 20 && f.busy; i++) await new Promise(setImmediate);
+  // The plugin still writes down how it ended after the session is idle again.
+  const runtime = f.manager.monitor.runtime(f.target);
+  for (let i = 0; i < 200 && (await runtime.status()).lastCompaction?.status !== 'completed'; i++) await new Promise(done => setTimeout(done, 5));
   await f.manager.controller.reconcile(c.id);
   await f.advanceTo(c.id, 'restoring');
   assert.equal(f.counts().compactions, 1);

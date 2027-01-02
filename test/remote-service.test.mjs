@@ -75,5 +75,5 @@ test('a damaged settings file switches remote control off, not Plexus', async t 
   const directory = await mkdtemp(join(root, '.plexus', 'test-tmp', 'plexus-broken-')); await mkdir(join(directory, '.plexus', 'remote'), { recursive: true }); await writeFile(join(directory, '.plexus', 'remote', 'remote.json'), '{');
   const server = await startServer({ root: directory, port: 0, defaultDirectory: directory, adapters: {}, startMonitoring: false }); t.after(async () => { await server.close(); await rm(directory, { recursive: true, force: true }); });
   assert.equal((await fetch(server.url + '/api/remote')).status, 503); assert.match((await (await fetch(server.url + '/api/config')).json()).warnings.join(), /远程控制不可用/);
-  for (const path of ['/remote-pane.mjs', '/qr.mjs']) assert.equal((await fetch(server.url + path)).status, 200, path);
+  for (const path of ['/remote-pane.mjs', '/traffic-pane.mjs', '/qr.mjs']) assert.equal((await fetch(server.url + path)).status, 200, path);
 });

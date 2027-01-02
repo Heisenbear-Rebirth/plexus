@@ -8,6 +8,7 @@ import 'package:plexus_remote/app_state.dart';
 import 'package:plexus_remote/link/computer_link.dart';
 import 'package:plexus_remote/main.dart';
 import 'package:plexus_remote/session_model.dart';
+import 'package:plexus_remote/ui/beat.dart';
 import 'package:plexus_remote/ui/composer.dart';
 import 'package:plexus_remote/ui/desk.dart';
 import 'package:plexus_remote/ui/home_page.dart';
@@ -22,7 +23,7 @@ import 'pages_test.dart' show loadFonts, settle, shot;
 final TargetPlatformVariant mac = TargetPlatformVariant.only(TargetPlatform.macOS);
 
 Future<(AppState, FakeLink, FakePhone)> desk(WidgetTester tester, {String theme = 'light', Json? status, List<Json>? listed, bool signedIn = true, bool computers = true, String view = 'state'}) async {
-  final store = MemoryStore(), link = FakeLink(status: status)..listed = listed ?? [...rows, row('论文修改', 'idle', folder: 'paper', percent: 12, minutes: 300), row('部署', 'idle', client: 'opencode', folder: 'infra', percent: 5, minutes: 900)], phone = FakePhone()..login = false..version = '0.7.0';
+  final store = MemoryStore(), link = FakeLink(status: status)..listed = listed ?? [...rows, row('论文修改', 'idle', folder: 'paper', percent: 12, minutes: 300), row('部署', 'idle', client: 'opencode', folder: 'infra', percent: 5, minutes: 900)], phone = FakePhone()..login = false..menubar = true..island = true..version = '0.7.0';
   link.layout = layoutOf();
   store.values['plexus'] = jsonEncode({'identity': base64Encode(List.filled(32, 1)), if (signedIn) ...{'relay': 'https://relay.example.com', 'username': 'alice', 'token': 't', 'computers': [if (computers) testComputer('书房电脑').toJson()]}, 'selected': 0, 'theme': theme, 'askedNotify': true, 'notify': true, 'view': view});
   final state = AppState(store: store, phone: phone, makeLink: ({required relay, required token, required computer, required identity, open = openRelaySocket}) => link);
@@ -154,6 +155,7 @@ void main() {
     phone.onMenu!('settings');
     await settle(tester);
     await shot(tester, 'mac-settings');
+    await tester.scrollUntilVisible(find.text('Plexus 0.7.0'), 200, scrollable: find.descendant(of: find.byType(PageList), matching: find.byType(Scrollable)).first);
     expect(find.text('Plexus 0.7.0'), findsOneWidget);
     phone.onMenu!('sidebar');
     await settle(tester);
@@ -227,6 +229,47 @@ void main() {
     await tester.runAsync(() => tester.tap(find.text('再试一次')));
     await settle(tester);
     expect((state.sealed, find.text('登录 Plexus').evaluate().length), (false, 1));
+    await end(tester, state);
+  }, variant: mac);
+
+  testWidgets('a newer Mac app is only named, and the phone’s app is not mistaken for it', (tester) async {
+    final (state, link, phone) = await desk(tester);
+    link.release = {'version': '0.9.0', 'code': 2011, 'size': 1, 'sha256': 'a' * 64, 'part': 1};
+    await state.refresh();
+    await settle(tester);
+    expect((state.newer, link.calls.lastWhere((c) => c.$1 == 'update').$2['platform']), (null, 'mac'));
+    link.release = {'platform': 'mac', 'version': '0.9.0', 'code': 11};
+    await state.refresh();
+    await settle(tester);
+    expect(find.text('有新版本 Plexus 0.9.0'), findsOneWidget);
+    await shot(tester, 'mac-newer');
+    await tester.tap(find.text('去下载'));
+    expect(phone.pages, ['releases']);
+    await tester.tap(find.text('稍后'));
+    await settle(tester);
+    await settle(tester);
+    expect(find.text('有新版本 Plexus 0.9.0'), findsNothing);
+    expect(phone.installs, isEmpty);
+    await end(tester, state);
+  }, variant: mac);
+
+  testWidgets('what only decorates rests behind another app and while power is saved', (tester) async {
+    final (state, _, phone) = await desk(tester);
+    final beats = Beat.dots.count;
+    await tester.pump(const Duration(seconds: 1));
+    expect(Beat.dots.count, greaterThan(beats));
+    for (final (rest, wake) in [
+      (() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive), () => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed)),
+      (() => phone.onCalm!(true), () => phone.onCalm!(false)),
+    ]) {
+      rest();
+      final still = Beat.dots.count;
+      await tester.pump(const Duration(seconds: 2));
+      expect(Beat.dots.count, still);
+      wake();
+      await tester.pump(const Duration(seconds: 1));
+      expect(Beat.dots.count, greaterThan(still));
+    }
     await end(tester, state);
   }, variant: mac);
 

@@ -1,9 +1,9 @@
-# Builds the Mac app (remote/app/macos) and tries it on a Mac. No secrets: the
+# Builds the Mac app (remote/app/macos) and uses it on a Mac. No secrets: the
 # app is signed ad hoc, without a developer account.
 name: Mac app
 on:
   push:
-    branches: [main]
+    branches: [main, mac-app]
     paths: ['remote/app/lib/**', 'remote/app/macos/**', 'remote/app/tool/**', 'remote/app/pubspec.*', '.github/workflows/mac-app.yml']
   workflow_dispatch:
 permissions:
@@ -14,28 +14,24 @@ concurrency:
 
 env:
   FLUTTER_VERSION: 3.38.9
+  # What the measurements are compared with.
+  EARLIER: https://github.com/Heisenbear-Rebirth/plexus/releases/download/v0.15.0/Plexus-Mac-0.7.0.dmg
 
 jobs:
   build:
-    runs-on: macos-26
-    timeout-minutes: 40
+    runs-on: macos-latest # the same as macos-26, which often has no machine left
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      # Only for the relay of the try-out; it is not part of the app.
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: remote/relay/go.mod
-          cache: false
-
       # A change of the try-out alone does not build the app again.
       - id: built
         uses: actions/cache/restore@v4
         with:
-          path: remote/app/build/macos/Build/Products/Release/Plexus.app
-          key: mac-app-${{ env.FLUTTER_VERSION }}-${{ hashFiles('remote/app/lib/**', 'remote/app/macos/**', 'remote/app/pubspec.*') }}
+          path: mac
+          key: mac-app-${{ env.FLUTTER_VERSION }}-${{ hashFiles('remote/app/lib/**', 'remote/app/macos/**', 'remote/app/pubspec.*', '.github/workflows/mac-app.yml') }}
 
       - name: Flutter
         if: steps.built.outputs.cache-hit != 'true'
@@ -50,31 +46,63 @@ jobs:
         working-directory: remote/app
         run: flutter build macos --release
 
+      # Only what an Apple chip needs, in the sandbox and with the hardened runtime.
+      - name: Package
+        if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          disk="$RUNNER_TEMP/disk"; mkdir -p "$disk" mac
+          ditto --arch arm64 remote/app/build/macos/Build/Products/Release/Plexus.app "$disk/Plexus.app"
+          codesign --force --options runtime --sign - "$disk"/Plexus.app/Contents/Frameworks/*
+          codesign --force --options runtime --entitlements remote/app/macos/Runner/Release.entitlements --sign - "$disk/Plexus.app"
+          codesign --verify --deep --strict "$disk/Plexus.app"; du -sh "$disk/Plexus.app"
+          ln -s /Applications "$disk/Applications"
+          version=$(defaults read "$disk/Plexus.app/Contents/Info" CFBundleShortVersionString)
+          hdiutil create -quiet -volname Plexus -srcfolder "$disk" -fs HFS+ -format ULFO "mac/Plexus-Mac-$version.dmg"
+          shasum -a 256 mac/*.dmg; ls -l mac
+
       - uses: actions/cache/save@v4
         if: steps.built.outputs.cache-hit != 'true'
         with:
-          path: remote/app/build/macos/Build/Products/Release/Plexus.app
+          path: mac
           key: ${{ steps.built.outputs.cache-primary-key }}
 
-      - name: Package
-        working-directory: remote/app/build/macos/Build/Products/Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-app
+          path: mac
+          retention-days: 7
+
+  use:
+    needs: build
+    runs-on: macos-latest # the same as macos-26, which often has no machine left
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [try, measure, later]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Only for the relay of the try-out; it is not part of the app.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: remote/relay/go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-app
+          path: mac
+      - name: ${{ matrix.what }}
         run: |
-          codesign --verify --deep --strict --verbose=2 Plexus.app
-          codesign -dv Plexus.app 2>&1 | grep -E 'Identifier|Signature|flags'
-          lipo -archs Plexus.app/Contents/MacOS/Plexus
-          du -sh Plexus.app
-          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/disk"
-          cp -R Plexus.app "$RUNNER_TEMP/disk/" && ln -s /Applications "$RUNNER_TEMP/disk/Applications"
-          version=$(defaults read "$PWD/Plexus.app/Contents/Info" CFBundleShortVersionString)
-          hdiutil create -quiet -volname Plexus -srcfolder "$RUNNER_TEMP/disk" -fs HFS+ -format UDZO "$RUNNER_TEMP/out/Plexus-Mac-$version.dmg"
-          shasum -a 256 "$RUNNER_TEMP/out/"*.dmg
-
-      - name: Try it
-        run: bash remote/app/tool/mac-try.sh "$RUNNER_TEMP/out"
-
+          open_disk() { hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/$2" "$1"; cp -R "$RUNNER_TEMP/$2/Plexus.app" "$RUNNER_TEMP/$2.app"; }
+          open_disk mac/*.dmg new
+          if [ "${{ matrix.what }}" = try ]; then bash remote/app/tool/mac-try.sh "$RUNNER_TEMP/new.app" "$RUNNER_TEMP/out"; exit; fi
+          curl -fsSL -o "$RUNNER_TEMP/earlier.dmg" "$EARLIER"; open_disk "$RUNNER_TEMP/earlier.dmg" earlier
+          bash "remote/app/tool/mac-${{ matrix.what }}.sh" "$RUNNER_TEMP/new.app" "$RUNNER_TEMP/earlier.app" "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mac-app
+          name: ${{ matrix.what }}
           path: ${{ runner.temp }}/out
           retention-days: 7

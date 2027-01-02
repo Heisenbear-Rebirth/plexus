@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { notBefore } from './clock-skew.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const stamp = value => Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
@@ -13,8 +14,7 @@ export function confirmedCompactionFailure(cycle) {
     && cycle.compactRequestId && result?.requestId === cycle.compactRequestId
     && ['failed', 'not_compacted'].includes(result.status) && !result.boundary && !cycle.compactCompletedAt
     && (!result.sessionId || result.sessionId === cycle.session.id)
-    && stamp(cycle.compactIntentAt) !== null && stamp(result.completedAt) !== null
-    && stamp(result.completedAt) >= stamp(cycle.compactIntentAt));
+    && notBefore(result.completedAt, cycle.compactIntentAt));
 }
 export function canRestartFromCurrent(cycle) {
   if (cycle && ['needs_attention', 'user_intervened', 'waiting_client'].includes(cycle.state)
@@ -91,7 +91,7 @@ export async function readRestartEvidence(cycle, sample, { root, configDir = pro
     return { verified: state.activity === 'idle' && Boolean(turn?.id) && ['completed','failed','interrupted'].includes(turn.status),
       terminal: ['completed','failed','interrupted'].includes(turn?.status), lastInputId: turn?.id, source: 'opencode-native-messages', cwd: state.cwd,
       compactCompleted: result?.status === 'completed' && result.requestId === (cycle.compactResult?.requestId || cycle.compactRequestId)
-        && result.nativeMessageId === turn?.id && Date.parse(result.completedAt) >= Date.parse(cycle.compactIntentAt) };
+        && result.nativeMessageId === turn?.id && notBefore(result.completedAt, cycle.compactIntentAt) };
   }
   if (!['codex', 'claude'].includes(cycle.session.client)) return { verified: false, reason: 'unsupported_client' };
   if (cycle.session.client === 'codex') {
@@ -108,7 +108,7 @@ export async function readRestartEvidence(cycle, sample, { root, configDir = pro
   let requested = null, completed = null, newerControl = false;
   try {
     await scan(join(root, '.plexus', 'claude-wrapper', 'compactions.jsonl'), record => {
-      if (record?.sessionId !== cycle.session.id || stamp(record.at) === null || stamp(record.at) < stamp(cycle.compactIntentAt)) return;
+      if (record?.sessionId !== cycle.session.id || !notBefore(record.at, cycle.compactIntentAt)) return;
       if (record.type === 'requested') { requested = record; completed = null; newerControl = false; }
       if (requested && record.type === 'finished' && record.requestId === requested.requestId) completed = record;
       if (requested && record.type === 'control_dispatch') newerControl = true;
@@ -119,8 +119,7 @@ export async function readRestartEvidence(cycle, sample, { root, configDir = pro
   result.compactCompleted = Boolean(requestId && requested?.requestId === requestId
     && requested.instanceId === cycle.triggerRuntime.instanceId && completed?.instanceId === requested.instanceId
     && completed.status === 'completed' && completed.boundary?.trigger === 'manual' && boundary.trigger === 'manual' && !newerControl
-    && stamp(boundary.at) !== null && stamp(boundary.at) >= stamp(cycle.compactIntentAt)
-    && stamp(boundary.at) <= stamp(completed.at)
+    && notBefore(boundary.at, cycle.compactIntentAt) && notBefore(completed.at, boundary.at)
     && (lastInput?.id === requestId || stamp(lastInput?.at) !== null && stamp(lastInput.at) <= stamp(requested.at)));
   return result;
 }

@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<dict/>
+<dict>
+	<!-- The system keeps the app away from files, camera, microphone, and other apps. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- The one thing it may do: connect to the relay. Nothing can connect to it. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- Debug builds run code that is compiled on the way, and talk to the tools. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.network.server</key>
+	<true/>
+</dict>
 </plist>

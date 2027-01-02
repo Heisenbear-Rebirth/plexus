@@ -2,11 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import 'theme.dart' show onMac;
+
 /// A shared clock for what changes on screen by itself: the working dots,
 /// counters, remaining times. One timer serves every listener, and it stands
-/// still while nobody listens or the app is not on screen.
+/// still while nobody listens or the app is not on screen. What only decorates
+/// also rests while a Mac's window is behind the one in use, or saves power.
 class Beat extends ChangeNotifier with WidgetsBindingObserver {
-  Beat._(this.every);
+  Beat._(this.every) {
+    _all.add(this);
+  }
 
   /// The panel redraws its dots ten times per loop of 1.44 s.
   static final Beat dots = Beat._(const Duration(milliseconds: 144));
@@ -21,6 +26,20 @@ class Beat extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _timer;
   bool _observing = false;
 
+  static bool _calm = false;
+  static final List<Beat> _all = [];
+
+  /// The Mac saves power or is hot: nothing moves for decoration.
+  static void rest(bool calm) {
+    _calm = calm;
+    for (final beat in _all) {
+      beat._run();
+    }
+  }
+
+  bool get _decorates => every < const Duration(milliseconds: 500);
+  bool get _rests => _decorates && onMac && (_calm || WidgetsBinding.instance.lifecycleState == AppLifecycleState.inactive);
+
   static bool get onScreen => switch (WidgetsBinding.instance.lifecycleState) { null || AppLifecycleState.resumed || AppLifecycleState.inactive => true, _ => false };
 
   void _run() {
@@ -28,7 +47,7 @@ class Beat extends ChangeNotifier with WidgetsBindingObserver {
       _observing = hasListeners;
       _observing ? WidgetsBinding.instance.addObserver(this) : WidgetsBinding.instance.removeObserver(this);
     }
-    if (_observing && onScreen) {
+    if (_observing && onScreen && !_rests) {
       _timer ??= Timer.periodic(every, (_) {
         count++;
         notifyListeners();

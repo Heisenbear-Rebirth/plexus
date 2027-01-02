@@ -18,7 +18,6 @@ final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
 
   /// The session of a clicked notification, until the app has asked for it.
   private var opened: String?
-  private var activity: NSObjectProtocol?
   private var route: String?
 
   func attach(_ flutter: FlutterViewController, window: NSWindow) {
@@ -35,6 +34,19 @@ final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
     }
     network.start(queue: .main)
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.tell("check", "moved") }
+    // In Low Power Mode, or when the Mac is hot, nothing moves by itself.
+    for name in [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] {
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.tell("calm", MacBridge.calm) }
+    }
+  }
+
+  private static var calm: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled || ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue }
+
+  /// Brings the app to the front, with a session if one was chosen.
+  func enter(_ session: String?) {
+    opened = session
+    show()
+    if session != nil { tell("open") }
   }
 
   func tell(_ method: String, _ arguments: Any? = nil) { channel?.invokeMethod(method, arguments: arguments) }
@@ -49,31 +61,43 @@ final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
     let words = call.arguments as? String, map = call.arguments as? [String: Any], on = call.arguments as? Bool ?? false
     switch call.method {
     case "name": result(Host.current().localizedName ?? "Mac") // Shown in the computer's list of devices.
-    case "version": result(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString"))
     case "status": status(result)
     case "ask":
+      // The island needs no permission, so news can be shown without waiting for the answer.
+      let shown = Island.shared.wanted == true
+      if shown { result(true) }
       center.requestAuthorization(options: [.alert, .sound, .badge]) { allowed, error in
         if let error { NSLog("Plexus: notifications were refused: %@", error.localizedDescription) }
-        DispatchQueue.main.async { result(allowed) }
+        DispatchQueue.main.async { if !shown { result(allowed) } }
       }
     case "settings": result(openSettings(words ?? ""))
     case "service":
-      keepAwake(on)
-      if !on { NSApp.dockTile.badgeLabel = nil }
+      if !on {
+        NSApp.dockTile.badgeLabel = nil
+        Island.shared.show(nil)
+      }
       result(nil)
     case "live":
       // Who waits for the user is the one thing worth a mark on the Dock.
       let waiting = (map?["rows"] as? [[String: Any]] ?? []).filter { $0["state"] as? String == "attention" }.count
       NSApp.dockTile.badgeLabel = waiting > 0 ? String(waiting) : nil
+      Island.shared.show(map)
       result(nil)
     case "alert":
       if let mark = map?["mark"] as? String { prefs.set(mark, forKey: "mark") }
-      if let map { post(map) }
+      if let map { raise(map) }
+      result(nil)
+    case "island":
+      Island.shared.want(on)
+      result(nil)
+    case "menubar":
+      Island.shared.list(on)
       result(nil)
     case "try":
-      DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.post(["address": "sample", "kind": "done", "title": "Plexus", "text": "会话完成一轮时，会这样告诉你"]) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.raise(["address": "sample", "kind": "done", "title": "Plexus", "text": "会话完成一轮时，会这样告诉你", "chip": "✓ 完成", "percent": 42]) }
       result(nil)
     case "cancel":
+      Island.shared.dismiss(words)
       if let words { center.removeDeliveredNotifications(withIdentifiers: [words]) } else { center.removeAllDeliveredNotifications() }
       result(nil)
     case "mark": result(prefs.string(forKey: "mark"))
@@ -114,6 +138,8 @@ final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
           "allowed": allowed, "unrestricted": true,
           "obstacle": allowed && settings.alertStyle == .none ? "off" : nil,
           "login": SMAppService.mainApp.status == .enabled,
+          "island": Island.shared.wanted, "menubar": Island.shared.listed, "calm": MacBridge.calm,
+          "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString"), "build": Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""),
         ] as [String: Any?])
       }
     }
@@ -127,25 +153,19 @@ final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
-  /// Without this macOS slows down an app that has no window, and news would come late. The Mac may still sleep.
-  private func keepAwake(_ on: Bool) {
-    if on, activity == nil {
-      activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Telling what the sessions do")
-    } else if !on, let running = activity {
-      ProcessInfo.processInfo.endActivity(running)
-      activity = nil
-    }
-  }
-
   // ——— Notifications ———
-  private func post(_ alert: [String: Any]) {
+  /// Seen at the notch, news goes to Notification Center without a banner or a sound.
+  private func raise(_ alert: [String: Any]) { post(alert, seen: Island.shared.alert(alert)) }
+
+  private func post(_ alert: [String: Any], seen: Bool) {
+    if seen, alert["address"] as? String == "sample" { return }
     guard let address = alert["address"] as? String else { return }
     let content = UNMutableNotificationContent(), kind = alert["kind"] as? String
     content.title = alert["title"] as? String ?? "Plexus"
     content.body = alert["text"] as? String ?? ""
     content.threadIdentifier = address
     // Only what the user waits for makes a sound.
-    if kind == "attention" || kind == "done" { content.sound = .default }
+    if seen { content.interruptionLevel = .passive } else if kind == "attention" || kind == "done" { content.sound = .default }
     if let session = alert["session"] as? String { content.userInfo = ["session": session] }
     // The newest of a session replaces the earlier one.
     center.removeDeliveredNotifications(withIdentifiers: [address])
@@ -156,13 +176,11 @@ final class MacBridge: NSObject, UNUserNotificationCenterDelegate {
 
   /// The Dart side has left out what the user is looking at, so the rest is shown in front of the app too.
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-    done([.banner, .list, .sound])
+    done(notification.request.content.interruptionLevel == .passive ? [.list] : [.banner, .list, .sound])
   }
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
-    opened = response.notification.request.content.userInfo["session"] as? String
-    show()
-    tell("open")
+    enter(response.notification.request.content.userInfo["session"] as? String)
     done()
   }
 }

@@ -11,6 +11,7 @@ import 'link/relay_client.dart';
 import 'notices.dart';
 import 'phone.dart';
 import 'session_model.dart';
+import 'ui/beat.dart';
 import 'ui/theme.dart' show onMac;
 import 'updates.dart';
 
@@ -72,6 +73,12 @@ class AppState extends ChangeNotifier {
   bool notify = false;
   bool askedNotify = false;
   PhoneStatus? phoneStatus;
+
+  /// The Mac app that belongs to the computer's Plexus, if it is newer than
+  /// this one. It is only named: the user fetches it, and macOS checks it.
+  String? newer;
+  String? _laterMac;
+  bool get newerWaits => newer != null && newer != _laterMac;
 
   /// The computer's Plexus is older than notifications.
   bool noticesUnsupported = false;
@@ -140,6 +147,7 @@ class AppState extends ChangeNotifier {
     notify = saved['notify'] == true;
     askedNotify = saved['askedNotify'] == true;
     view = saved['view'] as String? ?? 'state';
+    _laterMac = saved['laterMac'] as String?;
     updates
       ..auto = saved['autoUpdate'] as bool? ?? true
       ..later = saved['laterUpdate'] as String?
@@ -154,6 +162,7 @@ class AppState extends ChangeNotifier {
         fullscreen = on;
         notifyListeners();
       },
+      calm: Beat.rest,
     );
     if (onMac) unawaited(phone.setTheme(theme.name));
     loaded = true;
@@ -166,7 +175,7 @@ class AppState extends ChangeNotifier {
   Future<void> _save() => store.write('plexus', jsonEncode({
     'identity': base64Encode(_identity.private), 'relay': relay?.toString(), 'username': username, 'token': _token,
     'computers': [for (final c in computers) c.toJson()], 'selected': _selected, 'lock': lock, 'theme': theme.name,
-    'notify': notify, 'askedNotify': askedNotify, 'view': view, 'folded': [...folded], if (onMac) 'sidebar': sidebar,
+    'notify': notify, 'askedNotify': askedNotify, 'view': view, 'folded': [...folded], if (onMac) ...{'sidebar': sidebar, 'laterMac': _laterMac},
     'autoUpdate': updates.auto, 'laterUpdate': updates.later,
   }));
 
@@ -251,6 +260,7 @@ class AppState extends ChangeNotifier {
 
   /// This version can wait; the settings still offer it.
   Future<void> updateLater() async {
+    _laterMac = newer;
     updates
       ..later = updates.offer?['sha256'] as String?
       ..changed();
@@ -444,7 +454,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshPhone() async {
-    phoneStatus = await phone.status();
+    phoneStatus = await phone.status() ?? phoneStatus;
     notifyListeners();
   }
 
@@ -495,7 +505,7 @@ class AppState extends ChangeNotifier {
       if (link != current) return;
       sessions = (result['sessions'] as List).cast();
       notifyListeners();
-      unawaited(updates.check(current));
+      unawaited(onMac ? _lookForNewer(current) : updates.check(current));
       final arrangement = await current.ask('layout');
       if (link != current) return;
       layout = arrangement;
@@ -506,6 +516,20 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     } on LinkException {
       // The link reconnects and asks again; or this Plexus does not know groups yet.
+    }
+  }
+
+  Future<void> _lookForNewer(ComputerLink current) async {
+    final build = (phoneStatus ??= await phone.status())?.build;
+    if (build == null) return;
+    try {
+      final offer = await current.ask('update', {'platform': 'mac'});
+      // A computer that does not know Macs answers with the phone's app.
+      if (link != current || offer['platform'] != 'mac') return;
+      newer = (offer['code'] as int? ?? 0) > build ? offer['version'] as String? : null;
+      notifyListeners();
+    } on LinkException {
+      // It is too old for that; nothing to tell.
     }
   }
 

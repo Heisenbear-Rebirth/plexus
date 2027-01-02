@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<dict/>
+<dict>
+	<!-- The system keeps the app away from files, camera, microphone, and other apps. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- The one thing it may do: connect to the relay. Nothing can connect to it. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- Its own frameworks have no developer's signature, which the hardened runtime would ask for. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
 </plist>

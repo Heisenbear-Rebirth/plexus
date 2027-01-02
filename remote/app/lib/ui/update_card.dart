@@ -16,9 +16,29 @@ class UpdateCard extends StatelessWidget {
     listenable: app.updates,
     builder: (context, _) {
       final u = app.updates;
+      if (onMac) return Presence(child: app.newerWaits ? _newer(context) : null);
       return Presence(child: u.waits ? _card(context, u) : null);
     },
   );
+
+  /// A Mac app comes from its page and goes through the system's checks, so this only says that there is one.
+  Widget _newer(BuildContext context) {
+    final c = PanelColors.of(context), quiet = TextButton.styleFrom(minimumSize: const Size(52, 32), foregroundColor: c.quiet);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 6, 4),
+        decoration: BoxDecoration(color: c.plexus.withValues(alpha: .1), borderRadius: BorderRadius.circular(10)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('有新版本 Plexus ${app.newer}', style: c.body.copyWith(fontWeight: FontWeight.w600, color: c.strong)),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            TextButton(style: quiet, onPressed: app.updateLater, child: const Text('稍后')),
+            TextButton(style: quiet.copyWith(foregroundColor: WidgetStatePropertyAll(c.plexus)), onPressed: () => app.phone.openSettings('releases'), child: const Text('去下载', style: TextStyle(fontWeight: FontWeight.w600))),
+          ]),
+        ]),
+      ),
+    );
+  }
 
   Widget _card(BuildContext context, Updates u) {
     final c = PanelColors.of(context), quiet = TextButton.styleFrom(minimumSize: const Size(64, 48), foregroundColor: c.quiet), allowed = u.own!.allowed;
@@ -85,7 +105,7 @@ class UpdateSettings extends StatelessWidget {
     listenable: app.updates,
     builder: (context, _) {
       final u = app.updates, own = u.own, c = PanelColors.of(context);
-      if (app.phoneStatus?.version case final version? when onMac) return Group(title: '软件更新', children: [GroupRow(title: 'Plexus $version', detail: '新版本发布在 GitHub，下载后替换“应用程序”里的 Plexus', chevron: true, onTap: () => app.phone.openSettings('releases'))]);
+      if (app.phoneStatus?.version case final version? when onMac) return Group(title: '软件更新', children: [GroupRow(title: 'Plexus $version', detail: app.newer == null ? '有新版本时会在列表上方提示，由你下载和安装' : '有新版本 ${app.newer}，下载后替换“应用程序”里的 Plexus', chevron: true, onTap: () => app.phone.openSettings('releases'))]);
       if (own == null) return const SizedBox.shrink();
       final (String text, String? action) = switch (u.stage) {
         UpdateStage.none => (u.supported == true ? '已是最新' : u.supported == false ? '电脑上的 Plexus 版本较旧，更新后才能提供新版应用' : '连上电脑后检查', null),

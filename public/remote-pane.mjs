@@ -26,9 +26,10 @@ export function mountRemote(container, { request, post, toast, confirm }) {
   const top = row('远程控制', '', toggle); main.append(top.node); top.detail.setAttribute('role', 'status');
   const error = make('div', 'notice error fold'); error.setAttribute('role', 'alert'); error.hidden = true;
 
+  let traffic = null; const trafficPlace = make('div');
   const server = make('section', 'remote-section fold'), devices = make('section', 'remote-section fold'), pairing = make('div', 'settings-group remote-pairing fold');
   container.append(make('p', 'settings-pane-description', '在手机或 Mac 上查看和操作这台电脑上的 Claude 会话。电脑主动连到你的服务器，不开放任何端口；内容在两端之间加密，服务器看不到。'),
-    main, error, server, devices, make('p', 'settings-note', '配对过的设备可以给会话发消息、批准 Claude 的操作，等于能在这台电脑上执行命令。设备丢失时，请在这里移除它。它们不能把会话切换到“绕过权限”。'));
+    main, error, server, devices, make('p', 'settings-note', '配对过的设备可以给会话发消息、批准 Claude 的操作，等于能在这台电脑上执行命令。设备丢失时，请在这里移除它。它们不能把会话切换到“绕过权限”。'), trafficPlace);
 
   // Signing in to the relay.
   const form = make('form', 'settings-group remote-login fold'), fields = {};
@@ -99,7 +100,7 @@ export function mountRemote(container, { request, post, toast, confirm }) {
     if (!status) return;
     const view = describeRemote(status); top.detail.textContent = view.text; top.detail.className = view.tone ? 'remote-' + view.tone : '';
     toggle.setAttribute('aria-checked', String(status.enabled)); toggle.disabled = busy;
-    form.hidden = Boolean(status.relay); signedIn.hidden = !status.relay; server.hidden = devices.hidden = !status.enabled;
+    form.hidden = Boolean(status.relay); signedIn.hidden = !status.relay; server.hidden = devices.hidden = !status.enabled; traffic?.show(status.enabled);
     if (status.relay) { account.node.querySelector('strong').textContent = status.relay.url.replace(/^https:\/\//, ''); account.detail.textContent = '账号 ' + status.relay.username; }
     if (!status.pairing) code = null;
     savePassword.disabled = busy; if (!status.relay) password.hidden = true;
@@ -110,7 +111,9 @@ export function mountRemote(container, { request, post, toast, confirm }) {
     pairing.hidden = !code; list.hidden = Boolean(code);
     clearInterval(timer); if (code) { tick(); timer = setInterval(tick, 1000); }
   }
-  async function load() { try { status = (await request('/api/remote')).remote; render(); } catch (e) { fail(e.message); } }
+  // A Plexus that was updated but not restarted does not have the traffic yet; the rest works without it.
+  async function loadTraffic() { try { if (!traffic) { traffic = (await import('./traffic-pane.mjs')).mountTraffic(doc, { request }); trafficPlace.append(traffic.node); } await traffic.load(); } catch { /* not there */ } }
+  async function load() { try { [{ remote: status }] = await Promise.all([request('/api/remote'), loadTraffic()]); render(); } catch (e) { fail(e.message); } }
   toggle.addEventListener('click', () => run({ action: status?.enabled ? 'disable' : 'enable' }));
   form.addEventListener('submit', async event => { event.preventDefault(); if (await run({ action: 'login', url: fields.url.value, username: fields.username.value, password: fields.password.value }, '已登录服务器')) form.reset(); });
   return { load, refresh: load };

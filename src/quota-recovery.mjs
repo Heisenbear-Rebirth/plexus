@@ -7,6 +7,7 @@ import { renderPromptTemplate } from '../public/prompt-templates.mjs';
 import { normalizeDirectory } from './directory-service.mjs';
 import { selectedModelChanged } from './model-identity.mjs';
 import { hasPendingSubagents } from './codex-subagents.mjs';
+import { notBefore } from './clock-skew.mjs';
 
 export const quotaSettingKey = session => 'quota-recovery:' + sessionKey(session);
 const enabled = policy => policy?.enabled && policy.mode === 'automatic';
@@ -179,7 +180,7 @@ export class QuotaRecovery {
     const adapter = this.monitor.runtime(session);
     let quota;
     try { quota = await this.read(session, adapter); } catch { quota = { status: 'unknown', windows: [], queriedAt: new Date().toISOString() }; }
-    const ready = freshAvailableQuota(quota) && Date.parse(quota.queriedAt) >= Date.parse(record.createdAt);
+    const ready = freshAvailableQuota(quota) && notBefore(quota.queriedAt, record.createdAt);
     const quotaReason = ready ? '额度已恢复。' : quota?.status === 'exhausted' ? '额度尚未恢复，继续等待。' : quotaUnknownReason(quota);
     record = this.save(session, { ...record, quota, reason: blockedReason ? quotaReason + blockedReason
       : ready ? '额度已恢复，正在核对原会话。' : quotaReason }, sample);
